@@ -1,1461 +1,847 @@
 <!DOCTYPE html>
 <html lang="ko">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>우리 반 마니또 탐정 게임 🕵️‍♂️👼</title>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>컵타 공연 자리배치 프로그램</title>
+    <!-- Tailwind CSS 로드 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 한글 가독성을 위한 Noto Sans KR 폰트 -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Noto Sans KR', sans-serif;
+            background-color: #f8fafc;
+            color: #1e293b;
+        }
 
-  <!-- Tailwind CSS -->
-  <script src="https://cdn.tailwindcss.com"></script>
+        /* 드래그 앤 드롭 시각 효과 */
+        .seat-card {
+            transition: transform 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        .seat-card.dragging {
+            opacity: 0.45;
+            transform: scale(0.95);
+        }
+        .seat-card.drag-over {
+            border-color: #4f46e5 !important;
+            background-color: #eef2ff !important;
+            transform: scale(1.04);
+            box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.25);
+        }
+        .seat-card.selected {
+            border-color: #f59e0b !important;
+            background-color: #fffbeb !important;
+            box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.35);
+            transform: translateY(-2px);
+        }
+        .seat-card.highlighted-move {
+            border-color: #ec4899 !important;
+            background-color: #fdf2f8 !important;
+            box-shadow: 0 0 0 3px rgba(236, 72, 153, 0.3);
+        }
 
-  <!-- 초등학교 맞춤 동글동글 폰트 (Jua + Pretendard) -->
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Jua&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
-
-  <!-- 직접 PDF 저장용 jsPDF -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-
-  <style>
-    :root {
-      --font-cute: 'Jua', 'Pretendard', sans-serif;
-      --font-body: 'Pretendard', -apple-system, BlinkMacSystemFont, sans-serif;
-    }
-
-    body {
-      font-family: var(--font-body);
-      background-color: #FFFDF7;
-      background-image:
-        radial-gradient(circle at 10% 15%, rgba(251, 191, 36, 0.16) 0%, transparent 32%),
-        radial-gradient(circle at 90% 20%, rgba(244, 114, 182, 0.14) 0%, transparent 34%),
-        radial-gradient(circle at 50% 90%, rgba(56, 189, 248, 0.14) 0%, transparent 40%);
-      color: #334155;
-      min-height: 100vh;
-    }
-
-    .font-cute {
-      font-family: var(--font-cute);
-      letter-spacing: 0.02em;
-    }
-
-    .btn-jelly {
-      transition: transform 0.12s ease, box-shadow 0.12s ease;
-    }
-    .btn-jelly:active:not(:disabled) {
-      transform: translateY(2px) scale(0.98);
-    }
-
-    @keyframes popIn {
-      0% { transform: scale(0.9); opacity: 0; }
-      100% { transform: scale(1); opacity: 1; }
-    }
-    .animate-pop {
-      animation: popIn 0.3s ease-out forwards;
-    }
-
-    @media print {
-      @page {
-        size: A4 portrait;
-        margin: 10mm;
-      }
-      .no-print {
-        display: none !important;
-      }
-      body {
-        background: #ffffff !important;
-      }
-    }
-  </style>
+        /* 인쇄 전용 스타일: A4 한 장에 1번곡과 2번곡이 깔끔하게 들어가도록 설정 */
+        @media print {
+            @page {
+                size: A4 portrait;
+                margin: 10mm 12mm;
+            }
+            body {
+                background-color: #ffffff !important;
+                -webkit-print-color-adjust: exact !important;
+                print-color-adjust: exact !important;
+            }
+            .no-print {
+                display: none !important;
+            }
+            #print-only-container {
+                display: block !important;
+            }
+            .print-chart-box {
+                page-break-inside: avoid;
+                break-inside: avoid;
+            }
+        }
+    </style>
 </head>
-<body class="pb-16">
+<body class="min-h-screen flex flex-col">
 
-  <!-- 상단 토스트 알림 (alert 대체) -->
-  <div id="toast-box" class="no-print fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-md pointer-events-none transition-all duration-300 opacity-0 -translate-y-4">
-    <div class="bg-slate-800/95 text-white px-5 py-3.5 rounded-2xl shadow-xl border-2 border-amber-300 flex items-center gap-3 text-sm sm:text-base font-medium">
-      <span id="toast-icon" class="text-xl shrink-0">🕵️‍♂️</span>
-      <span id="toast-msg">알림</span>
+    <!-- 상단 네비게이션 및 헤더 (인쇄 시 숨김) -->
+    <header class="no-print bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
+        <div class="max-w-6xl mx-auto px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center text-xl shadow-sm shrink-0">
+                    🥁
+                </div>
+                <div>
+                    <h1 class="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight">컵타 공연 자리배치</h1>
+                    <p class="text-xs text-slate-500">16명 · 2인용 책상 4개 × 2줄 (지그재그 배치)</p>
+                </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2">
+                <button onclick="openEditStudentsModal()" class="px-3 py-2 text-xs sm:text-sm font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition flex items-center gap-1.5">
+                    <span>👥</span> 명단 수정
+                </button>
+                <button onclick="setActiveTab('both')" class="px-3 py-2 text-xs sm:text-sm font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-xl transition flex items-center gap-1.5">
+                    <span>👀</span> 두 곡 한눈에 보기
+                </button>
+                <button onclick="handlePrint()" class="px-4 py-2 text-xs sm:text-sm font-bold text-white bg-indigo-600 hover:bg-indigo-700 active:scale-95 rounded-xl shadow-sm transition flex items-center gap-1.5">
+                    <span>🖨️</span> 두 곡 한 번에 인쇄
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- 메인 작업 공간 (인쇄 시 숨김) -->
+    <main class="no-print flex-1 max-w-6xl w-full mx-auto px-4 py-6 space-y-5">
+
+        <!-- 탭 전환 영역 -->
+        <div class="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+            <div class="inline-flex bg-slate-200/80 p-1 rounded-2xl w-full sm:w-auto">
+                <button id="tab-0" onclick="setActiveTab(0)" class="flex-1 sm:flex-none px-4 py-2.5 rounded-xl text-sm font-bold transition">
+                    🎵 1번곡 (캉캉)
+                </button>
+                <button id="tab-1" onclick="setActiveTab(1)" class="flex-1 sm:flex-none px-4 py-2.5 rounded-xl text-sm font-bold transition">
+                    🎄 2번곡 (크리스마스)
+                </button>
+                <button id="tab-both" onclick="setActiveTab('both')" class="flex-1 sm:flex-none px-4 py-2.5 rounded-xl text-sm font-bold transition">
+                    📋 두 곡 비교/미리보기
+                </button>
+            </div>
+
+            <!-- 공통 배치 옵션 (지그재그 방향 & 시점) -->
+            <div class="flex flex-wrap items-center gap-2">
+                <button onclick="toggleZigzagDirection()" class="px-3 py-2 text-xs font-semibold bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl shadow-sm transition" title="지그재그 어긋남 방향 전환">
+                    🔀 지그재그 방향: <span id="zigzag-label" class="text-indigo-600">아래줄 오른쪽</span>
+                </button>
+                <button onclick="toggleAudiencePosition()" class="px-3 py-2 text-xs font-semibold bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl shadow-sm transition" title="관객석 위치 전환">
+                    🎭 관객석: <span id="audience-label" class="text-indigo-600">아래쪽</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- 단일 곡 편집 컨트롤 바 (두 곡 보기에서는 숨김) -->
+        <section id="editor-toolbar" class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
+            <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3 border-b border-slate-100">
+                <div class="flex items-center gap-2 flex-1">
+                    <span id="current-song-badge" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-100 text-rose-700 shrink-0">1번곡</span>
+                    <input id="song-title-input" type="text" oninput="updateCurrentSongTitle(this.value)"
+                        class="w-full max-w-md text-base sm:text-lg font-bold text-slate-800 bg-slate-50 hover:bg-slate-100 focus:bg-white border border-transparent focus:border-indigo-400 rounded-xl px-3 py-1.5 outline-none transition"
+                        placeholder="곡 제목을 입력하세요">
+                </div>
+                <p class="text-xs text-slate-500 flex items-center gap-1.5">
+                    <span class="inline-block w-2 h-2 rounded-full bg-amber-400"></span>
+                    두 학생을 차례로 <strong>클릭</strong>하거나 <strong>드래그</strong>해서 자리를 바꿀 수 있어요.
+                </p>
+            </div>
+
+            <!-- 배치 변환 버튼 모음 -->
+            <div class="flex flex-wrap items-center gap-2">
+                <span class="text-xs font-bold text-slate-400 mr-1">배치 변환:</span>
+                <button onclick="transformSwapRows()" class="px-3 py-1.5 text-xs font-semibold bg-indigo-50 text-indigo-700 hover:bg-indigo-100 rounded-xl transition">
+                    ↕️ 앞줄 ↔ 뒷줄 교대
+                </button>
+                <button onclick="transformMirrorHorizontal()" class="px-3 py-1.5 text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 rounded-xl transition">
+                    ↔️ 좌우 반전
+                </button>
+                <button onclick="transformSwapPartners()" class="px-3 py-1.5 text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 rounded-xl transition">
+                    🤝 책상 짝꿍끼리 바꾸기
+                </button>
+                <button onclick="transformRotateDesks()" class="px-3 py-1.5 text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 rounded-xl transition">
+                    🔄 책상 한 칸씩 이동
+                </button>
+                <button onclick="transformShuffle()" class="px-3 py-1.5 text-xs font-semibold bg-amber-50 text-amber-700 hover:bg-amber-100 rounded-xl transition">
+                    🎲 랜덤 섞기
+                </button>
+                <button onclick="transformSortAlphabetical()" class="px-3 py-1.5 text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 rounded-xl transition">
+                    🔤 가나다순
+                </button>
+                <div class="h-4 w-px bg-slate-200 mx-1 hidden sm:block"></div>
+                <button id="copy-from-other-btn" onclick="copyFromOtherSong()" class="px-3 py-1.5 text-xs font-semibold bg-emerald-50 text-emerald-700 hover:bg-emerald-100 rounded-xl transition">
+                    📋 2번곡 배치 가져오기
+                </button>
+            </div>
+        </section>
+
+        <!-- 두 곡 비교 안내 배너 (두 곡 보기에서만 표시) -->
+        <section id="both-view-banner" class="hidden bg-indigo-50 border border-indigo-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="text-sm text-indigo-900">
+                <strong class="font-bold">💡 동선 확인 & 인쇄 미리보기:</strong>
+                학생 이름을 클릭하면 1번곡과 2번곡에서 <strong>어디로 이동하는지 분홍색으로 강조</strong>됩니다. (이 화면에서도 드래그로 자리 수정 가능)
+            </div>
+            <button onclick="clearHighlight()" class="px-3 py-1.5 text-xs font-bold bg-white text-indigo-700 border border-indigo-200 hover:bg-indigo-100 rounded-xl shrink-0 transition">
+                강조 해제
+            </button>
+        </section>
+
+        <!-- 자리배치 캔버스 영역 -->
+        <div id="stage-container" class="space-y-6">
+            <!-- JS로 렌더링됨 -->
+        </div>
+
+    </main>
+
+    <!-- 인쇄 전용 영역 (화면에서는 숨기고, 인쇄할 때만 A4 한 장에 2개 차트 출력) -->
+    <div id="print-only-container" class="hidden">
+        <!-- JS로 렌더링됨 -->
     </div>
-  </div>
 
-  <!-- 커스텀 확인 모달 (confirm 대체) -->
-  <div id="confirm-modal" class="no-print fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs hidden items-center justify-center p-4">
-    <div class="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl border-4 border-amber-200 animate-pop text-center">
-      <div class="text-5xl mb-3">🕵️‍♂️</div>
-      <h3 id="confirm-title" class="font-cute text-2xl text-slate-800 mb-2">확인해 주세요!</h3>
-      <p id="confirm-desc" class="text-slate-600 text-sm leading-relaxed mb-6">진행할까요?</p>
-      <div class="grid grid-cols-2 gap-3">
-        <button type="button" onclick="closeConfirm(false)" class="btn-jelly py-3 px-4 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm">
-          취소
-        </button>
-        <button type="button" onclick="closeConfirm(true)" class="btn-jelly py-3 px-4 rounded-2xl bg-gradient-to-r from-amber-400 to-rose-400 text-white font-bold text-sm shadow-md">
-          확인 ✨
-        </button>
-      </div>
-    </div>
-  </div>
-
-  <!-- 상단 헤더 & 4개 탭 내비게이션 -->
-  <header class="no-print max-w-6xl mx-auto pt-5 px-4">
-    <div class="bg-white/95 rounded-3xl p-5 shadow-lg border-2 border-amber-200 flex flex-col md:flex-row items-center justify-between gap-4">
-      <div class="flex items-center gap-3.5 text-center md:text-left">
-        <div class="w-16 h-16 rounded-2xl bg-gradient-to-br from-amber-100 via-rose-100 to-sky-100 border-2 border-amber-200 flex items-center justify-center text-4xl shadow-inner shrink-0">
-          🕵️‍♂️
-        </div>
-        <div>
-          <div class="flex items-center justify-center md:justify-start gap-2 flex-wrap">
-            <h1 class="font-cute text-2xl sm:text-3xl text-slate-800">우리 반 마니또 탐정 게임</h1>
-            <span class="text-xs font-bold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 border border-amber-300">
-              16명 탐정 수사대 🔍
-            </span>
-          </div>
-          <p class="text-xs sm:text-sm text-slate-500 mt-1">
-            학습지 PDF 출력부터 추리 채점, 1·2게임 최종 승자 및 활동 수행률 시상까지 한 번에 해결해요 뀽! 👼✨
-          </p>
-        </div>
-      </div>
-
-      <div class="flex items-center gap-2 flex-wrap justify-center">
-        <button type="button" onclick="importFromMainManitoApp()" class="btn-jelly px-3.5 py-2.5 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 text-xs sm:text-sm font-bold">
-          🔄 기존 마니또 배정 불러오기
-        </button>
-        <button type="button" onclick="fillSample16Data()" class="btn-jelly px-3.5 py-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs sm:text-sm font-bold">
-          🐣 16명 예시 채우기
-        </button>
-      </div>
-    </div>
-
-    <!-- 4개 메인 탭 -->
-    <nav class="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-2 bg-white/90 p-2 rounded-2xl shadow-sm border border-amber-100">
-      <button type="button" id="tab-btn-setup" onclick="switchTab('setup')" class="btn-jelly py-3 px-2 rounded-xl font-cute text-base sm:text-lg flex items-center justify-center gap-1.5 bg-gradient-to-r from-amber-400 to-rose-400 text-white shadow-md">
-        <span>📝</span>
-        <span>1. 16명 명단·정답</span>
-      </button>
-      <button type="button" id="tab-btn-worksheet" onclick="switchTab('worksheet')" class="btn-jelly py-3 px-2 rounded-xl font-cute text-base sm:text-lg flex items-center justify-center gap-1.5 text-slate-600 hover:bg-amber-50">
-        <span>📄</span>
-        <span>2. 탐정 학습지 PDF</span>
-      </button>
-      <button type="button" id="tab-btn-scoring" onclick="switchTab('scoring')" class="btn-jelly py-3 px-2 rounded-xl font-cute text-base sm:text-lg flex items-center justify-center gap-1.5 text-slate-600 hover:bg-amber-50">
-        <span>🔍</span>
-        <span>3. 추리 채점·통계</span>
-      </button>
-      <button type="button" id="tab-btn-winners" onclick="switchTab('winners')" class="btn-jelly py-3 px-2 rounded-xl font-cute text-base sm:text-lg flex items-center justify-center gap-1.5 text-slate-600 hover:bg-amber-50">
-        <span>🏆</span>
-        <span>4. 게임 승자 발표</span>
-      </button>
-    </nav>
-  </header>
-
-  <main class="max-w-6xl mx-auto px-4 mt-5">
-
-    <!-- =========================================================
-         탭 1: 16명 명단 & 정답 + 활동 수행률 입력
-    ========================================================== -->
-    <section id="view-setup" class="space-y-5">
-      <div class="bg-white/95 rounded-3xl p-5 sm:p-6 shadow-md border-2 border-amber-100 space-y-4">
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h2 class="font-cute text-xl sm:text-2xl text-slate-800 flex items-center gap-2">
-              <span>👼</span>
-              <span>우리 반 16명 수호천사 정답표 & 활동 수행률 입력</span>
-            </h2>
-            <p class="text-xs sm:text-sm text-slate-500 mt-0.5">
-              <b>수호천사 이름</b>, 그 친구가 몰래 도와준 <b>비밀친구(마니또 대상)</b>, 그리고 <b>활동 수행률(%)</b>을 입력해 주세요!
-            </p>
-          </div>
-
-          <div class="flex items-center gap-2 flex-wrap">
-            <button type="button" onclick="toggleAnswerMask()" id="mask-answer-btn" class="btn-jelly px-3.5 py-2 rounded-xl bg-slate-800 text-white font-bold text-xs sm:text-sm">
-              🙈 정답 가리기
-            </button>
-            <button type="button" onclick="resetAllRows()" class="btn-jelly px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 font-bold text-xs sm:text-sm">
-              🧹 전체 비우기
-            </button>
-          </div>
-        </div>
-
-        <!-- 일괄 이름 붙여넣기 도우미 -->
-        <div class="bg-amber-50/70 p-3.5 rounded-2xl border border-amber-200 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-          <input
-            id="bulk-names-input"
-            type="text"
-            placeholder="이름 16명을 쉼표(,)나 띄어쓰기로 한 번에 붙여넣기 (예: 김민준, 이서연, 박도윤...)"
-            class="flex-1 px-3.5 py-2 rounded-xl border border-amber-300 bg-white text-xs sm:text-sm focus:outline-none focus:border-rose-400"
-          />
-          <button type="button" onclick="applyBulkNames()" class="btn-jelly px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs sm:text-sm shrink-0">
-            📥 1~16번 이름 일괄 채우기
-          </button>
-        </div>
-
-        <!-- 16명 입력 테이블 -->
-        <div class="overflow-x-auto rounded-2xl border border-slate-200">
-          <table class="w-full text-left border-collapse">
-            <thead>
-              <tr class="bg-amber-50 text-slate-700 text-xs sm:text-sm border-b border-amber-200">
-                <th class="py-3 px-3 font-bold w-14 text-center">번호</th>
-                <th class="py-3 px-3 font-bold">👼 수호천사 이름 (학생)</th>
-                <th class="py-3 px-3 font-bold">🎯 비밀친구 이름 (내가 도와준 대상)</th>
-                <th class="py-3 px-3 font-bold">⭐ 마니또 활동 수행률 (%)</th>
-                <th class="py-3 px-3 font-bold text-center">작은 상품 기준</th>
-              </tr>
-            </thead>
-            <tbody id="setup-table-body" class="divide-y divide-slate-100 text-sm">
-              <!-- JS 렌더링 (1~16번) -->
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <!-- =========================================================
-         탭 2: 학생 배부용 마니또 탐정 학습지 PDF 출력장치
-    ========================================================== -->
-    <section id="view-worksheet" class="hidden space-y-5">
-      <div class="bg-white/95 rounded-3xl p-5 sm:p-6 shadow-md border-2 border-sky-200 space-y-4">
-        <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <h2 class="font-cute text-xl sm:text-2xl text-slate-800 flex items-center gap-2">
-              <span>📄</span>
-              <span>학생 배부용 마니또 탐정 추리 학습지 PDF 출력</span>
-            </h2>
-            <p class="text-xs sm:text-sm text-slate-500 mt-1">
-              학습지에는 <b>① 우리 반 친구들의 마니또 추리표</b>와 <b>② 나를 도와준 나의 수호천사 추리 칸</b>이 함께 인쇄됩니다!
-            </p>
-          </div>
-
-          <button type="button" id="pdf-btn" onclick="generateDetectiveWorksheetPDF()" class="btn-jelly py-3.5 px-6 rounded-2xl bg-gradient-to-r from-sky-500 via-indigo-500 to-purple-500 hover:from-sky-600 hover:to-purple-600 text-white font-cute text-lg sm:text-xl shadow-lg flex items-center justify-center gap-2 shrink-0">
-            <span>📥</span>
-            <span id="pdf-btn-text">탐정 학습지 PDF 파일 저장</span>
-          </button>
-        </div>
-
-        <!-- 생성된 PDF 수동 다운로드/열기 안전 배너 -->
-        <div id="pdf-ready-banner" class="hidden rounded-2xl p-3.5 bg-emerald-50 border-2 border-emerald-300 flex flex-col sm:flex-row items-center justify-between gap-2.5 animate-pop">
-          <div class="text-xs sm:text-sm font-bold text-emerald-800">
-            🎉 탐정 추리 학습지 PDF가 완성되었어요! 자동 다운로드가 안 열렸다면 오른쪽 버튼을 눌러 주세요 뀽!
-          </div>
-          <div class="flex items-center gap-2 shrink-0">
-            <a id="pdf-manual-dl" href="#" download="우리반_마니또_탐정_학습지.pdf" class="btn-jelly px-4 py-2 rounded-xl bg-emerald-600 text-white font-bold text-xs sm:text-sm">
-              📥 PDF 다운로드
-            </a>
-            <a id="pdf-manual-open" href="#" target="_blank" rel="noopener noreferrer" class="btn-jelly px-4 py-2 rounded-xl bg-white text-emerald-800 border border-emerald-300 font-bold text-xs sm:text-sm">
-              👀 새 창에서 열기
-            </a>
-          </div>
-        </div>
-
-        <!-- 출력 옵션 -->
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-sky-100">
-          <div class="bg-sky-50/70 p-3.5 rounded-2xl border border-sky-200">
-            <label for="worksheet-mode-select" class="block text-xs font-bold text-sky-900 mb-1.5">1️⃣ 학습지 인쇄 분량 선택</label>
-            <select id="worksheet-mode-select" onchange="renderWorksheetPreview()" class="w-full px-3 py-2 rounded-xl border border-sky-200 bg-white text-xs sm:text-sm font-bold text-slate-700">
-              <option value="all16" selected>📚 16명 개별 맞춤형 학습지 (A4 16장 - 내 이름 칸 제외 출력)</option>
-              <option value="master1">📃 공통 탐정 학습지 원본 1장 (A4 1장 - 복사해서 배부용)</option>
-            </select>
-          </div>
-
-          <div class="bg-amber-50/70 p-3.5 rounded-2xl border border-amber-200">
-            <label for="worksheet-guide-input" class="block text-xs font-bold text-amber-900 mb-1.5">2️⃣ 학습지 상단 안내 문구</label>
-            <input
-              id="worksheet-guide-input"
-              type="text"
-              oninput="renderWorksheetPreview()"
-              value="그동안의 따뜻한 행동을 떠올리며 친구들의 비밀친구와 나의 수호천사를 추리해 보세요!"
-              class="w-full px-3 py-2 rounded-xl border border-amber-200 bg-white text-xs sm:text-sm text-slate-700"
-            />
-          </div>
-        </div>
-      </div>
-
-      <!-- 학습지 미리보기 카드 -->
-      <div id="worksheet-preview-box" class="bg-white rounded-3xl p-5 sm:p-7 shadow-md border-2 border-slate-200">
-        <!-- JS 렌더링 -->
-      </div>
-    </section>
-
-    <!-- =========================================================
-         탭 3: 학생별 추리 정답 입력 & 자동 채점/통계 장치
-    ========================================================== -->
-    <section id="view-scoring" class="hidden space-y-5">
-      <div class="bg-white/95 rounded-3xl p-5 sm:p-6 shadow-md border-2 border-rose-200 space-y-4">
-        <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div>
-            <h2 class="font-cute text-xl sm:text-2xl text-slate-800 flex items-center gap-2">
-              <span>🔍</span>
-              <span>학습지 회수 후 추리 채점 & 정답 통계 확인</span>
-            </h2>
-            <p class="text-xs sm:text-sm text-slate-500 mt-0.5">
-              각 학생을 선택하고 학습지에 적어 낸 <b>추리 답안</b>을 고르면 <b>맞춘 개수·나를 맞춘 인원·내 마니또 적중 여부</b>가 자동 계산돼요!
-            </p>
-          </div>
-
-          <div class="flex items-center gap-2 flex-wrap">
-            <button type="button" onclick="simulateRandomGuesses()" class="btn-jelly px-3.5 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-xs sm:text-sm">
-              🎲 가상 추리 답안 채우기 (테스트)
-            </button>
-            <button type="button" onclick="clearAllGuesses()" class="btn-jelly px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs sm:text-sm">
-              🔄 채점 초기화
-            </button>
-          </div>
-        </div>
-
-        <!-- 채점할 학생 선택 바 -->
-        <div class="bg-rose-50/70 p-4 rounded-2xl border border-rose-200 space-y-2.5">
-          <div class="flex items-center justify-between flex-wrap gap-2">
-            <span class="text-xs sm:text-sm font-bold text-rose-900">👇 답안을 입력할 학생(탐정)을 선택하세요:</span>
-            <span id="selected-detective-summary" class="text-xs font-bold px-3 py-1 rounded-full bg-white text-rose-700 border border-rose-200">
-              선택된 탐정: 1번 학생
-            </span>
-          </div>
-          <div id="detective-selector-chips" class="flex flex-wrap gap-1.5">
-            <!-- JS 렌더링 -->
-          </div>
-        </div>
-
-        <!-- 선택된 학생의 추리 답안 입력 카드 -->
-        <div id="detective-guess-editor" class="rounded-2xl border-2 border-amber-200 bg-amber-50/30 p-4 sm:p-5 space-y-4">
-          <!-- JS 렌더링 -->
-        </div>
-
-        <!-- 전체 16명 실시간 채점 요약 표 -->
-        <div class="pt-2">
-          <h3 class="font-cute text-lg sm:text-xl text-slate-800 mb-2.5">📊 전체 16명 실시간 추리 성적 요약표</h3>
-          <div class="overflow-x-auto rounded-2xl border border-slate-200">
-            <table class="w-full text-left border-collapse text-xs sm:text-sm">
-              <thead>
-                <tr class="bg-slate-100 text-slate-700 border-b border-slate-200">
-                  <th class="py-2.5 px-3 font-bold">번호</th>
-                  <th class="py-2.5 px-3 font-bold">학생 이름</th>
-                  <th class="py-2.5 px-3 font-bold text-center">① 맞춘 친구 수 (추리 적중)</th>
-                  <th class="py-2.5 px-3 font-bold text-center">② 나의 마니또 찾기</th>
-                  <th class="py-2.5 px-3 font-bold text-center">③ 나를 맞춘 친구 수 (은밀함)</th>
-                  <th class="py-2.5 px-3 font-bold text-center">활동 수행률</th>
-                </tr>
-              </thead>
-              <tbody id="scoring-summary-body" class="divide-y divide-slate-100">
-                <!-- JS 렌더링 -->
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- =========================================================
-         탭 4: 게임 승자 발표 (3명씩 2게임 + 작은 상품 수상자)
-    ========================================================== -->
-    <section id="view-winners" class="hidden space-y-5">
-      <!-- 우승 조건 & 작은 상품 기준 안내 카드 -->
-      <div class="bg-white/95 rounded-3xl p-5 sm:p-6 shadow-md border-2 border-amber-300 space-y-4">
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h2 class="font-cute text-2xl sm:text-3xl text-slate-800 flex items-center gap-2">
-              <span>🏆</span>
-              <span>우리 반 마니또 탐정 게임 최종 승자 발표!</span>
-            </h2>
-            <p class="text-xs sm:text-sm text-slate-500 mt-1">
-              두 가지 게임에서 각각 <b>최고의 승자 3명씩(총 6명)</b>을 선발하고, <b>활동 수행률 우수 천사</b>에게 작은 상품을 수여합니다!
-            </p>
-          </div>
-
-          <div class="flex items-center gap-2 bg-emerald-50 px-3.5 py-2.5 rounded-2xl border border-emerald-200 shrink-0">
-            <label for="small-prize-cutoff" class="text-xs font-bold text-emerald-900">🎁 작은 상품 기준 수행률:</label>
-            <input
-              id="small-prize-cutoff"
-              type="number"
-              min="0"
-              max="100"
-              value="80"
-              onchange="renderWinnersTab()"
-              class="w-16 px-2 py-1 rounded-lg border border-emerald-300 bg-white text-center font-bold text-sm text-emerald-800"
-            />
-            <span class="text-xs font-bold text-emerald-900">% 이상</span>
-          </div>
-        </div>
-
-        <!-- 2게임 승자 그리드 (각 3명씩) -->
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 pt-2">
-          <!-- 게임 1: 명탐정 왕 (많은 친구의 마니또를 맞춘 승자 3명) -->
-          <div class="rounded-3xl p-5 bg-gradient-to-br from-amber-50 via-yellow-50 to-orange-50 border-2 border-amber-300 shadow-sm space-y-3">
+    <!-- 명단 수정 모달 -->
+    <div id="edit-modal" class="no-print fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs hidden items-center justify-center p-4">
+        <div class="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 space-y-4">
             <div class="flex items-center justify-between">
-              <span class="px-3 py-1 rounded-full bg-amber-500 text-white font-bold text-xs">GAME 1 · 3명 선발</span>
-              <span class="text-2xl">🔍</span>
+                <h2 class="text-lg font-bold text-slate-900">👥 학생 명단 수정 (16명)</h2>
+                <button onclick="closeEditStudentsModal()" class="text-slate-400 hover:text-slate-600 text-xl leading-none">&times;</button>
             </div>
-            <h3 class="font-cute text-xl sm:text-2xl text-amber-900">
-              🥇 제1게임: 명탐정 추리왕 TOP 3
-            </h3>
-            <p class="text-xs text-amber-800 leading-relaxed">
-              <b>우승 조건:</b> 많은 친구의 마니또(비밀친구)를 정확하게 맞춘 친구! <i>(동점 시 나의 마니또 적중 및 활동 수행률 우선)</i>
+            <p class="text-xs text-slate-500">
+                한 줄에 한 명씩 총 16명의 이름을 입력해 주세요. 저장 시 두 곡의 배치가 새 명단으로 업데이트됩니다.
             </p>
-            <div id="game1-winners-list" class="space-y-2.5 pt-1">
-              <!-- JS 렌더링 -->
+            <textarea id="students-textarea" rows="10"
+                class="w-full border border-slate-300 rounded-xl p-3 text-sm font-medium focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none"></textarea>
+            <div id="modal-error" class="hidden text-xs font-semibold text-rose-600 bg-rose-50 p-2.5 rounded-lg"></div>
+            <div class="flex justify-end gap-2 pt-2">
+                <button onclick="resetDefaultStudents()" class="px-3 py-2 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition mr-auto">
+                    기본 명단 복원
+                </button>
+                <button onclick="closeEditStudentsModal()" class="px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition">
+                    취소
+                </button>
+                <button onclick="saveStudentsFromModal()" class="px-4 py-2 text-sm font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl transition">
+                    저장하기
+                </button>
             </div>
-          </div>
-
-          <!-- 게임 2: 완벽한 수호천사 왕 (나의 마니또는 나를 맞췄는데, 다른 친구들은 나를 못 찾은 승자 3명) -->
-          <div class="rounded-3xl p-5 bg-gradient-to-br from-rose-50 via-pink-50 to-purple-50 border-2 border-rose-300 shadow-sm space-y-3">
-            <div class="flex items-center justify-between">
-              <span class="px-3 py-1 rounded-full bg-rose-500 text-white font-bold text-xs">GAME 2 · 3명 선발</span>
-              <span class="text-2xl">👼</span>
-            </div>
-            <h3 class="font-cute text-xl sm:text-2xl text-rose-900">
-              🥈 제2게임: 완벽한 은밀 수호천사 TOP 3
-            </h3>
-            <p class="text-xs text-rose-800 leading-relaxed">
-              <b>우승 조건:</b> ① 내가 도와준 <b>비밀친구는 나를 정확히 맞췄고</b>, ② 다른 많은 친구들은 나를 찾지 못한 친구!
-            </p>
-            <div id="game2-winners-list" class="space-y-2.5 pt-1">
-              <!-- JS 렌더링 -->
-            </div>
-          </div>
         </div>
+    </div>
 
-        <!-- 추가 시상: 마니또 활동 수행률 우수자 (작은 상품) -->
-        <div class="rounded-3xl p-5 bg-gradient-to-r from-emerald-50 via-teal-50 to-sky-50 border-2 border-emerald-300 space-y-3">
-          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div>
-              <h3 class="font-cute text-xl sm:text-2xl text-emerald-900 flex items-center gap-2">
-                <span>🎁</span>
-                <span>특별 시상: 마니또 활동 수행 우수 천사 (작은 상품)</span>
-              </h3>
-              <p class="text-xs text-emerald-800 mt-0.5">
-                선생님이 입력한 <b>마니또 활동 수행률</b>이 기준 이상인 성실한 수호천사 친구들입니다!
-              </p>
-            </div>
-            <span id="small-prize-count-badge" class="text-xs font-bold px-3 py-1.5 rounded-full bg-emerald-600 text-white self-start sm:self-auto">
-              수상 대상: 0명
-            </span>
-          </div>
-
-          <div id="small-prize-winners-grid" class="flex flex-wrap gap-2 pt-1">
-            <!-- JS 렌더링 -->
-          </div>
+    <!-- 알림 토스트 메시지 (alert 대체) -->
+    <div id="toast" class="no-print fixed bottom-5 left-1/2 -translate-x-1/2 z-50 pointer-events-none opacity-0 transition-all duration-300 translate-y-2">
+        <div id="toast-inner" class="bg-slate-900 text-white text-sm font-medium px-4 py-2.5 rounded-xl shadow-lg flex items-center gap-2">
+            <span id="toast-msg">저장되었습니다.</span>
         </div>
-      </div>
-    </section>
+    </div>
 
-  </main>
+    <script>
+        // ==========================================
+        // 1. 초기 데이터 및 상태 관리
+        // ==========================================
+        const DEFAULT_STUDENTS = [
+            "강지유", "권지안", "김도운", "김별하",
+            "김은우", "남도희", "문단비", "박시은",
+            "박원",   "송유나", "유태후", "윤하진",
+            "이채백", "이채원", "최아윤", "최원우"
+        ];
 
-  <script>
-    // ---------------------------------------------------------
-    // 1. 상태 관리 (16명 고정 슬롯)
-    // ---------------------------------------------------------
-    const STORAGE_KEY = "manito_detective_16_v1";
-    const STUDENT_COUNT = 16;
+        const STORAGE_KEY = 'cupta_seating_state_v1';
 
-    const state = {
-      currentTab: "setup",
-      maskAnswers: false,
-      selectedDetectiveIdx: 0,
-      students: Array.from({ length: STUDENT_COUNT }, (_, i) => ({
-        id: i + 1,
-        angel: "",       // 수호천사 이름 (학생 본인)
-        target: "",      // 비밀친구 이름 (이 학생이 도와준 대상)
-        performance: 100 // 활동 수행률 (0~100%)
-      })),
-      // guesses[detectiveIdx] = { myAngelGuess: "추리한 나의 수호천사 이름", pairGuesses: { [angelIdx]: "추리한 비밀친구 이름" } }
-      guesses: {}
-    };
+        // 기본 상태 생성 함수
+        function createDefaultState() {
+            // 2번곡은 기본적으로 1번곡에서 앞뒤 줄을 바꾼 상태로 제안하여 편리함 제공
+            const song1Seats = [...DEFAULT_STUDENTS];
+            const song2Seats = [
+                ...DEFAULT_STUDENTS.slice(8, 16),
+                ...DEFAULT_STUDENTS.slice(0, 8)
+            ];
+            return {
+                songs: [
+                    {
+                        id: 0,
+                        badge: "1번곡",
+                        title: "1번곡: 오펜바흐 캉캉 (Can-Can)",
+                        theme: "rose",
+                        seats: song1Seats
+                    },
+                    {
+                        id: 1,
+                        badge: "2번곡",
+                        title: "2번곡: We Wish You a Merry Christmas",
+                        theme: "emerald",
+                        seats: song2Seats
+                    }
+                ],
+                activeTab: 0,               // 0, 1, 또는 'both'
+                zigzagDir: 'bottom-right',  // 'bottom-right' (-- -- -- -- /   -- -- -- --) 또는 'top-right'
+                audiencePos: 'bottom'       // 'bottom' (아래가 관객석) 또는 'top' (위가 관객석)
+            };
+        }
 
-    function escapeHtml(str) {
-      return String(str ?? "")
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;")
-        .replace(/'/g, "&#39;");
-    }
-
-    let toastTimer = null;
-    function showToast(msg, icon = "🕵️‍♂️") {
-      const box = document.getElementById("toast-box");
-      const msgEl = document.getElementById("toast-msg");
-      const iconEl = document.getElementById("toast-icon");
-      if (!box || !msgEl || !iconEl) return;
-      iconEl.textContent = icon;
-      msgEl.textContent = msg;
-      box.classList.remove("opacity-0", "-translate-y-4");
-      box.classList.add("opacity-100", "translate-y-0");
-      if (toastTimer) clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => {
-        box.classList.add("opacity-0", "-translate-y-4");
-        box.classList.remove("opacity-100", "translate-y-0");
-      }, 3000);
-    }
-
-    let confirmResolver = null;
-    function openConfirm(title, desc) {
-      const modal = document.getElementById("confirm-modal");
-      if (!modal) return Promise.resolve(true);
-      document.getElementById("confirm-title").textContent = title;
-      document.getElementById("confirm-desc").textContent = desc;
-      modal.classList.remove("hidden");
-      modal.classList.add("flex");
-      return new Promise((resolve) => {
-        confirmResolver = resolve;
-      });
-    }
-
-    window.closeConfirm = function(ok) {
-      const modal = document.getElementById("confirm-modal");
-      if (modal) {
-        modal.classList.add("hidden");
-        modal.classList.remove("flex");
-      }
-      if (confirmResolver) {
-        const fn = confirmResolver;
-        confirmResolver = null;
-        fn(Boolean(ok));
-      }
-    };
-
-    function saveState() {
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify({
-          students: state.students,
-          guesses: state.guesses
-        }));
-      } catch (e) {}
-    }
-
-    function loadState() {
-      try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (!raw) return;
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed.students)) {
-          for (let i = 0; i < STUDENT_COUNT; i++) {
-            if (parsed.students[i]) {
-              state.students[i].angel = String(parsed.students[i].angel || "");
-              state.students[i].target = String(parsed.students[i].target || "");
-              state.students[i].performance = Number.isFinite(Number(parsed.students[i].performance))
-                ? Math.max(0, Math.min(100, Number(parsed.students[i].performance)))
-                : 100;
+        // 로컬 스토리지에서 상태 불러오기 (에러 처리 포함)
+        function loadState() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY);
+                if (!raw) return createDefaultState();
+                const parsed = JSON.parse(raw);
+                if (parsed && Array.isArray(parsed.songs) && parsed.songs.length === 2) {
+                    return parsed;
+                }
+            } catch (e) {
+                console.error("상태 불러오기 실패:", e);
             }
-          }
+            return createDefaultState();
         }
-        if (parsed.guesses && typeof parsed.guesses === "object") {
-          state.guesses = parsed.guesses;
-        }
-      } catch (e) {}
-    }
 
-    // ---------------------------------------------------------
-    // 2. 탭 전환
-    // ---------------------------------------------------------
-    window.switchTab = function(tabName) {
-      state.currentTab = tabName;
-      ["setup", "worksheet", "scoring", "winners"].forEach((t) => {
-        const view = document.getElementById(`view-${t}`);
-        const btn = document.getElementById(`tab-btn-${t}`);
-        if (view) {
-          if (t === tabName) view.classList.remove("hidden");
-          else view.classList.add("hidden");
-        }
-        if (btn) {
-          btn.className = t === tabName
-            ? "btn-jelly py-3 px-2 rounded-xl font-cute text-base sm:text-lg flex items-center justify-center gap-1.5 bg-gradient-to-r from-amber-400 to-rose-400 text-white shadow-md"
-            : "btn-jelly py-3 px-2 rounded-xl font-cute text-base sm:text-lg flex items-center justify-center gap-1.5 text-slate-600 hover:bg-amber-50";
-        }
-      });
-
-      if (tabName === "setup") renderSetupTable();
-      if (tabName === "worksheet") renderWorksheetPreview();
-      if (tabName === "scoring") renderScoringTab();
-      if (tabName === "winners") renderWinnersTab();
-    };
-
-    // ---------------------------------------------------------
-    // 3. 탭 1: 16명 명단 & 정답 입력 및 기존 마니또 데이터 연동
-    // ---------------------------------------------------------
-    window.importFromMainManitoApp = function() {
-      try {
-        const candidates = [];
-        for (let i = 0; i < localStorage.length; i++) {
-          const k = localStorage.key(i);
-          if (k && k.startsWith("manito_angel_v4_")) {
-            const parsed = JSON.parse(localStorage.getItem(k) || "{}");
-            if (Array.isArray(parsed.assignments) && parsed.assignments.length > 0) {
-              candidates.push(parsed.assignments);
+        function saveState() {
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+            } catch (e) {
+                console.error("상태 저장 실패:", e);
             }
-          }
-        }
-        if (candidates.length === 0) {
-          showToast("기존 수호천사 마니또 게임 저장 데이터가 없어요! 아래 칸에 직접 입력해 주세요 뀽!", "⚠️");
-          return;
-        }
-        const latest = candidates[0];
-        for (let i = 0; i < STUDENT_COUNT; i++) {
-          if (latest[i]) {
-            state.students[i].angel = String(latest[i].angel || "");
-            state.students[i].target = String(latest[i].target || "");
-          } else {
-            state.students[i].angel = "";
-            state.students[i].target = "";
-          }
-        }
-        saveState();
-        renderAll();
-        showToast(`기존 배정 명단 ${Math.min(16, latest.length)}명을 불러왔어요 뀽! 🎉`, "🔄");
-      } catch (e) {
-        showToast("데이터 불러오기 중 오류가 발생했어요.", "⚠️");
-      }
-    };
-
-    window.fillSample16Data = function() {
-      const sampleNames = [
-        "김민준", "이서연", "박도윤", "최지우",
-        "정하준", "강서윤", "조시우", "윤하은",
-        "장주원", "임지아", "한지호", "오수아",
-        "서준서", "신소율", "권도현", "황다은"
-      ];
-      const samplePerf = [100, 95, 90, 100, 85, 95, 75, 100, 90, 80, 95, 100, 70, 90, 85, 95];
-      for (let i = 0; i < STUDENT_COUNT; i++) {
-        state.students[i].angel = sampleNames[i];
-        state.students[i].target = sampleNames[(i + 3) % STUDENT_COUNT];
-        state.students[i].performance = samplePerf[i];
-      }
-      saveState();
-      renderAll();
-      showToast("16명 예시 명단과 정답, 활동 수행률이 채워졌어요 뀽!", "🐣");
-    };
-
-    window.applyBulkNames = function() {
-      const input = document.getElementById("bulk-names-input");
-      if (!input) return;
-      const tokens = input.value
-        .split(/[\n,\t\s]+/)
-        .map((s) => s.trim())
-        .filter(Boolean);
-      if (tokens.length === 0) {
-        showToast("붙여넣을 친구 이름을 입력해 주세요!", "⚠️");
-        return;
-      }
-      for (let i = 0; i < STUDENT_COUNT; i++) {
-        state.students[i].angel = tokens[i] || "";
-      }
-      saveState();
-      renderAll();
-      showToast(`${Math.min(16, tokens.length)}명의 이름이 1~16번 칸에 입력되었어요 뀽!`, "📥");
-    };
-
-    window.resetAllRows = async function() {
-      const ok = await openConfirm("16명 명단과 채점 기록을 비울까요?", "입력된 모든 이름, 정답, 채점 데이터가 초기화됩니다.");
-      if (!ok) return;
-      for (let i = 0; i < STUDENT_COUNT; i++) {
-        state.students[i] = { id: i + 1, angel: "", target: "", performance: 100 };
-      }
-      state.guesses = {};
-      saveState();
-      renderAll();
-      showToast("전체 명단이 깨끗하게 초기화되었어요 뀽!", "🧹");
-    };
-
-    window.toggleAnswerMask = function() {
-      state.maskAnswers = !state.maskAnswers;
-      const btn = document.getElementById("mask-answer-btn");
-      if (btn) {
-        btn.textContent = state.maskAnswers ? "👀 정답 보이기" : "🙈 정답 가리기";
-      }
-      renderSetupTable();
-    };
-
-    window.onStudentFieldChange = function(idx, field, value) {
-      if (!state.students[idx]) return;
-      if (field === "performance") {
-        const num = Math.max(0, Math.min(100, Number(value) || 0));
-        state.students[idx].performance = num;
-      } else {
-        state.students[idx][field] = String(value || "").trim();
-      }
-      saveState();
-      if (field === "performance") {
-        const badge = document.getElementById(`perf-badge-${idx}`);
-        const cutoff = Number(document.getElementById("small-prize-cutoff")?.value || 80);
-        if (badge) {
-          const pass = state.students[idx].performance >= cutoff;
-          badge.className = pass
-            ? "inline-block px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700 font-bold text-xs"
-            : "inline-block px-2.5 py-1 rounded-full bg-slate-100 text-slate-400 font-bold text-xs";
-          badge.textContent = pass ? "🎁 상품 대상" : "미달";
-        }
-      }
-    };
-
-    function renderSetupTable() {
-      const tbody = document.getElementById("setup-table-body");
-      if (!tbody) return;
-      const cutoff = Number(document.getElementById("small-prize-cutoff")?.value || 80);
-      const validNames = state.students.map((s) => s.angel).filter(Boolean);
-
-      tbody.innerHTML = state.students
-        .map((st, idx) => {
-          const pass = st.performance >= cutoff && Boolean(st.angel);
-          const datalistId = `target-list-${idx}`;
-          const optionsHtml = validNames
-            .filter((n) => n !== st.angel)
-            .map((n) => `<option value="${escapeHtml(n)}"></option>`)
-            .join("");
-
-          return `
-            <tr class="hover:bg-amber-50/40">
-              <td class="py-2.5 px-3 text-center font-bold text-slate-400">${idx + 1}</td>
-              <td class="py-2.5 px-3">
-                <input
-                  type="text"
-                  value="${escapeHtml(st.angel)}"
-                  placeholder="${idx + 1}번 수호천사 이름"
-                  onchange="onStudentFieldChange(${idx}, 'angel', this.value); renderSetupTable();"
-                  class="w-full px-3 py-2 rounded-xl border border-amber-200 focus:border-rose-400 focus:outline-none font-bold text-slate-800 bg-white"
-                />
-              </td>
-              <td class="py-2.5 px-3">
-                <input
-                  type="${state.maskAnswers ? "password" : "text"}"
-                  list="${datalistId}"
-                  value="${escapeHtml(st.target)}"
-                  placeholder="비밀친구(대상) 이름"
-                  onchange="onStudentFieldChange(${idx}, 'target', this.value)"
-                  class="w-full px-3 py-2 rounded-xl border border-rose-200 focus:border-rose-400 focus:outline-none font-bold text-rose-600 bg-rose-50/30"
-                />
-                <datalist id="${datalistId}">${optionsHtml}</datalist>
-              </td>
-              <td class="py-2.5 px-3">
-                <div class="flex items-center gap-1.5">
-                  <input
-                    type="number"
-                    min="0"
-                    max="100"
-                    value="${st.performance}"
-                    onchange="onStudentFieldChange(${idx}, 'performance', this.value)"
-                    class="w-20 px-2.5 py-2 rounded-xl border border-emerald-200 focus:border-emerald-500 focus:outline-none text-center font-bold text-slate-700 bg-white"
-                  />
-                  <span class="text-xs font-bold text-slate-500">%</span>
-                </div>
-              </td>
-              <td class="py-2.5 px-3 text-center">
-                <span id="perf-badge-${idx}" class="inline-block px-2.5 py-1 rounded-full font-bold text-xs ${
-                  pass ? "bg-emerald-100 text-emerald-700" : "bg-slate-100 text-slate-400"
-                }">
-                  ${pass ? "🎁 상품 대상" : "기준 미만"}
-                </span>
-              </td>
-            </tr>`;
-        })
-        .join("");
-    }
-
-    // ---------------------------------------------------------
-    // 4. 탭 2: 학생 배부용 탐정 학습지 미리보기 & 직접 PDF 저장
-    // ---------------------------------------------------------
-    function getFilledStudents() {
-      return state.students.filter((s) => s.angel.trim().length > 0);
-    }
-
-    function renderWorksheetPreview() {
-      const box = document.getElementById("worksheet-preview-box");
-      if (!box) return;
-      const list = getFilledStudents();
-      const guide = document.getElementById("worksheet-guide-input")?.value || "";
-      const mode = document.getElementById("worksheet-mode-select")?.value || "all16";
-
-      if (list.length === 0) {
-        box.innerHTML = `<div class="py-10 text-center text-slate-400 text-sm">먼저 <b>[1. 16명 명단·정답]</b> 탭에서 친구 이름을 입력해 주세요 뀽! 🕵️‍♂️</div>`;
-        return;
-      }
-
-      const sampleOwner = mode === "all16" ? list[0].angel : "________________";
-
-      box.innerHTML = `
-        <div class="space-y-4">
-          <div class="flex items-center justify-between text-xs text-slate-500 border-b border-slate-100 pb-2">
-            <span>👀 아래는 실제 A4 학습지 미리보기 예시입니다. (${mode === "all16" ? `총 ${list.length}장 개별 생성` : "공통 원본 1장 생성"})</span>
-            <span class="font-bold text-sky-700">정답은 인쇄되지 않아요!</span>
-          </div>
-
-          <div class="max-w-2xl mx-auto rounded-2xl border-2 border-slate-700 p-5 sm:p-6 bg-white space-y-4">
-            <div class="flex items-center justify-between border-b-2 border-slate-700 pb-3">
-              <div>
-                <span class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900">우리 반 비밀 수사대 🔍</span>
-                <h3 class="font-cute text-2xl text-slate-900 mt-1">🕵️‍♂️ 마니또 탐정 추리 학습지</h3>
-              </div>
-              <div class="text-sm font-bold border-2 border-slate-400 rounded-xl px-4 py-2 bg-slate-50">
-                탐정 이름: <span class="text-rose-600">${escapeHtml(sampleOwner)}</span>
-              </div>
-            </div>
-
-            <p class="text-xs sm:text-sm bg-amber-50 border border-amber-300 rounded-xl px-3.5 py-2 font-medium text-slate-700">
-              💡 ${escapeHtml(guide)}
-            </p>
-
-            <!-- 미션 1: 나의 마니또 추리 -->
-            <div class="rounded-xl border-2 border-rose-400 bg-rose-50/40 p-3.5 space-y-1.5">
-              <div class="font-cute text-base text-rose-800">💖 미션 1. 나를 몰래 도와준 [나의 마니또(수호천사)]는 누구일까요?</div>
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs sm:text-sm pt-1">
-                <div class="bg-white border border-rose-200 rounded-lg px-3 py-2 font-bold">
-                  내가 추리한 나의 마니또: ___________________
-                </div>
-                <div class="bg-white border border-rose-200 rounded-lg px-3 py-2 text-slate-600">
-                  결정적 증거(이유): _______________________
-                </div>
-              </div>
-            </div>
-
-            <!-- 미션 2: 우리 반 친구들의 마니또 추리표 -->
-            <div>
-              <div class="font-cute text-base text-slate-800 mb-2">🔎 미션 2. 친구들은 각각 누구의 마니또(수호천사)였을까요?</div>
-              <div class="grid grid-cols-2 gap-2 text-xs sm:text-sm">
-                ${list.map((st, i) => `
-                  <div class="flex items-center justify-between border border-slate-300 rounded-lg px-3 py-2 ${mode === "all16" && i === 0 ? "bg-slate-100 text-slate-400" : "bg-white"}">
-                    <span class="font-bold">${i + 1}. ${escapeHtml(st.angel)} ➔</span>
-                    <span class="text-slate-500">${mode === "all16" && i === 0 ? "(나는 비밀!)" : "_______________"}</span>
-                  </div>
-                `).join("")}
-              </div>
-            </div>
-          </div>
-        </div>
-      `;
-    }
-
-    function drawRoundedBox(ctx, x, y, w, h, r) {
-      ctx.beginPath();
-      ctx.moveTo(x + r, y);
-      ctx.arcTo(x + w, y, x + w, y + h, r);
-      ctx.arcTo(x + w, y + h, x, y + h, r);
-      ctx.arcTo(x, y + h, x, y, r);
-      ctx.arcTo(x, y, x + w, y, r);
-      ctx.closePath();
-    }
-
-    function renderWorksheetPageCanvas(studentsList, ownerNameOrNull, guideText) {
-      const W = 1240;
-      const H = 1754; // A4 비율
-      const canvas = document.createElement("canvas");
-      canvas.width = W;
-      canvas.height = H;
-      const ctx = canvas.getContext("2d");
-
-      const cuteFont = "'Jua', 'Pretendard', 'Malgun Gothic', sans-serif";
-      const bodyFont = "'Pretendard', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif";
-
-      ctx.fillStyle = "#FFFFFF";
-      ctx.fillRect(0, 0, W, H);
-
-      // 외곽 테두리
-      drawRoundedBox(ctx, 44, 44, W - 88, H - 88, 28);
-      ctx.strokeStyle = "#334155";
-      ctx.lineWidth = 4;
-      ctx.stroke();
-
-      // 상단 헤더
-      drawRoundedBox(ctx, 76, 74, 240, 38, 18);
-      ctx.fillStyle = "#FEF3C7";
-      ctx.fill();
-      ctx.font = `700 20px ${bodyFont}`;
-      ctx.fillStyle = "#92400E";
-      ctx.textBaseline = "middle";
-      ctx.fillText("우리 반 비밀 수사대 🔍", 98, 94);
-
-      ctx.font = `700 48px ${cuteFont}`;
-      ctx.fillStyle = "#0F172A";
-      ctx.fillText("🕵️‍♂️ 마니또 탐정 추리 학습지", 76, 152);
-
-      // 탐정 이름 칸
-      drawRoundedBox(ctx, W - 430, 86, 354, 74, 18);
-      ctx.fillStyle = "#F8FAFC";
-      ctx.fill();
-      ctx.strokeStyle = "#64748B";
-      ctx.lineWidth = 3;
-      ctx.stroke();
-      ctx.font = `700 26px ${bodyFont}`;
-      ctx.fillStyle = "#334155";
-      ctx.fillText("탐정 이름:", W - 406, 124);
-      if (ownerNameOrNull) {
-        ctx.font = `700 32px ${cuteFont}`;
-        ctx.fillStyle = "#E11D48";
-        ctx.fillText(ownerNameOrNull, W - 270, 124);
-      }
-
-      // 구분선
-      ctx.strokeStyle = "#334155";
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(76, 192);
-      ctx.lineTo(W - 76, 192);
-      ctx.stroke();
-
-      // 안내 문구
-      drawRoundedBox(ctx, 76, 214, W - 152, 64, 16);
-      ctx.fillStyle = "#FFFBEB";
-      ctx.fill();
-      ctx.strokeStyle = "#FCD34D";
-      ctx.lineWidth = 2.5;
-      ctx.stroke();
-      ctx.font = `600 22px ${bodyFont}`;
-      ctx.fillStyle = "#334155";
-      ctx.fillText(`💡 ${guideText}`, 98, 247);
-
-      // 미션 1: 나의 마니또 추리 박스
-      drawRoundedBox(ctx, 76, 302, W - 152, 220, 22);
-      ctx.fillStyle = "#FFF1F2";
-      ctx.fill();
-      ctx.strokeStyle = "#FB7185";
-      ctx.lineWidth = 3;
-      ctx.stroke();
-
-      ctx.font = `700 28px ${cuteFont}`;
-      ctx.fillStyle = "#9F1239";
-      ctx.fillText("💖 미션 1. 나를 몰래 도와준 [나의 마니또(수호천사)]는 누구일까요?", 104, 344);
-
-      drawRoundedBox(ctx, 104, 376, W - 208, 56, 14);
-      ctx.fillStyle = "#FFFFFF";
-      ctx.fill();
-      ctx.strokeStyle = "#FECDD3";
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      ctx.font = `700 24px ${bodyFont}`;
-      ctx.fillStyle = "#1E293B";
-      ctx.fillText("▶ 내가 추리한 나의 마니또 이름 :  ______________________________________", 126, 405);
-
-      drawRoundedBox(ctx, 104, 444, W - 208, 56, 14);
-      ctx.fillStyle = "#FFFFFF";
-      ctx.fill();
-      ctx.strokeStyle = "#FECDD3";
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      ctx.font = `600 22px ${bodyFont}`;
-      ctx.fillStyle = "#475569";
-      ctx.fillText("▶ 그렇게 생각한 결정적 증거(이유) : _____________________________________", 126, 473);
-
-      // 미션 2: 친구들의 마니또 추리하기 (2열 8행 = 16칸)
-      ctx.font = `700 28px ${cuteFont}`;
-      ctx.fillStyle = "#0F172A";
-      ctx.fillText("🔎 미션 2. 우리 반 친구들은 각각 누구의 마니또(수호천사)였을까요?", 76, 566);
-
-      ctx.font = `500 20px ${bodyFont}`;
-      ctx.fillStyle = "#64748B";
-      ctx.fillText("※ 수호천사(왼쪽)가 몰래 도와준 비밀친구(오른쪽)의 이름을 추리해서 적어 보세요!", 76, 600);
-
-      const gridTop = 626;
-      const colGap = 28;
-      const colW = (W - 152 - colGap) / 2;
-      const rowH = 108;
-      const rowGap = 14;
-
-      for (let i = 0; i < 16; i++) {
-        const st = studentsList[i] || { angel: `${i + 1}번 친구` };
-        const col = i < 8 ? 0 : 1;
-        const row = i % 8;
-        const x = 76 + col * (colW + colGap);
-        const y = gridTop + row * (rowH + rowGap);
-        const isSelf = ownerNameOrNull && st.angel === ownerNameOrNull;
-
-        drawRoundedBox(ctx, x, y, colW, rowH, 16);
-        ctx.fillStyle = isSelf ? "#F1F5F9" : "#FFFFFF";
-        ctx.fill();
-        ctx.strokeStyle = isSelf ? "#CBD5E1" : "#94A3B8";
-        ctx.lineWidth = 2.5;
-        ctx.stroke();
-
-        // 번호 원형 배지
-        ctx.fillStyle = isSelf ? "#94A3B8" : "#F59E0B";
-        ctx.beginPath();
-        ctx.arc(x + 32, y + rowH / 2, 18, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.font = `700 18px ${bodyFont}`;
-        ctx.fillStyle = "#FFFFFF";
-        ctx.textAlign = "center";
-        ctx.fillText(String(i + 1), x + 32, y + rowH / 2 + 1);
-
-        // 수호천사 이름
-        ctx.textAlign = "left";
-        ctx.font = `700 25px ${bodyFont}`;
-        ctx.fillStyle = isSelf ? "#64748B" : "#0F172A";
-        ctx.fillText(`${st.angel}`, x + 64, y + rowH / 2 + 1);
-
-        // 화살표 & 정답 기입 칸
-        ctx.font = `700 22px ${bodyFont}`;
-        ctx.fillStyle = "#E11D48";
-        ctx.fillText("➔", x + 225, y + rowH / 2 + 1);
-
-        if (isSelf) {
-          ctx.font = `600 20px ${bodyFont}`;
-          ctx.fillStyle = "#64748B";
-          ctx.fillText("(내 칸은 비밀이에요 🤫)", x + 265, y + rowH / 2 + 1);
-        } else {
-          drawRoundedBox(ctx, x + 262, y + 22, colW - 280, rowH - 44, 12);
-          ctx.fillStyle = "#FFFBEB";
-          ctx.fill();
-          ctx.strokeStyle = "#FCD34D";
-          ctx.lineWidth = 2;
-          ctx.stroke();
-        }
-      }
-
-      // 하단 안내
-      ctx.font = `600 20px ${bodyFont}`;
-      ctx.fillStyle = "#64748B";
-      ctx.textAlign = "center";
-      ctx.fillText("✨ 작성이 끝나면 선생님께 제출해 주세요! 가장 많이 맞춘 명탐정과 완벽한 수호천사를 발표합니다! ✨", W / 2, H - 78);
-
-      return canvas;
-    }
-
-    let lastPdfUrl = "";
-    window.generateDetectiveWorksheetPDF = async function() {
-      const list = getFilledStudents();
-      if (list.length === 0) {
-        showToast("먼저 1번 탭에서 학생 이름을 입력해 주세요 뀽!", "⚠️");
-        return;
-      }
-      if (!window.jspdf || !window.jspdf.jsPDF) {
-        showToast("PDF 라이브러리를 불러오는 중입니다. 잠시 후 다시 눌러주세요!", "⚠️");
-        return;
-      }
-
-      const btn = document.getElementById("pdf-btn");
-      const btnText = document.getElementById("pdf-btn-text");
-      if (btn) btn.disabled = true;
-      if (btnText) btnText.textContent = "학습지 PDF 생성 중... ⏳";
-
-      try {
-        if (document.fonts && document.fonts.ready) {
-          await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 700))]);
         }
 
-        const { jsPDF } = window.jspdf;
-        const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
-        const mode = document.getElementById("worksheet-mode-select")?.value || "all16";
-        const guide = document.getElementById("worksheet-guide-input")?.value || "";
+        let state = loadState();
+        let selectedSeat = null;        // 클릭 자리바꾸기용 { songIdx, seatIdx }
+        let draggedSeat = null;         // 드래그 자리바꾸기용 { songIdx, seatIdx }
+        let highlightedStudent = null;  // 두 곡 비교 시 동선 강조용 학생 이름
+        let toastTimer = null;
 
-        if (mode === "master1") {
-          const canvas = renderWorksheetPageCanvas(list, null, guide);
-          pdf.addImage(canvas.toDataURL("image/jpeg", 0.93), "JPEG", 0, 0, 210, 297);
-        } else {
-          for (let i = 0; i < list.length; i++) {
-            if (i > 0) pdf.addPage();
-            const canvas = renderWorksheetPageCanvas(list, list[i].angel, guide);
-            pdf.addImage(canvas.toDataURL("image/jpeg", 0.92), "JPEG", 0, 0, 210, 297);
-          }
+        // ==========================================
+        // 2. 토스트 알림 유틸리티
+        // ==========================================
+        function showToast(msg) {
+            const toast = document.getElementById('toast');
+            const toastMsg = document.getElementById('toast-msg');
+            toastMsg.textContent = msg;
+            toast.classList.remove('opacity-0', 'translate-y-2');
+            toast.classList.add('opacity-100', 'translate-y-0');
+
+            clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => {
+                toast.classList.remove('opacity-100', 'translate-y-0');
+                toast.classList.add('opacity-0', 'translate-y-2');
+            }, 2200);
         }
 
-        const blob = pdf.output("blob");
-        if (lastPdfUrl) {
-          try { URL.revokeObjectURL(lastPdfUrl); } catch (e) {}
-        }
-        lastPdfUrl = URL.createObjectURL(blob);
-
-        const fileName = mode === "master1" ? "우리반_마니또_탐정_학습지_공통본.pdf" : "우리반_마니또_탐정_학습지_16명개별본.pdf";
-        const dlEl = document.getElementById("pdf-manual-dl");
-        const openEl = document.getElementById("pdf-manual-open");
-        const banner = document.getElementById("pdf-ready-banner");
-        if (dlEl) { dlEl.href = lastPdfUrl; dlEl.download = fileName; }
-        if (openEl) { openEl.href = lastPdfUrl; }
-        if (banner) banner.classList.remove("hidden");
-
-        const a = document.createElement("a");
-        a.href = lastPdfUrl;
-        a.download = fileName;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-
-        showToast("탐정 추리 학습지 PDF가 저장되었어요 뀽! 📥✨", "🎉");
-      } catch (err) {
-        showToast("PDF 생성 중 오류가 발생했어요. 다시 시도해 주세요!", "⚠️");
-      } finally {
-        if (btn) btn.disabled = false;
-        if (btnText) btnText.textContent = "탐정 학습지 PDF 파일 저장";
-      }
-    };
-
-    // ---------------------------------------------------------
-    // 5. 탭 3: 학생별 추리 정답 입력 & 자동 통계 계산 엔진
-    // ---------------------------------------------------------
-    function ensureGuessRecord(detIdx) {
-      if (!state.guesses[detIdx]) {
-        state.guesses[detIdx] = { myAngelGuess: "", pairGuesses: {} };
-      }
-      if (!state.guesses[detIdx].pairGuesses) {
-        state.guesses[detIdx].pairGuesses = {};
-      }
-      return state.guesses[detIdx];
-    }
-
-    function computeAllScores() {
-      const n = STUDENT_COUNT;
-      // 각 학생 i에 대해 실제 '나를 도와준 나의 수호천사(realMyAngel)' 찾기
-      const realMyAngelOf = Array(n).fill("");
-      for (let i = 0; i < n; i++) {
-        const angelName = state.students[i].angel;
-        const targetName = state.students[i].target;
-        if (!angelName || !targetName) continue;
-        const targetIdx = state.students.findIndex((s) => s.angel === targetName);
-        if (targetIdx !== -1) {
-          realMyAngelOf[targetIdx] = angelName;
-        }
-      }
-
-      // 각 학생 i에 대해:
-      // 1) correctOtherPairsCount: 다른 친구들의 마니또(수호천사->비밀친구)를 맞춘 개수
-      // 2) foundMyOwnAngel: 나의 마니또가 누구인지 맞췄는지 여부 (true/false)
-      // 3) guessedByTarget: 내가 도와준 '비밀친구'가 나를 자기 마니또로 정확히 맞췄는지 여부 (true/false)
-      // 4) exposedCount: 전체 친구들 중 나를 수호천사로 지목해 맞춘 친구 수 (적발된 횟수)
-      const stats = state.students.map((st, idx) => ({
-        idx,
-        id: st.id,
-        angel: st.angel,
-        target: st.target,
-        performance: st.performance,
-        realMyAngel: realMyAngelOf[idx],
-        correctOtherPairsCount: 0,
-        foundMyOwnAngel: false,
-        totalCorrectCount: 0,
-        guessedByTarget: false,
-        exposedCount: 0
-      }));
-
-      // 각 탐정(detIdx)의 답안 채점
-      for (let detIdx = 0; detIdx < n; detIdx++) {
-        const det = state.students[detIdx];
-        if (!det.angel) continue;
-        const rec = ensureGuessRecord(detIdx);
-
-        // (A) 미션 1: 나의 마니또 추리 채점
-        if (rec.myAngelGuess && realMyAngelOf[detIdx] && rec.myAngelGuess === realMyAngelOf[detIdx]) {
-          stats[detIdx].foundMyOwnAngel = true;
+        // ==========================================
+        // 3. 탭 및 옵션 전환 로직
+        // ==========================================
+        function setActiveTab(tab) {
+            state.activeTab = tab;
+            selectedSeat = null;
+            saveState();
+            renderAll();
         }
 
-        // (B) 미션 2: 각 친구(angelIdx)의 비밀친구 추리 채점
-        for (let angelIdx = 0; angelIdx < n; angelIdx++) {
-          if (angelIdx === detIdx) continue;
-          const subject = state.students[angelIdx];
-          if (!subject.angel || !subject.target) continue;
-          const guessedTarget = rec.pairGuesses[angelIdx] || "";
-          if (guessedTarget && guessedTarget === subject.target) {
-            stats[detIdx].correctOtherPairsCount += 1;
-            // subject(수호천사) 입장에서는 det(탐정)에게 정체가 들킨 것!
-            stats[angelIdx].exposedCount += 1;
-            // 만약 그 탐정이 바로 subject가 도와준 '비밀친구'라면?
-            if (det.angel === subject.target) {
-              stats[angelIdx].guessedByTarget = true;
+        function toggleZigzagDirection() {
+            state.zigzagDir = state.zigzagDir === 'bottom-right' ? 'top-right' : 'bottom-right';
+            saveState();
+            renderAll();
+            showToast("지그재그 방향을 전환했습니다.");
+        }
+
+        function toggleAudiencePosition() {
+            state.audiencePos = state.audiencePos === 'bottom' ? 'top' : 'bottom';
+            saveState();
+            renderAll();
+            showToast("관객석 방향을 전환했습니다.");
+        }
+
+        function updateCurrentSongTitle(val) {
+            if (typeof state.activeTab === 'number') {
+                state.songs[state.activeTab].title = val;
+                saveState();
+                renderPrintArea();
             }
-          }
         }
 
-        // 만약 탐정이 미션 1에서 "나의 마니또는 subject야!"라고 맞췄다면,
-        // 미션 2 표에 따로 중복 체크하지 않았더라도 비밀친구에게 정체가 닿은 것으로 인정
-        if (stats[detIdx].foundMyOwnAngel && realMyAngelOf[detIdx]) {
-          const myAngelIdx = state.students.findIndex((s) => s.angel === realMyAngelOf[detIdx]);
-          if (myAngelIdx !== -1) {
-            stats[myAngelIdx].guessedByTarget = true;
-          }
+        function clearHighlight() {
+            highlightedStudent = null;
+            renderStage();
         }
 
-        stats[detIdx].totalCorrectCount =
-          stats[detIdx].correctOtherPairsCount + (stats[detIdx].foundMyOwnAngel ? 1 : 0);
-      }
+        // ==========================================
+        // 4. 배치 변환 기능 (Transformations)
+        // ==========================================
+        function getActiveSong() {
+            if (typeof state.activeTab !== 'number') return null;
+            return state.songs[state.activeTab];
+        }
 
-      return stats;
-    }
+        // 앞줄 ↔ 뒷줄 교대 (0~7번 자리와 8~15번 자리 맞바꾸기)
+        function transformSwapRows() {
+            const song = getActiveSong();
+            if (!song) return;
+            const topRow = song.seats.slice(0, 8);
+            const bottomRow = song.seats.slice(8, 16);
+            song.seats = [...bottomRow, ...topRow];
+            selectedSeat = null;
+            saveState();
+            renderAll();
+            showToast("앞줄과 뒷줄을 서로 교대했습니다.");
+        }
 
-    window.selectDetective = function(idx) {
-      state.selectedDetectiveIdx = idx;
-      renderScoringTab();
-    };
+        // 좌우 반전 (각 줄 내에서 순서 뒤집기)
+        function transformMirrorHorizontal() {
+            const song = getActiveSong();
+            if (!song) return;
+            const topRow = song.seats.slice(0, 8).reverse();
+            const bottomRow = song.seats.slice(8, 16).reverse();
+            song.seats = [...topRow, ...bottomRow];
+            selectedSeat = null;
+            saveState();
+            renderAll();
+            showToast("좌우 배치를 반전했습니다.");
+        }
 
-    window.updateMyAngelGuess = function(detIdx, val) {
-      const rec = ensureGuessRecord(detIdx);
-      rec.myAngelGuess = val;
-      saveState();
-      renderScoringTab();
-    };
+        // 같은 책상 짝꿍끼리 좌우 바꾸기
+        function transformSwapPartners() {
+            const song = getActiveSong();
+            if (!song) return;
+            for (let i = 0; i < 16; i += 2) {
+                [song.seats[i], song.seats[i + 1]] = [song.seats[i + 1], song.seats[i]];
+            }
+            selectedSeat = null;
+            saveState();
+            renderAll();
+            showToast("모든 책상의 짝꿍 자리를 바꿨습니다.");
+        }
 
-    window.updatePairGuess = function(detIdx, angelIdx, val) {
-      const rec = ensureGuessRecord(detIdx);
-      rec.pairGuesses[angelIdx] = val;
-      saveState();
-      renderScoringTab();
-    };
+        // 책상 단위로 한 칸씩 오른쪽(순환) 이동
+        function transformRotateDesks() {
+            const song = getActiveSong();
+            if (!song) return;
+            // 8개의 2인용 책상을 한 칸씩 밀기
+            const lastDesk = song.seats.slice(14, 16);
+            const rest = song.seats.slice(0, 14);
+            song.seats = [...lastDesk, ...rest];
+            selectedSeat = null;
+            saveState();
+            renderAll();
+            showToast("책상 단위로 한 칸씩 이동했습니다.");
+        }
 
-    window.simulateRandomGuesses = function() {
-      const valid = state.students.map((s, i) => ({ ...s, idx: i })).filter((s) => s.angel && s.target);
-      if (valid.length < 4) {
-        showToast("먼저 1번 탭에서 학생 이름과 비밀친구 정답을 입력해 주세요 뀽!", "⚠️");
-        return;
-      }
-      const names = valid.map((v) => v.angel);
-      valid.forEach((det) => {
-        const rec = ensureGuessRecord(det.idx);
-        // 45% 확률로 자기 마니또 적중
-        const realAngel = valid.find((v) => v.target === det.angel)?.angel || "";
-        rec.myAngelGuess = Math.random() < 0.45 ? realAngel : names[Math.floor(Math.random() * names.length)];
-        valid.forEach((subj) => {
-          if (subj.idx === det.idx) return;
-          // 35% 확률로 친구의 비밀친구 적중
-          rec.pairGuesses[subj.idx] = Math.random() < 0.35 ? subj.target : names[Math.floor(Math.random() * names.length)];
-        });
-      });
-      saveState();
-      renderScoringTab();
-      showToast("16명의 가상 추리 답안이 채워졌어요! 4번 탭에서 승자를 확인해 보세요 뀽! 🎲", "✨");
-    };
+        // Fisher-Yates 랜덤 섞기
+        function transformShuffle() {
+            const song = getActiveSong();
+            if (!song) return;
+            const arr = [...song.seats];
+            for (let i = arr.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [arr[i], arr[j]] = [arr[j], arr[i]];
+            }
+            song.seats = arr;
+            selectedSeat = null;
+            saveState();
+            renderAll();
+            showToast("자리를 무작위로 섞었습니다.");
+        }
 
-    window.clearAllGuesses = async function() {
-      const ok = await openConfirm("채점된 추리 답안을 모두 초기화할까요?", "16명 학생의 추리 선택이 모두 비워집니다.");
-      if (!ok) return;
-      state.guesses = {};
-      saveState();
-      renderScoringTab();
-      showToast("채점 기록이 초기화되었어요 뀽!", "🔄");
-    };
+        // 가나다순 정렬
+        function transformSortAlphabetical() {
+            const song = getActiveSong();
+            if (!song) return;
+            song.seats = [...song.seats].sort((a, b) => a.localeCompare(b, 'ko'));
+            selectedSeat = null;
+            saveState();
+            renderAll();
+            showToast("가나다순으로 정렬했습니다.");
+        }
 
-    function renderScoringTab() {
-      const chipsEl = document.getElementById("detective-selector-chips");
-      const editorEl = document.getElementById("detective-guess-editor");
-      const summaryBody = document.getElementById("scoring-summary-body");
-      const badgeEl = document.getElementById("selected-detective-summary");
-      if (!chipsEl || !editorEl || !summaryBody) return;
+        // 다른 곡 배치 그대로 복사해오기
+        function copyFromOtherSong() {
+            if (typeof state.activeTab !== 'number') return;
+            const targetIdx = state.activeTab;
+            const sourceIdx = targetIdx === 0 ? 1 : 0;
+            state.songs[targetIdx].seats = [...state.songs[sourceIdx].seats];
+            selectedSeat = null;
+            saveState();
+            renderAll();
+            showToast(`${sourceIdx + 1}번곡 배치를 복사해 왔습니다.`);
+        }
 
-      const stats = computeAllScores();
-      const detIdx = state.selectedDetectiveIdx;
-      const det = state.students[detIdx] || state.students[0];
-      const detStat = stats[detIdx];
-      const allNames = state.students.map((s) => s.angel).filter(Boolean);
+        // ==========================================
+        // 5. 자리 교환 (클릭 & 드래그 앤 드롭)
+        // ==========================================
+        function swapSeats(songIdx, idxA, idxB) {
+            if (idxA === idxB) return;
+            const seats = state.songs[songIdx].seats;
+            const nameA = seats[idxA];
+            const nameB = seats[idxB];
+            [seats[idxA], seats[idxB]] = [seats[idxB], seats[idxA]];
+            saveState();
+            renderAll();
+            showToast(`${nameA} ↔ ${nameB} 자리를 바꿨습니다.`);
+        }
 
-      if (badgeEl) {
-        badgeEl.textContent = `선택된 탐정: ${detIdx + 1}번 ${det.angel || "(이름 미입력)"}`;
-      }
+        function handleSeatClick(songIdx, seatIdx) {
+            // '두 곡 비교' 모드에서는 학생 동선 강조 기능도 함께 동작
+            if (state.activeTab === 'both') {
+                const clickedName = state.songs[songIdx].seats[seatIdx];
+                if (highlightedStudent === clickedName) {
+                    highlightedStudent = null;
+                } else {
+                    highlightedStudent = clickedName;
+                }
+                renderStage();
+                return;
+            }
 
-      // 상단 학생 선택 칩
-      chipsEl.innerHTML = state.students
-        .map((st, idx) => {
-          const isSel = idx === detIdx;
-          const label = st.angel ? `${idx + 1}. ${st.angel}` : `${idx + 1}번 (빈칸)`;
-          return `
-            <button
-              type="button"
-              onclick="selectDetective(${idx})"
-              class="btn-jelly px-3 py-1.5 rounded-xl text-xs font-bold border ${
-                isSel
-                  ? "bg-rose-500 text-white border-rose-600 shadow-xs"
-                  : st.angel
-                    ? "bg-white hover:bg-rose-50 text-slate-700 border-slate-200"
-                    : "bg-slate-100 text-slate-400 border-slate-200"
-              }"
-            >
-              ${escapeHtml(label)} (${stats[idx].totalCorrectCount}개)
-            </button>`;
-        })
-        .join("");
+            // 단일 편집 모드: 클릭으로 두 학생 자리 바꾸기
+            if (!selectedSeat) {
+                selectedSeat = { songIdx, seatIdx };
+                renderStage();
+            } else if (selectedSeat.songIdx === songIdx && selectedSeat.seatIdx === seatIdx) {
+                selectedSeat = null;
+                renderStage();
+            } else if (selectedSeat.songIdx === songIdx) {
+                const fromIdx = selectedSeat.seatIdx;
+                selectedSeat = null;
+                swapSeats(songIdx, fromIdx, seatIdx);
+            } else {
+                selectedSeat = { songIdx, seatIdx };
+                renderStage();
+            }
+        }
 
-      // 선택된 학생의 답안 입력 UI
-      const rec = ensureGuessRecord(detIdx);
-      const otherNameOpts = allNames
-        .filter((n) => n !== det.angel)
-        .map((n) => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`)
-        .join("");
+        function handleDragStart(e, songIdx, seatIdx) {
+            draggedSeat = { songIdx, seatIdx };
+            e.dataTransfer.effectAllowed = 'move';
+            e.dataTransfer.setData('text/plain', JSON.stringify(draggedSeat));
+            e.currentTarget.classList.add('dragging');
+        }
 
-      editorEl.innerHTML = `
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-amber-200 pb-3">
-          <div class="font-cute text-lg sm:text-xl text-slate-800">
-            🕵️‍♂️ [${escapeHtml(det.angel || `${detIdx + 1}번 학생`)}] 친구가 학습지에 적은 추리 답안 입력
-          </div>
-          <div class="text-xs sm:text-sm font-bold px-3 py-1.5 rounded-xl bg-emerald-100 text-emerald-800">
-            현재 총 적중: ${detStat.totalCorrectCount}개 (친구 추리 ${detStat.correctOtherPairsCount}개 + 내 마니또 ${detStat.foundMyOwnAngel ? "성공 ✅" : "실패 ❌"})
-          </div>
-        </div>
+        function handleDragEnd(e) {
+            e.currentTarget.classList.remove('dragging');
+            document.querySelectorAll('.drag-over').forEach(el => el.classList.remove('drag-over'));
+            draggedSeat = null;
+        }
 
-        <!-- 미션 1 입력 -->
-        <div class="bg-white p-3.5 rounded-2xl border border-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <div class="text-xs sm:text-sm font-bold text-rose-800">💖 미션 1. 내가 추리한 [나의 마니또(수호천사)]는?</div>
-            <div class="text-[11px] text-slate-500 mt-0.5">실제 정답: <b>${escapeHtml(detStat.realMyAngel || "아직 지정되지 않음")}</b></div>
-          </div>
-          <div class="flex items-center gap-2">
-            <select
-              onchange="updateMyAngelGuess(${detIdx}, this.value)"
-              class="px-3.5 py-2 rounded-xl border-2 border-rose-200 font-bold text-sm text-slate-800 bg-rose-50/30"
-            >
-              <option value="">-- 선택 안 함 --</option>
-              ${allNames
-                .filter((n) => n !== det.angel)
-                .map((n) => `<option value="${escapeHtml(n)}" ${rec.myAngelGuess === n ? "selected" : ""}>${escapeHtml(n)}</option>`)
-                .join("")}
-            </select>
-            <span class="text-lg">${detStat.foundMyOwnAngel ? "✅" : rec.myAngelGuess ? "❌" : "⬜"}</span>
-          </div>
-        </div>
+        function handleDragOver(e, songIdx) {
+            // 같은 곡 내에서만 드롭 허용
+            if (draggedSeat && draggedSeat.songIdx === songIdx) {
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'move';
+                e.currentTarget.classList.add('drag-over');
+            }
+        }
 
-        <!-- 미션 2 입력 (15명의 친구별 비밀친구 추리) -->
-        <div>
-          <div class="text-xs sm:text-sm font-bold text-slate-700 mb-2">🔎 미션 2. 다른 친구들의 비밀친구 추리 답안 선택:</div>
-          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-            ${state.students
-              .map((subj, sIdx) => {
-                if (sIdx === detIdx) return "";
-                const chosen = rec.pairGuesses[sIdx] || "";
-                const isRight = Boolean(chosen && subj.target && chosen === subj.target);
+        function handleDragLeave(e) {
+            e.currentTarget.classList.remove('drag-over');
+        }
+
+        function handleDrop(e, songIdx, targetSeatIdx) {
+            e.preventDefault();
+            e.currentTarget.classList.remove('drag-over');
+            if (draggedSeat && draggedSeat.songIdx === songIdx) {
+                swapSeats(songIdx, draggedSeat.seatIdx, targetSeatIdx);
+            }
+            draggedSeat = null;
+        }
+
+        // 학생의 다른 곡에서의 위치 정보 문자열 반환 (예: "앞줄 2번 책상")
+        function getStudentPositionLabel(songIdx, studentName) {
+            const idx = state.songs[songIdx].seats.indexOf(studentName);
+            if (idx === -1) return "";
+            const isTopRow = idx < 8;
+            const deskNumInRow = Math.floor((idx % 8) / 2) + 1;
+            const side = idx % 2 === 0 ? "좌" : "우";
+            const rowName = (state.audiencePos === 'bottom')
+                ? (isTopRow ? "뒷줄" : "앞줄")
+                : (isTopRow ? "앞줄" : "뒷줄");
+            return `${rowName} ${deskNumInRow}번(${side})`;
+        }
+
+        // ==========================================
+        // 6. UI 렌더링 (화면용 & 인쇄용)
+        // ==========================================
+        function renderChartHTML(songIdx, isPrint = false) {
+            const song = state.songs[songIdx];
+            const isRose = song.theme === 'rose';
+
+            // 테마 색상 설정
+            const accentBg = isRose ? 'bg-rose-50 border-rose-200' : 'bg-emerald-50 border-emerald-200';
+            const badgeStyle = isRose ? 'bg-rose-600 text-white' : 'bg-emerald-600 text-white';
+            const deskBorder = isRose ? 'border-rose-300/80 bg-white' : 'border-emerald-300/80 bg-white';
+            const deskHeader = isRose ? 'text-rose-600 bg-rose-50/70' : 'text-emerald-700 bg-emerald-50/70';
+
+            // 줄 이름 결정 (관객석 위치 기준)
+            const topRowLabel = state.audiencePos === 'bottom' ? '뒷줄 (2열)' : '앞줄 (1열)';
+            const bottomRowLabel = state.audiencePos === 'bottom' ? '앞줄 (1열)' : '뒷줄 (2열)';
+
+            // 지그재그 오프셋 클래스 (화면용 / 인쇄용 비율 맞춤)
+            const topOffset = state.zigzagDir === 'bottom-right'
+                ? (isPrint ? 'pr-12' : 'pr-6 sm:pr-14 md:pr-20')
+                : (isPrint ? 'pl-12' : 'pl-6 sm:pl-14 md:pl-20');
+
+            const bottomOffset = state.zigzagDir === 'bottom-right'
+                ? (isPrint ? 'pl-12' : 'pl-6 sm:pl-14 md:pl-20')
+                : (isPrint ? 'pr-12' : 'pr-6 sm:pr-14 md:pr-20');
+
+            // 1개 줄(책상 4개 = 학생 8명) 렌더링 헬퍼
+            const renderRow = (rowIndex, rowLabel, offsetClass) => {
+                let desksHTML = '';
+                for (let d = 0; d < 4; d++) {
+                    const leftSeatIdx = rowIndex * 8 + d * 2;
+                    const rightSeatIdx = leftSeatIdx + 1;
+                    const deskNumber = d + 1;
+
+                    const renderSeat = (seatIdx) => {
+                        const name = song.seats[seatIdx];
+                        const isSelected = !isPrint && selectedSeat && selectedSeat.songIdx === songIdx && selectedSeat.seatIdx === seatIdx;
+                        const isHighlighted = !isPrint && state.activeTab === 'both' && highlightedStudent === name;
+
+                        let extraClass = '';
+                        if (isSelected) extraClass = 'selected';
+                        else if (isHighlighted) extraClass = 'highlighted-move';
+
+                        // 두 곡 비교 모드에서 강조된 학생의 이동 안내 표시
+                        let moveBadge = '';
+                        if (isHighlighted && !isPrint) {
+                            const otherIdx = songIdx === 0 ? 1 : 0;
+                            const otherPos = getStudentPositionLabel(otherIdx, name);
+                            moveBadge = `<span class="block text-[10px] font-semibold text-pink-600 mt-0.5">${otherIdx + 1}번곡: ${otherPos}</span>`;
+                        }
+
+                        if (isPrint) {
+                            return `
+                                <div class="flex-1 flex items-center justify-center py-3 px-1 bg-slate-50/70 border border-slate-300 rounded-lg text-center">
+                                    <span class="text-sm font-extrabold text-slate-900 tracking-tight">${name}</span>
+                                </div>
+                            `;
+                        }
+
+                        return `
+                            <div
+                                draggable="true"
+                                onclick="handleSeatClick(${songIdx}, ${seatIdx})"
+                                ondragstart="handleDragStart(event, ${songIdx}, ${seatIdx})"
+                                ondragend="handleDragEnd(event)"
+                                ondragover="handleDragOver(event, ${songIdx})"
+                                ondragleave="handleDragLeave(event)"
+                                ondrop="handleDrop(event, ${songIdx}, ${seatIdx})"
+                                class="seat-card ${extraClass} flex-1 flex flex-col items-center justify-center py-3 sm:py-4 px-1.5 bg-slate-50 hover:bg-indigo-50/60 border-2 border-slate-200 rounded-xl cursor-pointer text-center min-h-[56px]"
+                                title="클릭하거나 드래그해서 자리 변경"
+                            >
+                                <span class="text-sm sm:text-base font-bold text-slate-800 whitespace-nowrap">${name}</span>
+                                ${moveBadge}
+                            </div>
+                        `;
+                    };
+
+                    desksHTML += `
+                        <div class="flex-1 min-w-[130px] border-2 ${deskBorder} rounded-2xl ${isPrint ? 'p-1.5' : 'p-2 sm:p-2.5'} shadow-xs flex flex-col gap-1.5">
+                            <div class="flex items-center justify-between px-1.5 py-0.5 rounded-lg ${deskHeader} text-[10px] sm:text-[11px] font-bold">
+                                <span>책상 ${deskNumber}</span>
+                                <span class="opacity-70">2인용</span>
+                            </div>
+                            <div class="flex gap-1.5">
+                                ${renderSeat(leftSeatIdx)}
+                                ${renderSeat(rightSeatIdx)}
+                            </div>
+                        </div>
+                    `;
+                }
+
                 return `
-                  <div class="flex items-center justify-between gap-2 bg-white px-3 py-2 rounded-xl border ${
-                    isRight ? "border-emerald-400 bg-emerald-50/40" : "border-slate-200"
-                  }">
-                    <span class="text-xs font-bold text-slate-700 truncate">${sIdx + 1}. ${escapeHtml(subj.angel || "빈칸")} ➔</span>
-                    <div class="flex items-center gap-1 shrink-0">
-                      <select
-                        onchange="updatePairGuess(${detIdx}, ${sIdx}, this.value)"
-                        class="px-2 py-1 rounded-lg border border-slate-300 text-xs font-bold text-slate-800 bg-white max-w-[115px]"
-                      >
-                        <option value="">선택</option>
-                        ${allNames
-                          .filter((n) => n !== subj.angel)
-                          .map((n) => `<option value="${escapeHtml(n)}" ${chosen === n ? "selected" : ""}>${escapeHtml(n)}</option>`)
-                          .join("")}
-                      </select>
-                      <span class="text-sm">${isRight ? "✅" : chosen ? "❌" : "⬜"}</span>
+                    <div class="space-y-1.5">
+                        <div class="flex items-center gap-2">
+                            <span class="text-[11px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-md">${rowLabel}</span>
+                            <div class="h-px flex-1 bg-slate-200/80"></div>
+                        </div>
+                        <div class="flex gap-2 sm:gap-3 ${offsetClass}">
+                            ${desksHTML}
+                        </div>
                     </div>
-                  </div>`;
-              })
-              .join("")}
-          </div>
-        </div>
-      `;
+                `;
+            };
 
-      // 전체 16명 요약표
-      summaryBody.innerHTML = stats
-        .map((st) => `
-          <tr onclick="selectDetective(${st.idx})" class="cursor-pointer hover:bg-amber-50/60 ${st.idx === detIdx ? "bg-rose-50/60 font-bold" : ""}">
-            <td class="py-2.5 px-3 text-slate-400">${st.id}</td>
-            <td class="py-2.5 px-3 text-slate-800">${escapeHtml(st.angel || "(미입력)")}</td>
-            <td class="py-2.5 px-3 text-center text-amber-700 font-bold">${st.totalCorrectCount}개 <span class="text-[11px] font-normal text-slate-400">(친구 ${st.correctOtherPairsCount} + 나 ${st.foundMyOwnAngel ? 1 : 0})</span></td>
-            <td class="py-2.5 px-3 text-center">${st.foundMyOwnAngel ? "<span class='px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-bold'>✅ 성공</span>" : "<span class='text-slate-400'>실패</span>"}</td>
-            <td class="py-2.5 px-3 text-center">
-              <span class="font-bold ${st.guessedByTarget ? "text-rose-600" : "text-slate-400"}">
-                비밀친구 ${st.guessedByTarget ? "적중🎯" : "미적중"}
-              </span>
-              <span class="text-slate-500"> / 전체 ${st.exposedCount}명 발각</span>
-            </td>
-            <td class="py-2.5 px-3 text-center font-bold text-emerald-700">${st.performance}%</td>
-          </tr>
-        `)
-        .join("");
-    }
-
-    // ---------------------------------------------------------
-    // 6. 탭 4: 게임 승자 발표 (3명씩 2게임 + 작은 상품 수상자)
-    // ---------------------------------------------------------
-    function renderWinnersTab() {
-      const g1El = document.getElementById("game1-winners-list");
-      const g2El = document.getElementById("game2-winners-list");
-      const prizeGrid = document.getElementById("small-prize-winners-grid");
-      const prizeBadge = document.getElementById("small-prize-count-badge");
-      if (!g1El || !g2El || !prizeGrid) return;
-
-      const validStats = computeAllScores().filter((s) => s.angel.trim().length > 0);
-      if (validStats.length === 0) {
-        g1El.innerHTML = `<div class="text-xs text-slate-400 py-4 text-center">먼저 1번 탭에서 학생 명단을 입력해 주세요!</div>`;
-        g2El.innerHTML = `<div class="text-xs text-slate-400 py-4 text-center">먼저 1번 탭에서 학생 명단을 입력해 주세요!</div>`;
-        prizeGrid.innerHTML = "";
-        return;
-      }
-
-      // [게임 1 승자 3명] 많은 친구의 마니또를 맞춘 순서 (총 적중 수 내림차순 -> 친구 추리 적중 -> 활동 수행률)
-      const game1Sorted = validStats
-        .slice()
-        .sort((a, b) => {
-          if (b.totalCorrectCount !== a.totalCorrectCount) return b.totalCorrectCount - a.totalCorrectCount;
-          if (b.correctOtherPairsCount !== a.correctOtherPairsCount) return b.correctOtherPairsCount - a.correctOtherPairsCount;
-          return b.performance - a.performance;
-        })
-        .slice(0, 3);
-
-      const medals = ["🥇 1위", "🥈 2위", "🥉 3위"];
-
-      g1El.innerHTML = game1Sorted
-        .map((st, idx) => `
-          <div class="bg-white rounded-2xl p-3.5 border-2 border-amber-200 flex items-center justify-between gap-2 shadow-2xs">
-            <div class="flex items-center gap-2.5">
-              <span class="px-2.5 py-1 rounded-xl bg-amber-100 text-amber-900 font-cute text-sm">${medals[idx]}</span>
-              <div>
-                <div class="font-cute text-lg text-slate-800">${escapeHtml(st.angel)}</div>
-                <div class="text-[11px] text-slate-500">친구 추리 ${st.correctOtherPairsCount}개 적중 ${st.foundMyOwnAngel ? "+ 내 마니또 적중!" : ""}</div>
-              </div>
-            </div>
-            <div class="text-right">
-              <span class="font-cute text-xl text-amber-600">총 ${st.totalCorrectCount}개</span>
-            </div>
-          </div>
-        `)
-        .join("");
-
-      // [게임 2 승자 3명]
-      // 조건: ① 나의 비밀친구(내가 도와준 대상)가 나를 정확히 맞췄고 (guessedByTarget === true),
-      //       ② 전체 친구 중 나를 맞춘 인원(exposedCount)이 적을수록(은밀할수록) 우선!
-      const game2Sorted = validStats
-        .slice()
-        .sort((a, b) => {
-          if (a.guessedByTarget !== b.guessedByTarget) return a.guessedByTarget ? -1 : 1;
-          if (a.exposedCount !== b.exposedCount) return a.exposedCount - b.exposedCount;
-          return b.performance - a.performance;
-        })
-        .slice(0, 3);
-
-      g2El.innerHTML = game2Sorted
-        .map((st, idx) => `
-          <div class="bg-white rounded-2xl p-3.5 border-2 border-rose-200 flex items-center justify-between gap-2 shadow-2xs">
-            <div class="flex items-center gap-2.5">
-              <span class="px-2.5 py-1 rounded-xl bg-rose-100 text-rose-800 font-cute text-sm">${medals[idx]}</span>
-              <div>
-                <div class="font-cute text-lg text-slate-800">${escapeHtml(st.angel)}</div>
-                <div class="text-[11px] text-slate-500">
-                  비밀친구(${escapeHtml(st.target || "-")}) 적중: <b>${st.guessedByTarget ? "성공 🎯" : "대기/미적중"}</b>
+            const audienceBar = `
+                <div class="flex items-center justify-center">
+                    <div class="w-full max-w-md py-1.5 px-4 rounded-xl bg-slate-800 text-white text-center text-xs font-bold tracking-widest shadow-xs">
+                        ▲ 관객석 (무대 앞 방향) ▲
+                    </div>
                 </div>
-              </div>
-            </div>
-            <div class="text-right">
-              <span class="font-cute text-base sm:text-lg text-rose-600">발각 ${st.exposedCount}명뿐!</span>
-            </div>
-          </div>
-        `)
-        .join("");
+            `;
+            const audienceBarBottom = `
+                <div class="flex items-center justify-center">
+                    <div class="w-full max-w-md py-1.5 px-4 rounded-xl bg-slate-800 text-white text-center text-xs font-bold tracking-widest shadow-xs">
+                        ▼ 관객석 (무대 앞 방향) ▼
+                    </div>
+                </div>
+            `;
 
-      // [추가 작은 상품 수상자] 활동 수행률 기준 이상
-      const cutoff = Number(document.getElementById("small-prize-cutoff")?.value || 80);
-      const prizeWinners = validStats
-        .filter((s) => s.performance >= cutoff)
-        .sort((a, b) => b.performance - a.performance);
+            return `
+                <div class="print-chart-box bg-white rounded-3xl border ${isPrint ? 'border-slate-300 p-4' : 'border-slate-200 p-4 sm:p-6 shadow-sm'} space-y-4">
+                    <!-- 차트 헤더 -->
+                    <div class="flex items-center justify-between gap-2 pb-2.5 border-b ${accentBg} -mx-4 sm:-mx-6 -mt-4 sm:-mt-6 px-4 sm:px-6 pt-4 rounded-t-3xl ${isPrint ? '!mx-0 !mt-0 !px-3 !py-2 rounded-xl border' : ''}">
+                        <div class="flex items-center gap-2.5">
+                            <span class="px-2.5 py-1 rounded-lg text-xs font-extrabold ${badgeStyle}">${song.badge}</span>
+                            <h2 class="${isPrint ? 'text-base' : 'text-base sm:text-lg'} font-extrabold text-slate-900">${song.title}</h2>
+                        </div>
+                        <span class="text-xs font-semibold text-slate-500 hidden sm:inline">총 16명 (2인 책상 × 8)</span>
+                    </div>
 
-      if (prizeBadge) {
-        prizeBadge.textContent = `수상 대상 (${cutoff}% 이상): ${prizeWinners.length}명`;
-      }
+                    <!-- 관객석이 위쪽일 때 -->
+                    ${state.audiencePos === 'top' ? audienceBar : ''}
 
-      if (prizeWinners.length === 0) {
-        prizeGrid.innerHTML = `<span class="text-xs text-slate-500 py-2">기준 수행률(${cutoff}%) 이상인 학생이 아직 없습니다.</span>`;
-      } else {
-        prizeGrid.innerHTML = prizeWinners
-          .map((st) => `
-            <div class="px-3.5 py-2 rounded-2xl bg-white border-2 border-emerald-200 flex items-center gap-1.5 shadow-2xs">
-              <span>🎁</span>
-              <span class="font-bold text-sm text-slate-800">${escapeHtml(st.angel)}</span>
-              <span class="text-xs font-bold text-emerald-600">(${st.performance}%)</span>
-            </div>
-          `)
-          .join("");
-      }
-    }
+                    <!-- 지그재그 책상 배치 영역 (모바일 가로 스크롤 대응) -->
+                    <div class="${isPrint ? '' : 'overflow-x-auto pb-2'}">
+                        <div class="${isPrint ? 'space-y-4' : 'min-w-[600px] space-y-5'}">
+                            ${renderRow(0, topRowLabel, topOffset)}
+                            ${renderRow(1, bottomRowLabel, bottomOffset)}
+                        </div>
+                    </div>
 
-    function renderAll() {
-      renderSetupTable();
-      renderWorksheetPreview();
-      renderScoringTab();
-      renderWinnersTab();
-    }
+                    <!-- 관객석이 아래쪽일 때 -->
+                    ${state.audiencePos === 'bottom' ? audienceBarBottom : ''}
+                </div>
+            `;
+        }
 
-    window.onload = function() {
-      loadState();
-      renderAll();
-    };
-  </script>
+        function renderStage() {
+            const container = document.getElementById('stage-container');
+            if (state.activeTab === 'both') {
+                container.innerHTML = renderChartHTML(0, false) + renderChartHTML(1, false);
+            } else {
+                container.innerHTML = renderChartHTML(state.activeTab, false);
+            }
+        }
+
+        function renderPrintArea() {
+            const printContainer = document.getElementById('print-only-container');
+            const today = new Date();
+            const dateStr = `${today.getFullYear()}. ${today.getMonth() + 1}. ${today.getDate()}.`;
+
+            printContainer.innerHTML = `
+                <div class="space-y-5">
+                    <div class="flex items-end justify-between border-b-2 border-slate-800 pb-2">
+                        <div>
+                            <h1 class="text-xl font-extrabold text-slate-900">🥁 컵타 공연 자리배치표</h1>
+                            <p class="text-xs text-slate-600 mt-0.5">2인용 책상 4개 × 2줄 (지그재그 대형 · 총 16명)</p>
+                        </div>
+                        <span class="text-xs font-medium text-slate-500">출력일: ${dateStr}</span>
+                    </div>
+                    ${renderChartHTML(0, true)}
+                    ${renderChartHTML(1, true)}
+                </div>
+            `;
+        }
+
+        function renderControls() {
+            // 탭 스타일 업데이트
+            const tabs = [0, 1, 'both'];
+            tabs.forEach(t => {
+                const btn = document.getElementById(`tab-${t}`);
+                if (!btn) return;
+                if (state.activeTab === t) {
+                    btn.className = "flex-1 sm:flex-none px-4 py-2.5 rounded-xl text-sm font-bold bg-white text-indigo-700 shadow-sm transition";
+                } else {
+                    btn.className = "flex-1 sm:flex-none px-4 py-2.5 rounded-xl text-sm font-semibold text-slate-600 hover:text-slate-900 transition";
+                }
+            });
+
+            // 방향 라벨 업데이트
+            document.getElementById('zigzag-label').textContent =
+                state.zigzagDir === 'bottom-right' ? '아래줄 오른쪽' : '윗줄 오른쪽';
+            document.getElementById('audience-label').textContent =
+                state.audiencePos === 'bottom' ? '아래쪽' : '위쪽';
+
+            // 툴바 / 비교 배너 토글
+            const toolbar = document.getElementById('editor-toolbar');
+            const bothBanner = document.getElementById('both-view-banner');
+
+            if (state.activeTab === 'both') {
+                toolbar.classList.add('hidden');
+                bothBanner.classList.remove('hidden');
+            } else {
+                toolbar.classList.remove('hidden');
+                bothBanner.classList.add('hidden');
+
+                const song = state.songs[state.activeTab];
+                const badge = document.getElementById('current-song-badge');
+                badge.textContent = song.badge;
+                badge.className = song.theme === 'rose'
+                    ? 'px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-100 text-rose-700 shrink-0'
+                    : 'px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-100 text-emerald-700 shrink-0';
+
+                const titleInput = document.getElementById('song-title-input');
+                if (document.activeElement !== titleInput) {
+                    titleInput.value = song.title;
+                }
+
+                const copyBtn = document.getElementById('copy-from-other-btn');
+                copyBtn.textContent = state.activeTab === 0
+                    ? '📋 2번곡 배치 가져오기'
+                    : '📋 1번곡 배치 가져오기';
+            }
+        }
+
+        function renderAll() {
+            renderControls();
+            renderStage();
+            renderPrintArea();
+        }
+
+        // ==========================================
+        // 7. 명단 수정 모달 & 인쇄 실행
+        // ==========================================
+        function openEditStudentsModal() {
+            const modal = document.getElementById('edit-modal');
+            const textarea = document.getElementById('students-textarea');
+            const errBox = document.getElementById('modal-error');
+            errBox.classList.add('hidden');
+            // 1번곡 명단을 기준으로 표시
+            textarea.value = state.songs[0].seats.join('\n');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        function closeEditStudentsModal() {
+            const modal = document.getElementById('edit-modal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        function resetDefaultStudents() {
+            document.getElementById('students-textarea').value = DEFAULT_STUDENTS.join('\n');
+            document.getElementById('modal-error').classList.add('hidden');
+        }
+
+        function saveStudentsFromModal() {
+            const raw = document.getElementById('students-textarea').value;
+            const names = raw.split('\n').map(s => s.trim()).filter(Boolean);
+            const errBox = document.getElementById('modal-error');
+
+            if (names.length !== 16) {
+                errBox.textContent = `현재 ${names.length}명이 입력되었습니다. 정확히 16명을 입력해 주세요.`;
+                errBox.classList.remove('hidden');
+                return;
+            }
+
+            // 기존 학생 이름과 매핑하여 이름만 바뀐 경우 기존 자리 유지, 그렇지 않으면 새 명단 적용
+            const oldList = state.songs[0].seats;
+            const nameMap = {};
+            oldList.forEach((oldName, i) => {
+                nameMap[oldName] = names[i];
+            });
+
+            state.songs[0].seats = [...names];
+            state.songs[1].seats = state.songs[1].seats.map(n => nameMap[n] || n);
+
+            // 중복/누락 방지 안전장치
+            if (new Set(state.songs[1].seats).size !== 16) {
+                state.songs[1].seats = [...names.slice(8, 16), ...names.slice(0, 8)];
+            }
+
+            saveState();
+            closeEditStudentsModal();
+            renderAll();
+            showToast("16명 명단이 업데이트되었습니다.");
+        }
+
+        function handlePrint() {
+            renderPrintArea();
+            window.print();
+        }
+
+        // 초기 렌더링 실행
+        window.addEventListener('DOMContentLoaded', () => {
+            renderAll();
+        });
+    </script>
 </body>
 </html>
