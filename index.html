@@ -1,847 +1,1166 @@
 <!DOCTYPE html>
 <html lang="ko">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>컵타 공연 자리배치 프로그램</title>
-    <!-- Tailwind CSS 로드 -->
-    <script src="https://cdn.tailwindcss.com"></script>
-    <!-- 한글 가독성을 위한 Noto Sans KR 폰트 -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <style>
-        body {
-            font-family: 'Noto Sans KR', sans-serif;
-            background-color: #f8fafc;
-            color: #1e293b;
-        }
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>컵타 공연 자리배치 & 통합 인쇄 플래너</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+KR:wght@400;500;700;800&display=swap" rel="stylesheet" />
+  <style>
+    /* 기본 폰트 및 부드러운 전환 설정 */
+    body {
+      font-family: 'Noto Sans KR', 'Inter', sans-serif;
+    }
 
-        /* 드래그 앤 드롭 시각 효과 */
-        .seat-card {
-            transition: transform 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
-            user-select: none;
-            -webkit-user-select: none;
-        }
-        .seat-card.dragging {
-            opacity: 0.45;
-            transform: scale(0.95);
-        }
-        .seat-card.drag-over {
-            border-color: #4f46e5 !important;
-            background-color: #eef2ff !important;
-            transform: scale(1.04);
-            box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.25);
-        }
-        .seat-card.selected {
-            border-color: #f59e0b !important;
-            background-color: #fffbeb !important;
-            box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.35);
-            transform: translateY(-2px);
-        }
-        .seat-card.highlighted-move {
-            border-color: #ec4899 !important;
-            background-color: #fdf2f8 !important;
-            box-shadow: 0 0 0 3px rgba(236, 72, 153, 0.3);
-        }
+    /* 드래그 중인 학생 카드 강조 */
+    .dragging {
+      opacity: 0.45;
+      transform: scale(0.96);
+    }
 
-        /* 인쇄 전용 스타일: A4 한 장에 1번곡과 2번곡이 깔끔하게 들어가도록 설정 */
-        @media print {
-            @page {
-                size: A4 portrait;
-                margin: 10mm 12mm;
-            }
-            body {
-                background-color: #ffffff !important;
-                -webkit-print-color-adjust: exact !important;
-                print-color-adjust: exact !important;
-            }
-            .no-print {
-                display: none !important;
-            }
-            #print-only-container {
-                display: block !important;
-            }
-            .print-chart-box {
-                page-break-inside: avoid;
-                break-inside: avoid;
-            }
-        }
-    </style>
+    /* 드롭 대상 좌석/대기열 하이라이트 */
+    .drag-over {
+      outline: 2.5px dashed #4f46e5;
+      outline-offset: 2px;
+      background-color: rgba(79, 70, 229, 0.08) !important;
+    }
+
+    /* 인쇄 전용 스타일: 1번곡, 2번곡 배치를 한 번에 깔끔하게 출력 */
+    @media print {
+      @page {
+        size: A4 portrait;
+        margin: 10mm;
+      }
+
+      body {
+        background: #ffffff !important;
+        color: #111827 !important;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+
+      .no-print {
+        display: none !important;
+      }
+
+      .print-only {
+        display: block !important;
+      }
+
+      .print-container {
+        width: 100% !important;
+        max-width: 100% !important;
+        padding: 0 !important;
+        margin: 0 !important;
+      }
+
+      .print-song-card {
+        break-inside: avoid;
+        page-break-inside: avoid;
+        box-shadow: none !important;
+        border: 1.5px solid #cbd5e1 !important;
+        margin-bottom: 12px !important;
+        padding: 12px !important;
+      }
+
+      .print-page-break {
+        page-break-before: always;
+        break-before: page;
+      }
+    }
+
+    .print-only {
+      display: none;
+    }
+  </style>
 </head>
-<body class="min-h-screen flex flex-col">
+<body class="bg-slate-50 text-slate-800 min-h-screen selection:bg-indigo-100 selection:text-indigo-900">
+  <!-- 토스트 / 알림 메시지 배너 -->
+  <div id="toastBanner" class="no-print fixed bottom-5 right-5 z-50 hidden max-w-sm rounded-2xl bg-slate-900 text-white px-4 py-3 shadow-xl border border-slate-700 flex items-center gap-3 text-sm transition-all">
+    <span id="toastIcon" class="text-base">✨</span>
+    <span id="toastMessage" class="font-medium leading-snug"></span>
+  </div>
 
-    <!-- 상단 네비게이션 및 헤더 (인쇄 시 숨김) -->
-    <header class="no-print bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
-        <div class="max-w-6xl mx-auto px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <div class="flex items-center gap-3">
-                <div class="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center text-xl shadow-sm shrink-0">
-                    🥁
-                </div>
-                <div>
-                    <h1 class="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight">컵타 공연 자리배치</h1>
-                    <p class="text-xs text-slate-500">16명 · 2인용 책상 4개 × 2줄 (지그재그 배치)</p>
-                </div>
-            </div>
-
-            <div class="flex flex-wrap items-center gap-2">
-                <button onclick="openEditStudentsModal()" class="px-3 py-2 text-xs sm:text-sm font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition flex items-center gap-1.5">
-                    <span>👥</span> 명단 수정
-                </button>
-                <button onclick="setActiveTab('both')" class="px-3 py-2 text-xs sm:text-sm font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-xl transition flex items-center gap-1.5">
-                    <span>👀</span> 두 곡 한눈에 보기
-                </button>
-                <button onclick="handlePrint()" class="px-4 py-2 text-xs sm:text-sm font-bold text-white bg-indigo-600 hover:bg-indigo-700 active:scale-95 rounded-xl shadow-sm transition flex items-center gap-1.5">
-                    <span>🖨️</span> 두 곡 한 번에 인쇄
-                </button>
-            </div>
+  <!-- 메인 앱 래퍼 -->
+  <div class="print-container max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+    <!-- 상단 헤더 영역 -->
+    <header class="no-print mb-6 rounded-3xl bg-white border border-slate-200/80 shadow-sm p-5 sm:p-6">
+      <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+        <div>
+          <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 text-xs font-bold mb-2">
+            <span>🥁 컵타 공연 자리배치 스튜디오</span>
+            <span>•</span>
+            <span>총 16명 (2인 1책상 × 4개 × 2줄 지그재그)</span>
+          </div>
+          <h1 class="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900">
+            공연 자리배치 &amp; 2곡 통합 인쇄 플래너
+          </h1>
+          <p class="text-sm text-slate-500 mt-1">
+            1번곡(오펜바흐 캉캉)과 2번곡(We Wish You a Merry Christmas)의 대형을 각각 구성하고 한 번에 인쇄하세요.
+          </p>
         </div>
+
+        <!-- 주요 액션 버튼 모음 -->
+        <div class="flex flex-wrap items-center gap-2.5">
+          <button
+            id="toggleViewBtn"
+            type="button"
+            onclick="togglePerspective()"
+            class="px-4 py-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-semibold text-sm transition flex items-center gap-2 shadow-xs cursor-pointer"
+          >
+            <span id="viewBtnIcon">🎭</span>
+            <span id="viewBtnText">시점: 무대 기준 (무대가 위)</span>
+          </button>
+
+          <button
+            id="copyBetweenSongsBtn"
+            type="button"
+            onclick="copyCurrentToOtherSong()"
+            class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-sm transition flex items-center gap-2 cursor-pointer"
+          >
+            <span>🔁</span>
+            <span>다른 곡에 현재 배치 복사</span>
+          </button>
+
+          <button
+            id="printAllBtn"
+            type="button"
+            onclick="handlePrintAll()"
+            class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white font-bold text-sm transition flex items-center gap-2 shadow-md shadow-indigo-200 cursor-pointer"
+          >
+            <span>🖨️</span>
+            <span>2곡 배치 한번에 인쇄</span>
+          </button>
+        </div>
+      </div>
     </header>
 
-    <!-- 메인 작업 공간 (인쇄 시 숨김) -->
-    <main class="no-print flex-1 max-w-6xl w-full mx-auto px-4 py-6 space-y-5">
+    <!-- 화면 표시용 메인 그리드 (좌측: 학생 명단 & 배치 도구 / 우측: 곡 선택 및 지그재그 무대 배치판) -->
+    <div class="no-print grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <!-- 좌측 패널: 학생 명단 관리 및 자동 배치 도구 -->
+      <aside class="lg:col-span-4 space-y-5">
+        <!-- 곡 선택 탭 카드 -->
+        <div class="rounded-3xl bg-white border border-slate-200/80 shadow-sm p-5">
+          <div class="flex items-center justify-between mb-3">
+            <h2 class="text-sm font-bold uppercase tracking-wider text-slate-400">공연 곡 선택</h2>
+            <span id="activeSongBadge" class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-rose-100 text-rose-700">1번곡 편집 중</span>
+          </div>
 
-        <!-- 탭 전환 영역 -->
-        <div class="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-            <div class="inline-flex bg-slate-200/80 p-1 rounded-2xl w-full sm:w-auto">
-                <button id="tab-0" onclick="setActiveTab(0)" class="flex-1 sm:flex-none px-4 py-2.5 rounded-xl text-sm font-bold transition">
-                    🎵 1번곡 (캉캉)
-                </button>
-                <button id="tab-1" onclick="setActiveTab(1)" class="flex-1 sm:flex-none px-4 py-2.5 rounded-xl text-sm font-bold transition">
-                    🎄 2번곡 (크리스마스)
-                </button>
-                <button id="tab-both" onclick="setActiveTab('both')" class="flex-1 sm:flex-none px-4 py-2.5 rounded-xl text-sm font-bold transition">
-                    📋 두 곡 비교/미리보기
-                </button>
-            </div>
-
-            <!-- 공통 배치 옵션 (지그재그 방향 & 시점) -->
-            <div class="flex flex-wrap items-center gap-2">
-                <button onclick="toggleZigzagDirection()" class="px-3 py-2 text-xs font-semibold bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl shadow-sm transition" title="지그재그 어긋남 방향 전환">
-                    🔀 지그재그 방향: <span id="zigzag-label" class="text-indigo-600">아래줄 오른쪽</span>
-                </button>
-                <button onclick="toggleAudiencePosition()" class="px-3 py-2 text-xs font-semibold bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl shadow-sm transition" title="관객석 위치 전환">
-                    🎭 관객석: <span id="audience-label" class="text-indigo-600">아래쪽</span>
-                </button>
-            </div>
-        </div>
-
-        <!-- 단일 곡 편집 컨트롤 바 (두 곡 보기에서는 숨김) -->
-        <section id="editor-toolbar" class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
-            <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3 border-b border-slate-100">
-                <div class="flex items-center gap-2 flex-1">
-                    <span id="current-song-badge" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-100 text-rose-700 shrink-0">1번곡</span>
-                    <input id="song-title-input" type="text" oninput="updateCurrentSongTitle(this.value)"
-                        class="w-full max-w-md text-base sm:text-lg font-bold text-slate-800 bg-slate-50 hover:bg-slate-100 focus:bg-white border border-transparent focus:border-indigo-400 rounded-xl px-3 py-1.5 outline-none transition"
-                        placeholder="곡 제목을 입력하세요">
-                </div>
-                <p class="text-xs text-slate-500 flex items-center gap-1.5">
-                    <span class="inline-block w-2 h-2 rounded-full bg-amber-400"></span>
-                    두 학생을 차례로 <strong>클릭</strong>하거나 <strong>드래그</strong>해서 자리를 바꿀 수 있어요.
-                </p>
-            </div>
-
-            <!-- 배치 변환 버튼 모음 -->
-            <div class="flex flex-wrap items-center gap-2">
-                <span class="text-xs font-bold text-slate-400 mr-1">배치 변환:</span>
-                <button onclick="transformSwapRows()" class="px-3 py-1.5 text-xs font-semibold bg-indigo-50 text-indigo-700 hover:bg-indigo-100 rounded-xl transition">
-                    ↕️ 앞줄 ↔ 뒷줄 교대
-                </button>
-                <button onclick="transformMirrorHorizontal()" class="px-3 py-1.5 text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 rounded-xl transition">
-                    ↔️ 좌우 반전
-                </button>
-                <button onclick="transformSwapPartners()" class="px-3 py-1.5 text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 rounded-xl transition">
-                    🤝 책상 짝꿍끼리 바꾸기
-                </button>
-                <button onclick="transformRotateDesks()" class="px-3 py-1.5 text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 rounded-xl transition">
-                    🔄 책상 한 칸씩 이동
-                </button>
-                <button onclick="transformShuffle()" class="px-3 py-1.5 text-xs font-semibold bg-amber-50 text-amber-700 hover:bg-amber-100 rounded-xl transition">
-                    🎲 랜덤 섞기
-                </button>
-                <button onclick="transformSortAlphabetical()" class="px-3 py-1.5 text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 rounded-xl transition">
-                    🔤 가나다순
-                </button>
-                <div class="h-4 w-px bg-slate-200 mx-1 hidden sm:block"></div>
-                <button id="copy-from-other-btn" onclick="copyFromOtherSong()" class="px-3 py-1.5 text-xs font-semibold bg-emerald-50 text-emerald-700 hover:bg-emerald-100 rounded-xl transition">
-                    📋 2번곡 배치 가져오기
-                </button>
-            </div>
-        </section>
-
-        <!-- 두 곡 비교 안내 배너 (두 곡 보기에서만 표시) -->
-        <section id="both-view-banner" class="hidden bg-indigo-50 border border-indigo-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div class="text-sm text-indigo-900">
-                <strong class="font-bold">💡 동선 확인 & 인쇄 미리보기:</strong>
-                학생 이름을 클릭하면 1번곡과 2번곡에서 <strong>어디로 이동하는지 분홍색으로 강조</strong>됩니다. (이 화면에서도 드래그로 자리 수정 가능)
-            </div>
-            <button onclick="clearHighlight()" class="px-3 py-1.5 text-xs font-bold bg-white text-indigo-700 border border-indigo-200 hover:bg-indigo-100 rounded-xl shrink-0 transition">
-                강조 해제
+          <div class="grid grid-cols-2 gap-2.5">
+            <button
+              id="tabSong1"
+              type="button"
+              onclick="selectSong(1)"
+              class="p-3.5 rounded-2xl border-2 text-left transition cursor-pointer border-rose-500 bg-rose-50/70"
+            >
+              <div class="text-xs font-bold text-rose-600 mb-0.5">1번곡</div>
+              <div class="text-sm font-extrabold text-slate-900 leading-snug">오펜바흐 캉캉</div>
+              <div class="text-[11px] text-slate-500 mt-1">경쾌·리드미컬 대형</div>
             </button>
-        </section>
 
-        <!-- 자리배치 캔버스 영역 -->
-        <div id="stage-container" class="space-y-6">
-            <!-- JS로 렌더링됨 -->
+            <button
+              id="tabSong2"
+              type="button"
+              onclick="selectSong(2)"
+              class="p-3.5 rounded-2xl border-2 text-left transition cursor-pointer border-slate-200 bg-white hover:border-emerald-300"
+            >
+              <div class="text-xs font-bold text-emerald-600 mb-0.5">2번곡</div>
+              <div class="text-sm font-extrabold text-slate-900 leading-snug">We Wish You a Merry Christmas</div>
+              <div class="text-[11px] text-slate-500 mt-1">따뜻·하모니 대형</div>
+            </button>
+          </div>
         </div>
 
-    </main>
+        <!-- 배치 변환 / 자동 생성 도구 카드 -->
+        <div class="rounded-3xl bg-white border border-slate-200/80 shadow-sm p-5 space-y-3">
+          <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
+            <span>⚡</span>
+            <span>배치 변환 도구 (현재 곡)</span>
+          </h2>
+          <p class="text-xs text-slate-500 leading-relaxed">
+            좌석을 클릭해 두 학생의 자리를 맞바꾸거나, 카드를 드래그해 이동할 수 있습니다. 아래 버튼으로 패턴을 빠르게 변환해보세요.
+          </p>
 
-    <!-- 인쇄 전용 영역 (화면에서는 숨기고, 인쇄할 때만 A4 한 장에 2개 차트 출력) -->
-    <div id="print-only-container" class="hidden">
-        <!-- JS로 렌더링됨 -->
-    </div>
+          <div class="grid grid-cols-2 gap-2 pt-1">
+            <button
+              type="button"
+              onclick="applyPattern('random')"
+              class="px-3 py-2.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-xs transition flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <span>🎲</span>
+              <span>랜덤 섞기</span>
+            </button>
 
-    <!-- 명단 수정 모달 -->
-    <div id="edit-modal" class="no-print fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs hidden items-center justify-center p-4">
-        <div class="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 space-y-4">
-            <div class="flex items-center justify-between">
-                <h2 class="text-lg font-bold text-slate-900">👥 학생 명단 수정 (16명)</h2>
-                <button onclick="closeEditStudentsModal()" class="text-slate-400 hover:text-slate-600 text-xl leading-none">&times;</button>
+            <button
+              type="button"
+              onclick="applyPattern('alphabetical')"
+              class="px-3 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <span>🔤</span>
+              <span>가나다순 정렬</span>
+            </button>
+
+            <button
+              type="button"
+              onclick="applyPattern('swapRows')"
+              class="px-3 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <span>↕️</span>
+              <span>앞/뒤 줄 맞교환</span>
+            </button>
+
+            <button
+              type="button"
+              onclick="applyPattern('mirrorHorizontal')"
+              class="px-3 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <span>↔️</span>
+              <span>좌우 반전</span>
+            </button>
+
+            <button
+              type="button"
+              onclick="applyPattern('zigzagCenterFocus')"
+              class="col-span-2 px-3 py-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200/80 font-bold text-xs transition flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <span>✨</span>
+              <span>지그재그 중앙 집중형 배치</span>
+            </button>
+
+            <button
+              type="button"
+              onclick="clearCurrentSongSeats()"
+              class="col-span-2 px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-xs transition flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <span>🧹</span>
+              <span>현재 곡 좌석 비우기 (대기열로 이동)</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 대기열 & 학생 명단 추가/관리 카드 -->
+        <div class="rounded-3xl bg-white border border-slate-200/80 shadow-sm p-5 space-y-4">
+          <div class="flex items-center justify-between">
+            <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
+              <span>🙋</span>
+              <span>대기 학생 명단</span>
+            </h2>
+            <span id="unassignedCountBadge" class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-slate-100 text-slate-600">0명 대기</span>
+          </div>
+
+          <!-- 대기열 드롭존 -->
+          <div
+            id="unassignedPool"
+            ondragover="handleDragOver(event)"
+            ondragleave="handleDragLeave(event)"
+            ondrop="handleDropToPool(event)"
+            class="min-h-[84px] rounded-2xl border-2 border-dashed border-slate-200 bg-slate-50/80 p-2.5 flex flex-wrap gap-1.5 transition"
+          >
+            <!-- JS로 대기 학생 칩 렌더링 -->
+          </div>
+
+          <!-- 새 학생 추가 폼 -->
+          <form id="addStudentForm" onsubmit="handleAddStudent(event)" class="flex gap-2 pt-1">
+            <input
+              id="newStudentInput"
+              type="text"
+              maxlength="12"
+              placeholder="새 학생 이름 입력 (예: 홍길동)"
+              class="flex-1 min-w-0 rounded-xl border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
+            />
+            <button
+              type="submit"
+              class="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold transition shrink-0 cursor-pointer"
+            >
+              추가
+            </button>
+          </form>
+
+          <!-- 기본 16명 복원 버튼 -->
+          <div class="pt-1 border-t border-slate-100 flex items-center justify-between text-xs text-slate-400">
+            <span>기본 16명 명단 관리</span>
+            <button
+              type="button"
+              onclick="resetDefaultRoster()"
+              class="text-indigo-600 hover:text-indigo-800 font-semibold underline cursor-pointer"
+            >
+              기본 16명으로 초기화
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      <!-- 우측 패널: 현재 선택된 곡의 지그재그 자리배치 보드 -->
+      <section class="lg:col-span-8 space-y-5">
+        <div id="interactiveBoardCard" class="rounded-3xl bg-white border border-slate-200/80 shadow-sm p-5 sm:p-6">
+          <!-- 보드 상단 정보 바 -->
+          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-slate-100">
+            <div>
+              <div class="flex items-center gap-2">
+                <span id="boardSongTag" class="px-2.5 py-0.5 rounded-lg text-xs font-extrabold bg-rose-100 text-rose-700">1번곡</span>
+                <h2 id="boardSongTitle" class="text-xl font-extrabold text-slate-900">오펜바흐 캉캉</h2>
+              </div>
+              <p id="boardPerspectiveDesc" class="text-xs text-slate-500 mt-1">
+                무대 기준 시점: 무대가 위쪽에 있고, 객석/정면 방향을 바라보는 기준입니다.
+              </p>
             </div>
-            <p class="text-xs text-slate-500">
-                한 줄에 한 명씩 총 16명의 이름을 입력해 주세요. 저장 시 두 곡의 배치가 새 명단으로 업데이트됩니다.
-            </p>
-            <textarea id="students-textarea" rows="10"
-                class="w-full border border-slate-300 rounded-xl p-3 text-sm font-medium focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none"></textarea>
-            <div id="modal-error" class="hidden text-xs font-semibold text-rose-600 bg-rose-50 p-2.5 rounded-lg"></div>
-            <div class="flex justify-end gap-2 pt-2">
-                <button onclick="resetDefaultStudents()" class="px-3 py-2 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition mr-auto">
-                    기본 명단 복원
-                </button>
-                <button onclick="closeEditStudentsModal()" class="px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition">
-                    취소
-                </button>
-                <button onclick="saveStudentsFromModal()" class="px-4 py-2 text-sm font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl transition">
-                    저장하기
-                </button>
+
+            <div class="flex items-center gap-2 self-start sm:self-center">
+              <span id="swapSelectionHint" class="hidden px-3 py-1.5 rounded-xl bg-indigo-50 text-indigo-700 text-xs font-bold">
+                바꿀 다른 좌석을 클릭하세요!
+              </span>
+              <button
+                type="button"
+                onclick="togglePerspective()"
+                class="px-3.5 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
+              >
+                <span>🔄</span>
+                <span>시점 전환</span>
+              </button>
             </div>
+          </div>
+
+          <!-- 자리배치 캔버스 영역 (시점에 따라 무대 배너 위치가 위/아래로 바뀜) -->
+          <div id="seatingCanvas" class="mt-5 space-y-4">
+            <!-- JS로 무대 배너 + 지그재그 책상(2줄 × 4책상 × 2인) 렌더링 -->
+          </div>
+
+          <!-- 하단 조작 안내 -->
+          <div class="mt-6 pt-4 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs text-slate-500">
+            <div class="flex flex-wrap items-center gap-3">
+              <span class="inline-flex items-center gap-1">
+                <span class="w-2.5 h-2.5 rounded-full bg-indigo-500 inline-block"></span>
+                좌석 클릭: 두 자리 맞교환
+              </span>
+              <span class="inline-flex items-center gap-1">
+                <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block"></span>
+                드래그 앤 드롭: 자유 이동
+              </span>
+            </div>
+            <div class="font-medium text-slate-600">
+              총 배치 인원: <strong id="assignedCountText">16 / 16명</strong>
+            </div>
+          </div>
         </div>
+
+        <!-- 2곡 동시 미리보기 요약 카드 (화면에서도 두 곡 차이를 한눈에 비교 가능) -->
+        <div class="rounded-3xl bg-white border border-slate-200/80 shadow-sm p-5">
+          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
+            <div>
+              <h3 class="text-base font-extrabold text-slate-900">📑 1번곡 &amp; 2번곡 비교 요약</h3>
+              <p class="text-xs text-slate-500">인쇄 시 아래 두 곡의 자리배치표가 깔끔하게 함께 출력됩니다.</p>
+            </div>
+            <button
+              type="button"
+              onclick="handlePrintAll()"
+              class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition self-start sm:self-auto cursor-pointer"
+            >
+              🖨️ 지금 2곡 한번에 인쇄하기
+            </button>
+          </div>
+          <div id="miniComparisonGrid" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <!-- JS로 1번곡·2번곡 요약 카드 렌더링 -->
+          </div>
+        </div>
+      </section>
     </div>
 
-    <!-- 알림 토스트 메시지 (alert 대체) -->
-    <div id="toast" class="no-print fixed bottom-5 left-1/2 -translate-x-1/2 z-50 pointer-events-none opacity-0 transition-all duration-300 translate-y-2">
-        <div id="toast-inner" class="bg-slate-900 text-white text-sm font-medium px-4 py-2.5 rounded-xl shadow-lg flex items-center gap-2">
-            <span id="toast-msg">저장되었습니다.</span>
+    <!-- 인쇄 전용 영역: 1번곡과 2번곡 배치표를 한 번에 출력 -->
+    <section id="printArea" class="print-only">
+      <div class="text-center pb-3 mb-3 border-b-2 border-slate-800">
+        <h1 class="text-xl font-extrabold text-slate-900">🥁 컵타 공연 자리배치표 (1번곡 · 2번곡 통합)</h1>
+        <p id="printMetaInfo" class="text-xs text-slate-600 mt-1"></p>
+      </div>
+      <div id="printSongsContainer">
+        <!-- JS로 1번곡 및 2번곡 인쇄용 시트 렌더링 -->
+      </div>
+    </section>
+  </div>
+
+  <script>
+    /**
+     * =========================================================================
+     * 컵타 공연 자리배치 & 통합 인쇄 플래너
+     * - 학생 명단 (16명 기본 제공 + 추가/초기화 지원)
+     * - 2줄 × 2인용 책상 4개 = 1줄당 8명, 총 16좌석
+     * - 지그재그 배치:
+     *   각 줄의 4개 책상이 엇갈린 높이(지그재그)로 배치되어 시야와 컵타 동작 공간을 확보
+     * - 시점 전환:
+     *   'stage' (무대 기준: 무대가 위쪽)
+     *   'student' (학생 안내용: 학생이 무대를 바라보는 기준, 무대가 아래쪽)
+     * - 2곡 관리:
+     *   1번곡: 오펜바흐 캉캉
+     *   2번곡: We Wish You a Merry Christmas
+     * - 한 번에 인쇄:
+     *   1번곡과 2번곡을 하나의 인쇄 작업으로 출력
+     * =========================================================================
+     */
+
+    const DEFAULT_STUDENTS = [
+      '강지유', '권지안', '김도운', '김별하',
+      '김은우', '남도희', '문단비', '박시은',
+      '박원', '송유나', '유태후', '윤하진',
+      '이채백', '이채원', '최아윤', '최원우'
+    ];
+
+    const SONGS = {
+      1: {
+        id: 1,
+        numberLabel: '1번곡',
+        title: '오펜바흐 캉캉',
+        subtitle: 'Offenbach Can-Can',
+        badgeClass: 'bg-rose-100 text-rose-700 border-rose-200',
+        accentHex: '#e11d48'
+      },
+      2: {
+        id: 2,
+        numberLabel: '2번곡',
+        title: 'We Wish You a Merry Christmas',
+        subtitle: '크리스마스 캐럴 컵타',
+        badgeClass: 'bg-emerald-100 text-emerald-700 border-emerald-200',
+        accentHex: '#059669'
+      }
+    };
+
+    const TOTAL_SEATS = 16; // 2줄 × 4책상 × 2명
+
+    // 애플리케이션 상태 객체
+    const state = {
+      roster: [...DEFAULT_STUDENTS],
+      activeSong: 1,
+      // 'stage': 무대가 위 (무대 기준) | 'student': 무대가 아래 (학생 안내용)
+      perspective: 'stage',
+      // 각 곡별 좌석 배열(길이 16, 학생 이름 또는 null)
+      arrangements: {
+        1: [],
+        2: []
+      },
+      // 클릭으로 두 좌석을 맞교환할 때 첫 번째 선택된 좌석 인덱스 (0~15)
+      selectedSeatIndex: null,
+      // 드래그 중인 소스 정보: { type: 'seat' | 'pool', seatIndex?: number, studentName: string }
+      dragPayload: null,
+      toastTimer: null
+    };
+
+    /**
+     * 토스트 알림 표시 (alert 대체)
+     */
+    function showToast(message, icon = '✨') {
+      const banner = document.getElementById('toastBanner');
+      const iconEl = document.getElementById('toastIcon');
+      const msgEl = document.getElementById('toastMessage');
+
+      if (!banner || !iconEl || !msgEl) return;
+      iconEl.textContent = icon;
+      msgEl.textContent = message;
+      banner.classList.remove('hidden');
+
+      if (state.toastTimer) {
+        clearTimeout(state.toastTimer);
+      }
+      state.toastTimer = setTimeout(() => {
+        banner.classList.add('hidden');
+      }, 2600);
+    }
+
+    /**
+     * 초기 배치 생성:
+     * 1번곡은 기본 명단 순 배치, 2번곡은 1번곡과 다른 공연 대형(교차/지그재그 변화)으로 초기 세팅
+     */
+    function createInitialArrangements() {
+      const song1 = [...state.roster.slice(0, TOTAL_SEATS)];
+      while (song1.length < TOTAL_SEATS) song1.push(null);
+
+      // 2번곡은 줄과 좌석을 엇갈리게 배치해 곡마다 다른 대형을 바로 체감할 수 있도록 구성
+      const row1 = song1.slice(0, 8);
+      const row2 = song1.slice(8, 16);
+      const song2 = [...row2.slice().reverse(), ...row1.slice().reverse()];
+
+      state.arrangements[1] = song1;
+      state.arrangements[2] = song2;
+    }
+
+    /**
+     * 명단 변경 시 기존 곡 좌석에 없는 학생을 채워넣고, 명단에서 삭제된 학생은 좌석에서 제거
+     */
+    function syncArrangementsWithRoster() {
+      const rosterSet = new Set(state.roster);
+
+      [1, 2].forEach((songId) => {
+        const seats = state.arrangements[songId].map((name) => (name && rosterSet.has(name) ? name : null));
+        const placedSet = new Set(seats.filter(Boolean));
+        const missingStudents = state.roster.filter((name) => !placedSet.has(name));
+
+        let missingIdx = 0;
+        for (let i = 0; i < TOTAL_SEATS && missingIdx < missingStudents.length; i++) {
+          if (seats[i] === null) {
+            seats[i] = missingStudents[missingIdx++];
+          }
+        }
+        state.arrangements[songId] = seats;
+      });
+    }
+
+    /**
+     * 현재 곡 선택 전환 (1번곡 / 2번곡)
+     */
+    function selectSong(songId) {
+      if (!SONGS[songId]) return;
+      state.activeSong = songId;
+      state.selectedSeatIndex = null;
+      renderAll();
+      showToast(`${SONGS[songId].numberLabel} '${SONGS[songId].title}' 편집 모드로 전환했습니다.`, songId === 1 ? '💃' : '🎄');
+    }
+
+    /**
+     * 시점 전환 (무대 기준: 무대가 위 <-> 학생 안내용: 무대가 아래)
+     */
+    function togglePerspective() {
+      state.perspective = state.perspective === 'stage' ? 'student' : 'stage';
+      state.selectedSeatIndex = null;
+      renderAll();
+
+      if (state.perspective === 'stage') {
+        showToast('무대 기준 시점(무대가 위쪽)으로 전환했습니다.', '🎭');
+      } else {
+        showToast('학생 안내용 시점(무대가 아래쪽)으로 전환했습니다.', '👀');
+      }
+    }
+
+    /**
+     * 현재 곡의 배치를 다른 곡으로 복사
+     */
+    function copyCurrentToOtherSong() {
+      const sourceId = state.activeSong;
+      const targetId = sourceId === 1 ? 2 : 1;
+      state.arrangements[targetId] = [...state.arrangements[sourceId]];
+      state.selectedSeatIndex = null;
+      renderAll();
+      showToast(`${SONGS[sourceId].numberLabel} 배치를 ${SONGS[targetId].numberLabel}(${SONGS[targetId].title})에 복사했습니다.`, '🔁');
+    }
+
+    /**
+     * 현재 곡의 배치 변환 패턴 적용
+     */
+    function applyPattern(patternType) {
+      try {
+        const current = [...state.arrangements[state.activeSong]];
+        const allNames = current.filter(Boolean);
+        // 좌석에 없는 대기 학생도 함께 포함해 변환
+        const currentSet = new Set(allNames);
+        const poolNames = state.roster.filter((n) => !currentSet.has(n));
+        const combined = [...allNames, ...poolNames].slice(0, TOTAL_SEATS);
+        while (combined.length < TOTAL_SEATS) combined.push(null);
+
+        let nextSeats = [...current];
+
+        if (patternType === 'random') {
+          const shuffled = [...combined];
+          for (let i = shuffled.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+          }
+          nextSeats = shuffled;
+          showToast('현재 곡의 자리를 랜덤으로 섞었습니다.', '🎲');
+        } else if (patternType === 'alphabetical') {
+          const sorted = [...combined].filter(Boolean).sort((a, b) => a.localeCompare(b, 'ko'));
+          while (sorted.length < TOTAL_SEATS) sorted.push(null);
+          nextSeats = sorted;
+          showToast('가나다순으로 정렬했습니다.', '🔤');
+        } else if (patternType === 'swapRows') {
+          // 1줄(0~7)과 2줄(8~15) 맞교환
+          const rowA = current.slice(0, 8);
+          const rowB = current.slice(8, 16);
+          nextSeats = [...rowB, ...rowA];
+          showToast('1줄과 2줄의 배치를 맞교환했습니다.', '↕️');
+        } else if (patternType === 'mirrorHorizontal') {
+          // 각 줄(8좌석) 내에서 좌우 반전
+          const rowA = current.slice(0, 8).reverse();
+          const rowB = current.slice(8, 16).reverse();
+          nextSeats = [...rowA, ...rowB];
+          showToast('좌우 대형을 반전했습니다.', '↔️');
+        } else if (patternType === 'zigzagCenterFocus') {
+          // 지그재그 중앙 집중형: 안쪽 책상(1, 2번 책상)에 학생을 우선 모으고 바깥 책상(0, 3번 책상)에 배치
+          const pool = [...combined].filter(Boolean);
+          const centerOrder = [2, 3, 4, 5, 10, 11, 12, 13, 0, 1, 6, 7, 8, 9, 14, 15];
+          const arranged = new Array(TOTAL_SEATS).fill(null);
+          pool.forEach((student, idx) => {
+            if (idx < centerOrder.length) {
+              arranged[centerOrder[idx]] = student;
+            }
+          });
+          nextSeats = arranged;
+          showToast('지그재그 중앙 집중형 대형으로 변환했습니다.', '✨');
+        }
+
+        state.arrangements[state.activeSong] = nextSeats;
+        state.selectedSeatIndex = null;
+        renderAll();
+      } catch (err) {
+        showToast('배치 변환 중 오류가 발생했습니다.', '⚠️');
+      }
+    }
+
+    /**
+     * 현재 곡의 좌석 모두 비우기
+     */
+    function clearCurrentSongSeats() {
+      state.arrangements[state.activeSong] = new Array(TOTAL_SEATS).fill(null);
+      state.selectedSeatIndex = null;
+      renderAll();
+      showToast(`${SONGS[state.activeSong].numberLabel} 좌석을 모두 비우고 대기열로 보냈습니다.`, '🧹');
+    }
+
+    /**
+     * 새 학생 추가
+     */
+    function handleAddStudent(event) {
+      event.preventDefault();
+      const input = document.getElementById('newStudentInput');
+      if (!input) return;
+
+      const name = input.value.trim();
+      if (!name) {
+        showToast('학생 이름을 입력해주세요.', '✏️');
+        return;
+      }
+      if (state.roster.includes(name)) {
+        showToast(`'${name}' 학생은 이미 명단에 있습니다.`, '⚠️');
+        return;
+      }
+
+      state.roster.push(name);
+      input.value = '';
+
+      // 빈 좌석이 있으면 자동으로 배치
+      [1, 2].forEach((songId) => {
+        const emptyIdx = state.arrangements[songId].findIndex((s) => s === null);
+        if (emptyIdx !== -1) {
+          state.arrangements[songId][emptyIdx] = name;
+        }
+      });
+
+      renderAll();
+      showToast(`'${name}' 학생을 명단에 추가했습니다.`, '➕');
+    }
+
+    /**
+     * 기본 16명 명단으로 초기화
+     */
+    function resetDefaultRoster() {
+      state.roster = [...DEFAULT_STUDENTS];
+      state.selectedSeatIndex = null;
+      createInitialArrangements();
+      renderAll();
+      showToast('기본 16명 명단 및 초기 공연 배치로 되돌렸습니다.', '🔄');
+    }
+
+    /**
+     * 좌석 클릭 핸들러: 선택된 좌석과 맞교환하거나, 대기열에서 선택된 학생 배치
+     */
+    function handleSeatClick(seatIndex) {
+      const seats = state.arrangements[state.activeSong];
+      const clickedStudent = seats[seatIndex];
+
+      if (state.selectedSeatIndex === null) {
+        if (!clickedStudent) {
+          showToast('빈 좌석입니다. 배치된 학생을 클릭하거나 드래그해보세요.', '💡');
+          return;
+        }
+        state.selectedSeatIndex = seatIndex;
+        renderBoard();
+      } else {
+        if (state.selectedSeatIndex === seatIndex) {
+          state.selectedSeatIndex = null;
+          renderBoard();
+          return;
+        }
+        const prevIdx = state.selectedSeatIndex;
+        const temp = seats[prevIdx];
+        seats[prevIdx] = seats[seatIndex];
+        seats[seatIndex] = temp;
+        state.selectedSeatIndex = null;
+        renderAll();
+        showToast('두 좌석의 학생을 맞교환했습니다.', '🔄');
+      }
+    }
+
+    /**
+     * 대기 학생 칩 클릭 시 첫 번째 빈 좌석에 빠르게 배치
+     */
+    function quickAssignFromPool(studentName) {
+      const seats = state.arrangements[state.activeSong];
+      const emptyIdx = seats.findIndex((s) => s === null);
+      if (emptyIdx === -1) {
+        showToast('16개 좌석이 모두 차 있습니다. 좌석끼리 맞교환하거나 드래그해보세요.', 'ℹ️');
+        return;
+      }
+      seats[emptyIdx] = studentName;
+      state.selectedSeatIndex = null;
+      renderAll();
+      showToast(`'${studentName}' 학생을 ${emptyIdx + 1}번 좌석에 배치했습니다.`, '🪑');
+    }
+
+    /**
+     * 드래그 앤 드롭 핸들러
+     */
+    function handleDragStartSeat(event, seatIndex) {
+      const studentName = state.arrangements[state.activeSong][seatIndex];
+      if (!studentName) {
+        event.preventDefault();
+        return;
+      }
+      state.dragPayload = {
+        type: 'seat',
+        seatIndex,
+        studentName
+      };
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', studentName);
+      event.currentTarget.classList.add('dragging');
+    }
+
+    function handleDragStartPool(event, studentName) {
+      state.dragPayload = {
+        type: 'pool',
+        studentName
+      };
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', studentName);
+      event.currentTarget.classList.add('dragging');
+    }
+
+    function handleDragEnd(event) {
+      event.currentTarget.classList.remove('dragging');
+      document.querySelectorAll('.drag-over').forEach((el) => el.classList.remove('drag-over'));
+    }
+
+    function handleDragOver(event) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+      event.currentTarget.classList.add('drag-over');
+    }
+
+    function handleDragLeave(event) {
+      event.currentTarget.classList.remove('drag-over');
+    }
+
+    function handleDropToSeat(event, targetSeatIndex) {
+      event.preventDefault();
+      event.currentTarget.classList.remove('drag-over');
+
+      const payload = state.dragPayload;
+      if (!payload) return;
+
+      const seats = state.arrangements[state.activeSong];
+
+      if (payload.type === 'seat') {
+        const sourceIdx = payload.seatIndex;
+        if (sourceIdx === targetSeatIndex) return;
+        const temp = seats[sourceIdx];
+        seats[sourceIdx] = seats[targetSeatIndex];
+        seats[targetSeatIndex] = temp;
+        showToast('드래그로 좌석 위치를 변경했습니다.', '✅');
+      } else if (payload.type === 'pool') {
+        // 대기열에서 좌석으로 드롭: 기존 좌석에 있던 학생은 자동으로 대기열로 돌아감
+        seats[targetSeatIndex] = payload.studentName;
+        showToast(`'${payload.studentName}' 학생을 배치했습니다.`, '✅');
+      }
+
+      state.dragPayload = null;
+      state.selectedSeatIndex = null;
+      renderAll();
+    }
+
+    function handleDropToPool(event) {
+      event.preventDefault();
+      event.currentTarget.classList.remove('drag-over');
+
+      const payload = state.dragPayload;
+      if (!payload || payload.type !== 'seat') return;
+
+      const seats = state.arrangements[state.activeSong];
+      const removedName = seats[payload.seatIndex];
+      seats[payload.seatIndex] = null;
+
+      state.dragPayload = null;
+      state.selectedSeatIndex = null;
+      renderAll();
+      if (removedName) {
+        showToast(`'${removedName}' 학생을 대기열로 이동했습니다.`, '↩️');
+      }
+    }
+
+    /**
+     * 지그재그 책상(2인용) 블록 HTML 생성
+     * - rowIndex: 0 (1줄/앞줄), 1 (2줄/뒷줄)
+     * - deskIndexInRow: 0 ~ 3 (한 줄에 2인용 책상 4개)
+     * - 지그재그 효과: 짝수/홀수 책상마다 수직 오프셋(mt / mb)을 주어 지그재그 모양 구현
+     * - compact: 요약 카드 및 인쇄용 축소 모드 여부
+     */
+    function buildDeskHtml(songId, rowIndex, deskIndexInRow, compact = false) {
+      const seats = state.arrangements[songId];
+      const baseSeatIndex = rowIndex * 8 + deskIndexInRow * 2;
+      const seatAIdx = baseSeatIndex;
+      const seatBIdx = baseSeatIndex + 1;
+
+      // 지그재그 오프셋: 1,3번째 책상은 살짝 위, 2,4번째 책상은 살짝 아래로 어긋나게 배치
+      const isZigzagOffsetDown = deskIndexInRow % 2 === 1;
+      const zigzagClass = compact
+        ? (isZigzagOffsetDown ? 'mt-2' : 'mb-2')
+        : (isZigzagOffsetDown ? 'sm:mt-5 mt-2' : 'sm:mb-5 mb-0');
+
+      const renderSingleSeat = (seatIdx, sideLabel) => {
+        const studentName = seats[seatIdx];
+        const isSelected = !compact && songId === state.activeSong && state.selectedSeatIndex === seatIdx;
+        const isInteractive = !compact && songId === state.activeSong;
+
+        const baseClasses = compact
+          ? 'rounded-lg px-1.5 py-1.5 text-center border text-[11px] font-bold leading-tight min-h-[34px] flex flex-col justify-center items-center'
+          : 'rounded-xl px-2.5 py-2.5 text-center border-2 transition select-none min-h-[62px] flex flex-col justify-center items-center relative';
+
+        const statusClasses = studentName
+          ? (isSelected
+              ? 'bg-indigo-600 text-white border-indigo-700 ring-4 ring-indigo-200 scale-[1.02]'
+              : 'bg-white hover:bg-indigo-50/70 text-slate-900 border-slate-200 hover:border-indigo-300 shadow-2xs')
+          : 'bg-slate-100/80 text-slate-400 border-dashed border-slate-300';
+
+        const cursorClass = isInteractive ? 'cursor-pointer' : '';
+        const draggableAttr = isInteractive && studentName ? 'draggable="true"' : 'draggable="false"';
+
+        const dragAttrs = isInteractive
+          ? `
+            ${draggableAttr}
+            onclick="handleSeatClick(${seatIdx})"
+            ondragstart="handleDragStartSeat(event, ${seatIdx})"
+            ondragend="handleDragEnd(event)"
+            ondragover="handleDragOver(event)"
+            ondragleave="handleDragLeave(event)"
+            ondrop="handleDropToSeat(event, ${seatIdx})"
+          `
+          : '';
+
+        return `
+          <div class="${baseClasses} ${statusClasses} ${cursorClass}" ${dragAttrs} title="${studentName ? `${studentName} (${sideLabel} 좌석)` : '빈 좌석'}">
+            ${!compact ? `<span class="text-[10px] font-semibold ${isSelected ? 'text-indigo-200' : 'text-slate-400'} mb-0.5">${seatIdx + 1}번 · ${sideLabel}</span>` : ''}
+            <span class="${compact ? 'truncate max-w-full' : 'text-sm font-extrabold tracking-tight'}">
+              ${studentName || '빈 자리'}
+            </span>
+          </div>
+        `;
+      };
+
+      return `
+        <div class="flex-1 min-w-0 ${zigzagClass}">
+          <div class="${compact ? 'rounded-xl p-1.5 bg-amber-50/80 border border-amber-200/90' : 'rounded-2xl p-2 sm:p-2.5 bg-gradient-to-b from-amber-50/90 to-orange-50/70 border-2 border-amber-200/80 shadow-2xs'}">
+            <div class="flex items-center justify-between ${compact ? 'px-1 mb-1' : 'px-1.5 mb-1.5'}">
+              <span class="${compact ? 'text-[9px]' : 'text-[11px]'} font-extrabold text-amber-800/80">
+                책상 ${deskIndexInRow + 1}
+              </span>
+              <span class="${compact ? 'text-[9px]' : 'text-[10px]'} font-semibold text-amber-700/70">2인용</span>
+            </div>
+            <div class="grid grid-cols-2 ${compact ? 'gap-1' : 'gap-1.5'}">
+              ${renderSingleSeat(seatAIdx, '좌')}
+              ${renderSingleSeat(seatBIdx, '우')}
+            </div>
+          </div>
         </div>
-    </div>
+      `;
+    }
 
-    <script>
-        // ==========================================
-        // 1. 초기 데이터 및 상태 관리
-        // ==========================================
-        const DEFAULT_STUDENTS = [
-            "강지유", "권지안", "김도운", "김별하",
-            "김은우", "남도희", "문단비", "박시은",
-            "박원",   "송유나", "유태후", "윤하진",
-            "이채백", "이채원", "최아윤", "최원우"
-        ];
+    /**
+     * 한 줄(2인용 책상 4개 = 8명) HTML 생성
+     */
+    function buildRowHtml(songId, rowIndex, compact = false) {
+      const rowLabel = rowIndex === 0 ? '1줄 (무대 앞줄)' : '2줄 (무대 뒷줄)';
+      const desks = [0, 1, 2, 3].map((deskIdx) => buildDeskHtml(songId, rowIndex, deskIdx, compact)).join('');
 
-        const STORAGE_KEY = 'cupta_seating_state_v1';
+      return `
+        <div class="${compact ? 'rounded-xl p-2 bg-slate-50 border border-slate-200/80' : 'rounded-2xl p-3 sm:p-4 bg-slate-50/90 border border-slate-200/80'}">
+          <div class="flex items-center justify-between ${compact ? 'mb-1' : 'mb-2'}">
+            <span class="${compact ? 'text-[11px]' : 'text-xs'} font-extrabold text-slate-700 flex items-center gap-1.5">
+              <span class="inline-block w-2 h-2 rounded-full ${rowIndex === 0 ? 'bg-indigo-500' : 'bg-purple-500'}"></span>
+              ${rowLabel}
+            </span>
+            <span class="${compact ? 'text-[10px]' : 'text-[11px]'} font-semibold text-slate-400">
+              -- -- -- -- (2인용 책상 4개 지그재그)
+            </span>
+          </div>
+          <div class="flex flex-col sm:flex-row items-stretch ${compact ? 'gap-1.5' : 'gap-2.5'}">
+            ${desks}
+          </div>
+        </div>
+      `;
+    }
 
-        // 기본 상태 생성 함수
-        function createDefaultState() {
-            // 2번곡은 기본적으로 1번곡에서 앞뒤 줄을 바꾼 상태로 제안하여 편리함 제공
-            const song1Seats = [...DEFAULT_STUDENTS];
-            const song2Seats = [
-                ...DEFAULT_STUDENTS.slice(8, 16),
-                ...DEFAULT_STUDENTS.slice(0, 8)
-            ];
-            return {
-                songs: [
-                    {
-                        id: 0,
-                        badge: "1번곡",
-                        title: "1번곡: 오펜바흐 캉캉 (Can-Can)",
-                        theme: "rose",
-                        seats: song1Seats
-                    },
-                    {
-                        id: 1,
-                        badge: "2번곡",
-                        title: "2번곡: We Wish You a Merry Christmas",
-                        theme: "emerald",
-                        seats: song2Seats
-                    }
-                ],
-                activeTab: 0,               // 0, 1, 또는 'both'
-                zigzagDir: 'bottom-right',  // 'bottom-right' (-- -- -- -- /   -- -- -- --) 또는 'top-right'
-                audiencePos: 'bottom'       // 'bottom' (아래가 관객석) 또는 'top' (위가 관객석)
-            };
+    /**
+     * 무대 배너 HTML 생성
+     */
+    function buildStageBannerHtml(compact = false) {
+      const isStageTop = state.perspective === 'stage';
+      const directionText = isStageTop
+        ? '🎭 무대 (무대 기준: 무대가 위쪽)'
+        : '🎭 무대 (학생 안내용: 학생이 무대를 바라보는 시점 · 무대가 아래쪽)';
+
+      return `
+        <div class="${compact
+          ? 'rounded-xl py-1.5 px-3 bg-slate-900 text-white text-center text-[11px] font-extrabold tracking-wide'
+          : 'rounded-2xl py-3 px-4 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white text-center shadow-sm border border-slate-800'}">
+          <div class="${compact ? '' : 'text-sm font-extrabold tracking-wide'}">${directionText}</div>
+          ${!compact
+            ? `<div class="text-[11px] text-indigo-200 mt-0.5">
+                ${isStageTop
+                  ? '연주자(학생)가 객석/정면을 향하는 무대 위 기준 배치입니다.'
+                  : '객석에 앉은 학생이 앞쪽 무대를 바라볼 때 보이는 안내용 배치입니다.'}
+              </div>`
+            : ''}
+        </div>
+      `;
+    }
+
+    /**
+     * 전체 배치도(무대 + 2줄) HTML 조립
+     * - perspective === 'stage': [무대] -> [1줄] -> [2줄]
+     * - perspective === 'student': [2줄] -> [1줄] -> [무대] (학생이 무대를 바라보는 시점)
+     */
+    function buildFullArrangementHtml(songId, compact = false) {
+      const stageBanner = buildStageBannerHtml(compact);
+      const row1 = buildRowHtml(songId, 0, compact);
+      const row2 = buildRowHtml(songId, 1, compact);
+
+      const gapClass = compact ? 'space-y-2' : 'space-y-4';
+
+      if (state.perspective === 'stage') {
+        return `<div class="${gapClass}">${stageBanner}${row1}${row2}</div>`;
+      } else {
+        return `<div class="${gapClass}">${row2}${row1}${stageBanner}</div>`;
+      }
+    }
+
+    /**
+     * 좌측 패널 및 상단 UI 상태 렌더링
+     */
+    function renderControlsAndRoster() {
+      const song = SONGS[state.activeSong];
+      const otherSong = SONGS[state.activeSong === 1 ? 2 : 1];
+
+      // 탭 스타일 업데이트
+      const tab1 = document.getElementById('tabSong1');
+      const tab2 = document.getElementById('tabSong2');
+      const badge = document.getElementById('activeSongBadge');
+
+      if (tab1 && tab2 && badge) {
+        if (state.activeSong === 1) {
+          tab1.className = 'p-3.5 rounded-2xl border-2 text-left transition cursor-pointer border-rose-500 bg-rose-50/80 shadow-2xs';
+          tab2.className = 'p-3.5 rounded-2xl border-2 text-left transition cursor-pointer border-slate-200 bg-white hover:border-emerald-300';
+          badge.className = 'px-2.5 py-0.5 rounded-full text-xs font-bold bg-rose-100 text-rose-700';
+          badge.textContent = '1번곡 편집 중';
+        } else {
+          tab1.className = 'p-3.5 rounded-2xl border-2 text-left transition cursor-pointer border-slate-200 bg-white hover:border-rose-300';
+          tab2.className = 'p-3.5 rounded-2xl border-2 text-left transition cursor-pointer border-emerald-500 bg-emerald-50/80 shadow-2xs';
+          badge.className = 'px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-700';
+          badge.textContent = '2번곡 편집 중';
         }
+      }
 
-        // 로컬 스토리지에서 상태 불러오기 (에러 처리 포함)
-        function loadState() {
-            try {
-                const raw = localStorage.getItem(STORAGE_KEY);
-                if (!raw) return createDefaultState();
-                const parsed = JSON.parse(raw);
-                if (parsed && Array.isArray(parsed.songs) && parsed.songs.length === 2) {
-                    return parsed;
-                }
-            } catch (e) {
-                console.error("상태 불러오기 실패:", e);
-            }
-            return createDefaultState();
+      // 시점 전환 버튼 텍스트 업데이트
+      const viewBtnText = document.getElementById('viewBtnText');
+      if (viewBtnText) {
+        viewBtnText.textContent =
+          state.perspective === 'stage'
+            ? '시점: 무대 기준 (무대가 위)'
+            : '시점: 학생 안내용 (무대가 아래)';
+      }
+
+      // 복사 버튼 문구 업데이트
+      const copyBtn = document.getElementById('copyBetweenSongsBtn');
+      if (copyBtn) {
+        copyBtn.innerHTML = `<span>🔁</span><span>${song.numberLabel} → ${otherSong.numberLabel} 복사</span>`;
+      }
+
+      // 대기 학생 명단 계산 및 렌더링
+      const seats = state.arrangements[state.activeSong];
+      const assignedSet = new Set(seats.filter(Boolean));
+      const unassignedStudents = state.roster.filter((name) => !assignedSet.has(name));
+
+      const poolEl = document.getElementById('unassignedPool');
+      const countBadge = document.getElementById('unassignedCountBadge');
+      const assignedText = document.getElementById('assignedCountText');
+
+      if (countBadge) {
+        countBadge.textContent = `${unassignedStudents.length}명 대기`;
+      }
+      if (assignedText) {
+        assignedText.textContent = `${assignedSet.size} / ${TOTAL_SEATS}명`;
+      }
+
+      if (poolEl) {
+        if (unassignedStudents.length === 0) {
+          poolEl.innerHTML = `
+            <div class="w-full py-3 text-center text-xs text-slate-400 font-medium">
+              모든 학생이 좌석에 배치되었습니다. (좌석을 드래그해 이곳에 놓으면 대기열로 이동합니다.)
+            </div>
+          `;
+        } else {
+          poolEl.innerHTML = unassignedStudents
+            .map(
+              (name) => `
+              <button
+                type="button"
+                draggable="true"
+                onclick="quickAssignFromPool('${name.replace(/'/g, "\\'")}')"
+                ondragstart="handleDragStartPool(event, '${name.replace(/'/g, "\\'")}')"
+                ondragend="handleDragEnd(event)"
+                class="px-3 py-1.5 rounded-xl bg-white hover:bg-indigo-50 text-slate-800 border border-slate-200 hover:border-indigo-300 text-xs font-bold shadow-2xs transition cursor-pointer flex items-center gap-1"
+                title="클릭하여 빈 좌석에 배치하거나 드래그하세요"
+              >
+                <span>${name}</span>
+                <span class="text-indigo-500 text-[10px]">+</span>
+              </button>
+            `
+            )
+            .join('');
         }
+      }
+    }
 
-        function saveState() {
-            try {
-                localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-            } catch (e) {
-                console.error("상태 저장 실패:", e);
-            }
+    /**
+     * 메인 인터랙티브 자리배치 보드 렌더링
+     */
+    function renderBoard() {
+      const song = SONGS[state.activeSong];
+      const tagEl = document.getElementById('boardSongTag');
+      const titleEl = document.getElementById('boardSongTitle');
+      const descEl = document.getElementById('boardPerspectiveDesc');
+      const hintEl = document.getElementById('swapSelectionHint');
+      const canvasEl = document.getElementById('seatingCanvas');
+
+      if (tagEl) {
+        tagEl.className = `px-2.5 py-0.5 rounded-lg text-xs font-extrabold border ${song.badgeClass}`;
+        tagEl.textContent = song.numberLabel;
+      }
+      if (titleEl) {
+        titleEl.textContent = song.title;
+      }
+      if (descEl) {
+        descEl.textContent =
+          state.perspective === 'stage'
+            ? '무대 기준 시점: 무대가 위쪽에 표시됩니다. (2줄 × 2인용 책상 4개 지그재그)'
+            : '학생 안내용 시점: 학생이 무대를 바라보는 기준으로 무대가 아래쪽에 표시됩니다.';
+      }
+      if (hintEl) {
+        if (state.selectedSeatIndex !== null) {
+          hintEl.classList.remove('hidden');
+          hintEl.textContent = `${state.selectedSeatIndex + 1}번 좌석 선택됨 · 맞교환할 좌석을 클릭하세요`;
+        } else {
+          hintEl.classList.add('hidden');
         }
+      }
+      if (canvasEl) {
+        canvasEl.innerHTML = buildFullArrangementHtml(state.activeSong, false);
+      }
+    }
 
-        let state = loadState();
-        let selectedSeat = null;        // 클릭 자리바꾸기용 { songIdx, seatIdx }
-        let draggedSeat = null;         // 드래그 자리바꾸기용 { songIdx, seatIdx }
-        let highlightedStudent = null;  // 두 곡 비교 시 동선 강조용 학생 이름
-        let toastTimer = null;
+    /**
+     * 화면 하단 2곡 비교 요약 카드 렌더링
+     */
+    function renderComparisonGrid() {
+      const grid = document.getElementById('miniComparisonGrid');
+      if (!grid) return;
 
-        // ==========================================
-        // 2. 토스트 알림 유틸리티
-        // ==========================================
-        function showToast(msg) {
-            const toast = document.getElementById('toast');
-            const toastMsg = document.getElementById('toast-msg');
-            toastMsg.textContent = msg;
-            toast.classList.remove('opacity-0', 'translate-y-2');
-            toast.classList.add('opacity-100', 'translate-y-0');
-
-            clearTimeout(toastTimer);
-            toastTimer = setTimeout(() => {
-                toast.classList.remove('opacity-100', 'translate-y-0');
-                toast.classList.add('opacity-0', 'translate-y-2');
-            }, 2200);
-        }
-
-        // ==========================================
-        // 3. 탭 및 옵션 전환 로직
-        // ==========================================
-        function setActiveTab(tab) {
-            state.activeTab = tab;
-            selectedSeat = null;
-            saveState();
-            renderAll();
-        }
-
-        function toggleZigzagDirection() {
-            state.zigzagDir = state.zigzagDir === 'bottom-right' ? 'top-right' : 'bottom-right';
-            saveState();
-            renderAll();
-            showToast("지그재그 방향을 전환했습니다.");
-        }
-
-        function toggleAudiencePosition() {
-            state.audiencePos = state.audiencePos === 'bottom' ? 'top' : 'bottom';
-            saveState();
-            renderAll();
-            showToast("관객석 방향을 전환했습니다.");
-        }
-
-        function updateCurrentSongTitle(val) {
-            if (typeof state.activeTab === 'number') {
-                state.songs[state.activeTab].title = val;
-                saveState();
-                renderPrintArea();
-            }
-        }
-
-        function clearHighlight() {
-            highlightedStudent = null;
-            renderStage();
-        }
-
-        // ==========================================
-        // 4. 배치 변환 기능 (Transformations)
-        // ==========================================
-        function getActiveSong() {
-            if (typeof state.activeTab !== 'number') return null;
-            return state.songs[state.activeTab];
-        }
-
-        // 앞줄 ↔ 뒷줄 교대 (0~7번 자리와 8~15번 자리 맞바꾸기)
-        function transformSwapRows() {
-            const song = getActiveSong();
-            if (!song) return;
-            const topRow = song.seats.slice(0, 8);
-            const bottomRow = song.seats.slice(8, 16);
-            song.seats = [...bottomRow, ...topRow];
-            selectedSeat = null;
-            saveState();
-            renderAll();
-            showToast("앞줄과 뒷줄을 서로 교대했습니다.");
-        }
-
-        // 좌우 반전 (각 줄 내에서 순서 뒤집기)
-        function transformMirrorHorizontal() {
-            const song = getActiveSong();
-            if (!song) return;
-            const topRow = song.seats.slice(0, 8).reverse();
-            const bottomRow = song.seats.slice(8, 16).reverse();
-            song.seats = [...topRow, ...bottomRow];
-            selectedSeat = null;
-            saveState();
-            renderAll();
-            showToast("좌우 배치를 반전했습니다.");
-        }
-
-        // 같은 책상 짝꿍끼리 좌우 바꾸기
-        function transformSwapPartners() {
-            const song = getActiveSong();
-            if (!song) return;
-            for (let i = 0; i < 16; i += 2) {
-                [song.seats[i], song.seats[i + 1]] = [song.seats[i + 1], song.seats[i]];
-            }
-            selectedSeat = null;
-            saveState();
-            renderAll();
-            showToast("모든 책상의 짝꿍 자리를 바꿨습니다.");
-        }
-
-        // 책상 단위로 한 칸씩 오른쪽(순환) 이동
-        function transformRotateDesks() {
-            const song = getActiveSong();
-            if (!song) return;
-            // 8개의 2인용 책상을 한 칸씩 밀기
-            const lastDesk = song.seats.slice(14, 16);
-            const rest = song.seats.slice(0, 14);
-            song.seats = [...lastDesk, ...rest];
-            selectedSeat = null;
-            saveState();
-            renderAll();
-            showToast("책상 단위로 한 칸씩 이동했습니다.");
-        }
-
-        // Fisher-Yates 랜덤 섞기
-        function transformShuffle() {
-            const song = getActiveSong();
-            if (!song) return;
-            const arr = [...song.seats];
-            for (let i = arr.length - 1; i > 0; i--) {
-                const j = Math.floor(Math.random() * (i + 1));
-                [arr[i], arr[j]] = [arr[j], arr[i]];
-            }
-            song.seats = arr;
-            selectedSeat = null;
-            saveState();
-            renderAll();
-            showToast("자리를 무작위로 섞었습니다.");
-        }
-
-        // 가나다순 정렬
-        function transformSortAlphabetical() {
-            const song = getActiveSong();
-            if (!song) return;
-            song.seats = [...song.seats].sort((a, b) => a.localeCompare(b, 'ko'));
-            selectedSeat = null;
-            saveState();
-            renderAll();
-            showToast("가나다순으로 정렬했습니다.");
-        }
-
-        // 다른 곡 배치 그대로 복사해오기
-        function copyFromOtherSong() {
-            if (typeof state.activeTab !== 'number') return;
-            const targetIdx = state.activeTab;
-            const sourceIdx = targetIdx === 0 ? 1 : 0;
-            state.songs[targetIdx].seats = [...state.songs[sourceIdx].seats];
-            selectedSeat = null;
-            saveState();
-            renderAll();
-            showToast(`${sourceIdx + 1}번곡 배치를 복사해 왔습니다.`);
-        }
-
-        // ==========================================
-        // 5. 자리 교환 (클릭 & 드래그 앤 드롭)
-        // ==========================================
-        function swapSeats(songIdx, idxA, idxB) {
-            if (idxA === idxB) return;
-            const seats = state.songs[songIdx].seats;
-            const nameA = seats[idxA];
-            const nameB = seats[idxB];
-            [seats[idxA], seats[idxB]] = [seats[idxB], seats[idxA]];
-            saveState();
-            renderAll();
-            showToast(`${nameA} ↔ ${nameB} 자리를 바꿨습니다.`);
-        }
-
-        function handleSeatClick(songIdx, seatIdx) {
-            // '두 곡 비교' 모드에서는 학생 동선 강조 기능도 함께 동작
-            if (state.activeTab === 'both') {
-                const clickedName = state.songs[songIdx].seats[seatIdx];
-                if (highlightedStudent === clickedName) {
-                    highlightedStudent = null;
-                } else {
-                    highlightedStudent = clickedName;
-                }
-                renderStage();
-                return;
-            }
-
-            // 단일 편집 모드: 클릭으로 두 학생 자리 바꾸기
-            if (!selectedSeat) {
-                selectedSeat = { songIdx, seatIdx };
-                renderStage();
-            } else if (selectedSeat.songIdx === songIdx && selectedSeat.seatIdx === seatIdx) {
-                selectedSeat = null;
-                renderStage();
-            } else if (selectedSeat.songIdx === songIdx) {
-                const fromIdx = selectedSeat.seatIdx;
-                selectedSeat = null;
-                swapSeats(songIdx, fromIdx, seatIdx);
-            } else {
-                selectedSeat = { songIdx, seatIdx };
-                renderStage();
-            }
-        }
-
-        function handleDragStart(e, songIdx, seatIdx) {
-            draggedSeat = { songIdx, seatIdx };
-            e.dataTransfer.effectAllowed = 'move';
-            e.dataTransfer.setData('text/plain', JSON.stringify(draggedSeat));
-            e.currentTarget.classList.add('dragging');
-        }
-
-        function handleDragEnd(e) {
-            e.currentTarget.classList.remove('dragging');
-            document.querySelectorAll('.drag-over').forEach(el => el.classList.remove('drag-over'));
-            draggedSeat = null;
-        }
-
-        function handleDragOver(e, songIdx) {
-            // 같은 곡 내에서만 드롭 허용
-            if (draggedSeat && draggedSeat.songIdx === songIdx) {
-                e.preventDefault();
-                e.dataTransfer.dropEffect = 'move';
-                e.currentTarget.classList.add('drag-over');
-            }
-        }
-
-        function handleDragLeave(e) {
-            e.currentTarget.classList.remove('drag-over');
-        }
-
-        function handleDrop(e, songIdx, targetSeatIdx) {
-            e.preventDefault();
-            e.currentTarget.classList.remove('drag-over');
-            if (draggedSeat && draggedSeat.songIdx === songIdx) {
-                swapSeats(songIdx, draggedSeat.seatIdx, targetSeatIdx);
-            }
-            draggedSeat = null;
-        }
-
-        // 학생의 다른 곡에서의 위치 정보 문자열 반환 (예: "앞줄 2번 책상")
-        function getStudentPositionLabel(songIdx, studentName) {
-            const idx = state.songs[songIdx].seats.indexOf(studentName);
-            if (idx === -1) return "";
-            const isTopRow = idx < 8;
-            const deskNumInRow = Math.floor((idx % 8) / 2) + 1;
-            const side = idx % 2 === 0 ? "좌" : "우";
-            const rowName = (state.audiencePos === 'bottom')
-                ? (isTopRow ? "뒷줄" : "앞줄")
-                : (isTopRow ? "앞줄" : "뒷줄");
-            return `${rowName} ${deskNumInRow}번(${side})`;
-        }
-
-        // ==========================================
-        // 6. UI 렌더링 (화면용 & 인쇄용)
-        // ==========================================
-        function renderChartHTML(songIdx, isPrint = false) {
-            const song = state.songs[songIdx];
-            const isRose = song.theme === 'rose';
-
-            // 테마 색상 설정
-            const accentBg = isRose ? 'bg-rose-50 border-rose-200' : 'bg-emerald-50 border-emerald-200';
-            const badgeStyle = isRose ? 'bg-rose-600 text-white' : 'bg-emerald-600 text-white';
-            const deskBorder = isRose ? 'border-rose-300/80 bg-white' : 'border-emerald-300/80 bg-white';
-            const deskHeader = isRose ? 'text-rose-600 bg-rose-50/70' : 'text-emerald-700 bg-emerald-50/70';
-
-            // 줄 이름 결정 (관객석 위치 기준)
-            const topRowLabel = state.audiencePos === 'bottom' ? '뒷줄 (2열)' : '앞줄 (1열)';
-            const bottomRowLabel = state.audiencePos === 'bottom' ? '앞줄 (1열)' : '뒷줄 (2열)';
-
-            // 지그재그 오프셋 클래스 (화면용 / 인쇄용 비율 맞춤)
-            const topOffset = state.zigzagDir === 'bottom-right'
-                ? (isPrint ? 'pr-12' : 'pr-6 sm:pr-14 md:pr-20')
-                : (isPrint ? 'pl-12' : 'pl-6 sm:pl-14 md:pl-20');
-
-            const bottomOffset = state.zigzagDir === 'bottom-right'
-                ? (isPrint ? 'pl-12' : 'pl-6 sm:pl-14 md:pl-20')
-                : (isPrint ? 'pr-12' : 'pr-6 sm:pr-14 md:pr-20');
-
-            // 1개 줄(책상 4개 = 학생 8명) 렌더링 헬퍼
-            const renderRow = (rowIndex, rowLabel, offsetClass) => {
-                let desksHTML = '';
-                for (let d = 0; d < 4; d++) {
-                    const leftSeatIdx = rowIndex * 8 + d * 2;
-                    const rightSeatIdx = leftSeatIdx + 1;
-                    const deskNumber = d + 1;
-
-                    const renderSeat = (seatIdx) => {
-                        const name = song.seats[seatIdx];
-                        const isSelected = !isPrint && selectedSeat && selectedSeat.songIdx === songIdx && selectedSeat.seatIdx === seatIdx;
-                        const isHighlighted = !isPrint && state.activeTab === 'both' && highlightedStudent === name;
-
-                        let extraClass = '';
-                        if (isSelected) extraClass = 'selected';
-                        else if (isHighlighted) extraClass = 'highlighted-move';
-
-                        // 두 곡 비교 모드에서 강조된 학생의 이동 안내 표시
-                        let moveBadge = '';
-                        if (isHighlighted && !isPrint) {
-                            const otherIdx = songIdx === 0 ? 1 : 0;
-                            const otherPos = getStudentPositionLabel(otherIdx, name);
-                            moveBadge = `<span class="block text-[10px] font-semibold text-pink-600 mt-0.5">${otherIdx + 1}번곡: ${otherPos}</span>`;
-                        }
-
-                        if (isPrint) {
-                            return `
-                                <div class="flex-1 flex items-center justify-center py-3 px-1 bg-slate-50/70 border border-slate-300 rounded-lg text-center">
-                                    <span class="text-sm font-extrabold text-slate-900 tracking-tight">${name}</span>
-                                </div>
-                            `;
-                        }
-
-                        return `
-                            <div
-                                draggable="true"
-                                onclick="handleSeatClick(${songIdx}, ${seatIdx})"
-                                ondragstart="handleDragStart(event, ${songIdx}, ${seatIdx})"
-                                ondragend="handleDragEnd(event)"
-                                ondragover="handleDragOver(event, ${songIdx})"
-                                ondragleave="handleDragLeave(event)"
-                                ondrop="handleDrop(event, ${songIdx}, ${seatIdx})"
-                                class="seat-card ${extraClass} flex-1 flex flex-col items-center justify-center py-3 sm:py-4 px-1.5 bg-slate-50 hover:bg-indigo-50/60 border-2 border-slate-200 rounded-xl cursor-pointer text-center min-h-[56px]"
-                                title="클릭하거나 드래그해서 자리 변경"
-                            >
-                                <span class="text-sm sm:text-base font-bold text-slate-800 whitespace-nowrap">${name}</span>
-                                ${moveBadge}
-                            </div>
-                        `;
-                    };
-
-                    desksHTML += `
-                        <div class="flex-1 min-w-[130px] border-2 ${deskBorder} rounded-2xl ${isPrint ? 'p-1.5' : 'p-2 sm:p-2.5'} shadow-xs flex flex-col gap-1.5">
-                            <div class="flex items-center justify-between px-1.5 py-0.5 rounded-lg ${deskHeader} text-[10px] sm:text-[11px] font-bold">
-                                <span>책상 ${deskNumber}</span>
-                                <span class="opacity-70">2인용</span>
-                            </div>
-                            <div class="flex gap-1.5">
-                                ${renderSeat(leftSeatIdx)}
-                                ${renderSeat(rightSeatIdx)}
-                            </div>
-                        </div>
-                    `;
-                }
-
-                return `
-                    <div class="space-y-1.5">
-                        <div class="flex items-center gap-2">
-                            <span class="text-[11px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-md">${rowLabel}</span>
-                            <div class="h-px flex-1 bg-slate-200/80"></div>
-                        </div>
-                        <div class="flex gap-2 sm:gap-3 ${offsetClass}">
-                            ${desksHTML}
-                        </div>
-                    </div>
-                `;
-            };
-
-            const audienceBar = `
-                <div class="flex items-center justify-center">
-                    <div class="w-full max-w-md py-1.5 px-4 rounded-xl bg-slate-800 text-white text-center text-xs font-bold tracking-widest shadow-xs">
-                        ▲ 관객석 (무대 앞 방향) ▲
-                    </div>
+      grid.innerHTML = [1, 2]
+        .map((songId) => {
+          const song = SONGS[songId];
+          const isCurrent = state.activeSong === songId;
+          return `
+            <div class="rounded-2xl border ${isCurrent ? 'border-indigo-300 bg-indigo-50/20' : 'border-slate-200 bg-white'} p-3.5">
+              <div class="flex items-center justify-between mb-2.5">
+                <div>
+                  <span class="inline-block px-2 py-0.5 rounded-md text-[11px] font-extrabold border ${song.badgeClass} mr-1.5">
+                    ${song.numberLabel}
+                  </span>
+                  <span class="text-sm font-extrabold text-slate-900">${song.title}</span>
                 </div>
-            `;
-            const audienceBarBottom = `
-                <div class="flex items-center justify-center">
-                    <div class="w-full max-w-md py-1.5 px-4 rounded-xl bg-slate-800 text-white text-center text-xs font-bold tracking-widest shadow-xs">
-                        ▼ 관객석 (무대 앞 방향) ▼
-                    </div>
+                <button
+                  type="button"
+                  onclick="selectSong(${songId})"
+                  class="text-xs font-bold text-indigo-600 hover:text-indigo-800 cursor-pointer"
+                >
+                  ${isCurrent ? '편집 중' : '불러오기'}
+                </button>
+              </div>
+              ${buildFullArrangementHtml(songId, true)}
+            </div>
+          `;
+        })
+        .join('');
+    }
+
+    /**
+     * 인쇄 전용 영역(1번곡 + 2번곡 한 번에 출력) 렌더링
+     */
+    function renderPrintArea() {
+      const metaEl = document.getElementById('printMetaInfo');
+      const containerEl = document.getElementById('printSongsContainer');
+      if (!metaEl || !containerEl) return;
+
+      const viewLabel =
+        state.perspective === 'stage'
+          ? '무대 기준 시점 (무대가 위)'
+          : '학생 안내용 시점 (무대가 아래)';
+
+      metaEl.textContent = `시점: ${viewLabel} · 대형: 2줄 × 2인용 책상 4개 지그재그 배치 · 총 ${state.roster.length}명`;
+
+      containerEl.innerHTML = [1, 2]
+        .map((songId, idx) => {
+          const song = SONGS[songId];
+          const pageBreakClass = idx === 1 ? 'print-page-break' : '';
+          return `
+            <div class="print-song-card ${pageBreakClass} rounded-2xl bg-white p-4">
+              <div class="flex items-center justify-between mb-2.5 pb-1.5 border-b border-slate-200">
+                <div class="flex items-center gap-2">
+                  <span class="px-2.5 py-0.5 rounded-md text-xs font-extrabold border ${song.badgeClass}">${song.numberLabel}</span>
+                  <h2 class="text-base font-extrabold text-slate-900">${song.title}</h2>
+                  <span class="text-xs text-slate-500">(${song.subtitle})</span>
                 </div>
-            `;
+                <span class="text-[11px] font-bold text-slate-600">${viewLabel}</span>
+              </div>
+              ${buildFullArrangementHtml(songId, true)}
+            </div>
+          `;
+        })
+        .join('');
+    }
 
-            return `
-                <div class="print-chart-box bg-white rounded-3xl border ${isPrint ? 'border-slate-300 p-4' : 'border-slate-200 p-4 sm:p-6 shadow-sm'} space-y-4">
-                    <!-- 차트 헤더 -->
-                    <div class="flex items-center justify-between gap-2 pb-2.5 border-b ${accentBg} -mx-4 sm:-mx-6 -mt-4 sm:-mt-6 px-4 sm:px-6 pt-4 rounded-t-3xl ${isPrint ? '!mx-0 !mt-0 !px-3 !py-2 rounded-xl border' : ''}">
-                        <div class="flex items-center gap-2.5">
-                            <span class="px-2.5 py-1 rounded-lg text-xs font-extrabold ${badgeStyle}">${song.badge}</span>
-                            <h2 class="${isPrint ? 'text-base' : 'text-base sm:text-lg'} font-extrabold text-slate-900">${song.title}</h2>
-                        </div>
-                        <span class="text-xs font-semibold text-slate-500 hidden sm:inline">총 16명 (2인 책상 × 8)</span>
-                    </div>
+    /**
+     * 2곡 배치를 한 번에 인쇄
+     */
+    function handlePrintAll() {
+      renderPrintArea();
+      showToast('1번곡과 2번곡 자리배치표 인쇄 창을 엽니다.', '🖨️');
+      setTimeout(() => {
+        window.print();
+      }, 120);
+    }
 
-                    <!-- 관객석이 위쪽일 때 -->
-                    ${state.audiencePos === 'top' ? audienceBar : ''}
+    /**
+     * 전체 화면 동기화 렌더링
+     */
+    function renderAll() {
+      renderControlsAndRoster();
+      renderBoard();
+      renderComparisonGrid();
+      renderPrintArea();
+    }
 
-                    <!-- 지그재그 책상 배치 영역 (모바일 가로 스크롤 대응) -->
-                    <div class="${isPrint ? '' : 'overflow-x-auto pb-2'}">
-                        <div class="${isPrint ? 'space-y-4' : 'min-w-[600px] space-y-5'}">
-                            ${renderRow(0, topRowLabel, topOffset)}
-                            ${renderRow(1, bottomRowLabel, bottomOffset)}
-                        </div>
-                    </div>
-
-                    <!-- 관객석이 아래쪽일 때 -->
-                    ${state.audiencePos === 'bottom' ? audienceBarBottom : ''}
-                </div>
-            `;
-        }
-
-        function renderStage() {
-            const container = document.getElementById('stage-container');
-            if (state.activeTab === 'both') {
-                container.innerHTML = renderChartHTML(0, false) + renderChartHTML(1, false);
-            } else {
-                container.innerHTML = renderChartHTML(state.activeTab, false);
-            }
-        }
-
-        function renderPrintArea() {
-            const printContainer = document.getElementById('print-only-container');
-            const today = new Date();
-            const dateStr = `${today.getFullYear()}. ${today.getMonth() + 1}. ${today.getDate()}.`;
-
-            printContainer.innerHTML = `
-                <div class="space-y-5">
-                    <div class="flex items-end justify-between border-b-2 border-slate-800 pb-2">
-                        <div>
-                            <h1 class="text-xl font-extrabold text-slate-900">🥁 컵타 공연 자리배치표</h1>
-                            <p class="text-xs text-slate-600 mt-0.5">2인용 책상 4개 × 2줄 (지그재그 대형 · 총 16명)</p>
-                        </div>
-                        <span class="text-xs font-medium text-slate-500">출력일: ${dateStr}</span>
-                    </div>
-                    ${renderChartHTML(0, true)}
-                    ${renderChartHTML(1, true)}
-                </div>
-            `;
-        }
-
-        function renderControls() {
-            // 탭 스타일 업데이트
-            const tabs = [0, 1, 'both'];
-            tabs.forEach(t => {
-                const btn = document.getElementById(`tab-${t}`);
-                if (!btn) return;
-                if (state.activeTab === t) {
-                    btn.className = "flex-1 sm:flex-none px-4 py-2.5 rounded-xl text-sm font-bold bg-white text-indigo-700 shadow-sm transition";
-                } else {
-                    btn.className = "flex-1 sm:flex-none px-4 py-2.5 rounded-xl text-sm font-semibold text-slate-600 hover:text-slate-900 transition";
-                }
-            });
-
-            // 방향 라벨 업데이트
-            document.getElementById('zigzag-label').textContent =
-                state.zigzagDir === 'bottom-right' ? '아래줄 오른쪽' : '윗줄 오른쪽';
-            document.getElementById('audience-label').textContent =
-                state.audiencePos === 'bottom' ? '아래쪽' : '위쪽';
-
-            // 툴바 / 비교 배너 토글
-            const toolbar = document.getElementById('editor-toolbar');
-            const bothBanner = document.getElementById('both-view-banner');
-
-            if (state.activeTab === 'both') {
-                toolbar.classList.add('hidden');
-                bothBanner.classList.remove('hidden');
-            } else {
-                toolbar.classList.remove('hidden');
-                bothBanner.classList.add('hidden');
-
-                const song = state.songs[state.activeTab];
-                const badge = document.getElementById('current-song-badge');
-                badge.textContent = song.badge;
-                badge.className = song.theme === 'rose'
-                    ? 'px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-100 text-rose-700 shrink-0'
-                    : 'px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-100 text-emerald-700 shrink-0';
-
-                const titleInput = document.getElementById('song-title-input');
-                if (document.activeElement !== titleInput) {
-                    titleInput.value = song.title;
-                }
-
-                const copyBtn = document.getElementById('copy-from-other-btn');
-                copyBtn.textContent = state.activeTab === 0
-                    ? '📋 2번곡 배치 가져오기'
-                    : '📋 1번곡 배치 가져오기';
-            }
-        }
-
-        function renderAll() {
-            renderControls();
-            renderStage();
-            renderPrintArea();
-        }
-
-        // ==========================================
-        // 7. 명단 수정 모달 & 인쇄 실행
-        // ==========================================
-        function openEditStudentsModal() {
-            const modal = document.getElementById('edit-modal');
-            const textarea = document.getElementById('students-textarea');
-            const errBox = document.getElementById('modal-error');
-            errBox.classList.add('hidden');
-            // 1번곡 명단을 기준으로 표시
-            textarea.value = state.songs[0].seats.join('\n');
-            modal.classList.remove('hidden');
-            modal.classList.add('flex');
-        }
-
-        function closeEditStudentsModal() {
-            const modal = document.getElementById('edit-modal');
-            modal.classList.add('hidden');
-            modal.classList.remove('flex');
-        }
-
-        function resetDefaultStudents() {
-            document.getElementById('students-textarea').value = DEFAULT_STUDENTS.join('\n');
-            document.getElementById('modal-error').classList.add('hidden');
-        }
-
-        function saveStudentsFromModal() {
-            const raw = document.getElementById('students-textarea').value;
-            const names = raw.split('\n').map(s => s.trim()).filter(Boolean);
-            const errBox = document.getElementById('modal-error');
-
-            if (names.length !== 16) {
-                errBox.textContent = `현재 ${names.length}명이 입력되었습니다. 정확히 16명을 입력해 주세요.`;
-                errBox.classList.remove('hidden');
-                return;
-            }
-
-            // 기존 학생 이름과 매핑하여 이름만 바뀐 경우 기존 자리 유지, 그렇지 않으면 새 명단 적용
-            const oldList = state.songs[0].seats;
-            const nameMap = {};
-            oldList.forEach((oldName, i) => {
-                nameMap[oldName] = names[i];
-            });
-
-            state.songs[0].seats = [...names];
-            state.songs[1].seats = state.songs[1].seats.map(n => nameMap[n] || n);
-
-            // 중복/누락 방지 안전장치
-            if (new Set(state.songs[1].seats).size !== 16) {
-                state.songs[1].seats = [...names.slice(8, 16), ...names.slice(0, 8)];
-            }
-
-            saveState();
-            closeEditStudentsModal();
-            renderAll();
-            showToast("16명 명단이 업데이트되었습니다.");
-        }
-
-        function handlePrint() {
-            renderPrintArea();
-            window.print();
-        }
-
-        // 초기 렌더링 실행
-        window.addEventListener('DOMContentLoaded', () => {
-            renderAll();
-        });
-    </script>
+    // 앱 초기화 실행
+    document.addEventListener('DOMContentLoaded', () => {
+      createInitialArrangements();
+      syncArrangementsWithRoster();
+      renderAll();
+    });
+  </script>
 </body>
 </html>
