@@ -1326,6 +1326,7 @@
     }
 
     async function fetchSingleGeminiText(ws, spec, temperature = 0.45) {
+      const mode = ws?.meta?.mode || ws?.mode || '';
       for (let attempt = 0; attempt < 3; attempt++) {
         const res = await callGasApi('callGemini', {
           systemInstruction: spec.systemInstruction,
@@ -1342,12 +1343,21 @@
           return { error: res.error || 'Gemini 호출 실패' };
         }
         try {
-          if (ws.mode === 'subject') return { text: assembleSubjectFromJson(res.text) };
+          if (mode === 'subject') {
+            return { text: assembleSubjectFromJson(res.text) };
+          }
           const cleaned = String(res.text || '').replace(/```json|```/gi, '').trim();
           const parsed = JSON.parse(cleaned);
           return { text: String(parsed.text || cleaned).trim() };
         } catch (e) {
-          return { text: String(res.text || '').replace(/```json|```/gi, '').trim() };
+          const rawStr = String(res.text || '').replace(/```json|```/gi, '').trim();
+          if (mode === 'subject' && rawStr.includes('"sentences"')) {
+            try {
+              const match = rawStr.match(/\{[\s\S]*\}/);
+              if (match) return { text: assembleSubjectFromJson(match[0]) };
+            } catch (_) {}
+          }
+          return { text: rawStr };
         }
       }
       return { error: '호출 한도를 초과했습니다. 잠시 후 다시 시도해 주세요.' };
