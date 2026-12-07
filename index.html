@@ -125,7 +125,7 @@
       </div>
 
       <!-- 나이스형 체크박스 & 일괄적용 액션바 -->
-      <div class="bg-white rounded-2xl border border-indigo-200/80 p-3.5 shadow-sm space-y-2.5">
+      <div class="sticky top-[96px] sm:top-[88px] z-20 bg-white/95 backdrop-blur rounded-2xl border border-indigo-200/80 p-3.5 shadow-sm space-y-2.5">
         <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
           <div class="flex flex-wrap items-center gap-1.5 text-xs">
             <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 font-bold cursor-pointer select-none">
@@ -185,38 +185,54 @@
 
     <!-- ==================== 탭 2: AI 생성 · 검수 · 출력 ==================== -->
     <section id="view-tab2" class="view-section hidden space-y-3">
-      <div class="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm flex flex-wrap items-center justify-between gap-2.5">
-        <div class="flex flex-wrap items-center gap-2">
-          <button type="button" id="generateAllBtn" class="px-3.5 py-2 rounded-xl text-xs font-extrabold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm transition">
-            ✨ 전체 AI 생성
-          </button>
-          <button type="button" id="generateSelectedBtn" class="px-3 py-2 rounded-xl text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 transition">
-            🎯 체크 학생만 생성
-          </button>
-          <button type="button" id="rephraseSelectedBtn" class="px-3 py-2 rounded-xl text-xs font-bold bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-200 transition">
-            🎲 표현만 다르게 재생성
-          </button>
-          <label class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold cursor-pointer">
-            <input type="checkbox" id="overwriteFinalOnGenCheckbox" class="rounded text-indigo-600" />
-            <span>기존 최종본 덮어쓰기</span>
-          </label>
+      <div class="sticky top-[96px] sm:top-[88px] z-20 bg-white/95 backdrop-blur rounded-2xl border border-slate-200 p-3.5 shadow-sm space-y-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2.5">
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="button" id="generateAllBtn" class="px-3.5 py-2 rounded-xl text-xs font-extrabold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm transition">
+              ✨ 전체 AI 생성
+            </button>
+            <button type="button" id="generateSelectedBtn" class="px-3 py-2 rounded-xl text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 transition">
+              🎯 체크 학생만 생성
+            </button>
+            <button type="button" id="rephraseSelectedBtn" class="px-3 py-2 rounded-xl text-xs font-bold bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-200 transition">
+              🎲 표현만 다르게 재생성
+            </button>
+            <label class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold cursor-pointer">
+              <input type="checkbox" id="overwriteFinalOnGenCheckbox" class="rounded text-indigo-600" />
+              <span>기존 최종본 덮어쓰기</span>
+            </label>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <select id="tab2FilterSelect" class="px-2.5 py-1.5 rounded-xl text-xs font-bold border border-slate-300 bg-white">
+              <option value="all">전체 학생 보기</option>
+              <option value="warning">⚠️ 검증·유사도 확인 필요만</option>
+              <option value="empty">⬜ 미생성 학생만</option>
+            </select>
+            <button type="button" id="copyAllFinalNeisBtn" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-900 text-white transition">
+              📋 2026 나이스 일괄 복사
+            </button>
+            <button type="button" id="exportArchiveXlsxBtn" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white transition">
+              📥 보관용 .xlsx
+            </button>
+            <button type="button" id="exportNeisXlsxBtn" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-teal-600 hover:bg-teal-700 text-white transition">
+              📤 2026 나이스용 .xlsx
+            </button>
+          </div>
         </div>
 
-        <div class="flex flex-wrap items-center gap-2">
-          <select id="tab2FilterSelect" class="px-2.5 py-1.5 rounded-xl text-xs font-bold border border-slate-300 bg-white">
-            <option value="all">전체 학생 보기</option>
-            <option value="warning">⚠️ 검증·유사도 확인 필요만</option>
-            <option value="empty">⬜ 미생성 학생만</option>
-          </select>
-          <button type="button" id="copyAllFinalNeisBtn" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-900 text-white transition">
-            📋 2026 나이스 일괄 복사
-          </button>
-          <button type="button" id="exportArchiveXlsxBtn" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white transition">
-            📥 보관용 .xlsx
-          </button>
-          <button type="button" id="exportNeisXlsxBtn" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-teal-600 hover:bg-teal-700 text-white transition">
-            📤 2026 나이스용 .xlsx
-          </button>
+        <!-- 탭 2 전체선택·빠른 선택 도구 바 -->
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-xs">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 font-bold cursor-pointer select-none">
+              <input type="checkbox" id="tab2MasterSelectAllCheckbox" class="rounded border-slate-300 text-indigo-600" />
+              <span>전체선택 (<span id="tab2SelectedCountLabel" class="tabular-nums">0</span>명)</span>
+            </label>
+            <button type="button" id="tab2SelectUncreatedBtn" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 font-semibold">미생성만 선택</button>
+            <button type="button" id="tab2InvertSelectionBtn" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 font-semibold">선택 반전</button>
+            <button type="button" id="tab2ClearSelectionBtn" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 font-semibold text-slate-600">선택 해제</button>
+          </div>
+          <span class="text-[11px] text-slate-400">체크한 학생만 생성·표현 변주·일괄 복사에 활용할 수 있습니다.</span>
         </div>
       </div>
 
@@ -1083,19 +1099,22 @@
       document.getElementById('selectedCountLabel').textContent = String(state.selectedIds.size);
       document.getElementById('masterSelectAllCheckbox').checked =
         state.ws.tab1Rows.length > 0 && state.selectedIds.size === state.ws.tab1Rows.length;
-
-      // 체크박스 Shift 범위 선택 바인딩
-      const checkboxes = Array.from(document.querySelectorAll('.stu-checkbox'));
-      checkboxes.forEach((cb) => {
-        cb.addEventListener('click', (e) => {
+      const t2CntEl = document.getElementById('tab2SelectedCountLabel');
+      const t2AllEl = document.getElementById('tab2MasterSelectAllCheckbox');
+      if (t2CntEl) t2CntEl.textContent = String(state.selectedIds.size);
+      if (t2AllEl) {
+        t2AllEl.checked = state.ws.tab2Rows.length > 0 && state.selectedIds.size === state.ws.tab2Rows.length;
+      }
+      document.querySelectorAll('.stu-checkbox').forEach((cb) => {
+        cb.addEventListener('change', (e) => {
           const id = cb.dataset.rowId;
+          const idx = Number(cb.dataset.rowIdx);
           if (e.shiftKey && state.lastClickedId) {
-            const startIdx = checkboxes.findIndex((x) => x.dataset.rowId === state.lastClickedId);
-            const endIdx = checkboxes.findIndex((x) => x.dataset.rowId === id);
-            if (startIdx !== -1 && endIdx !== -1) {
-              const [lo, hi] = startIdx < endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
+            const startIdx = state.ws.tab1Rows.findIndex((r) => r._id === state.lastClickedId);
+            if (startIdx !== -1) {
+              const [lo, hi] = [Math.min(startIdx, idx), Math.max(startIdx, idx)];
               for (let k = lo; k <= hi; k++) {
-                const targetId = checkboxes[k].dataset.rowId;
+                const targetId = state.ws.tab1Rows[k]._id;
                 if (cb.checked) state.selectedIds.add(targetId);
                 else state.selectedIds.delete(targetId);
               }
@@ -1500,6 +1519,12 @@
 
     function renderTab2() {
       ensureRowIdsAndSyncPairs();
+      const t2CntEl = document.getElementById('tab2SelectedCountLabel');
+      const t2AllEl = document.getElementById('tab2MasterSelectAllCheckbox');
+      if (t2CntEl) t2CntEl.textContent = String(state.selectedIds.size);
+      if (t2AllEl) {
+        t2AllEl.checked = state.ws.tab2Rows.length > 0 && state.selectedIds.size === state.ws.tab2Rows.length;
+      }
       const container = document.getElementById('tab2ListContainer');
       const filter = document.getElementById('tab2FilterSelect').value;
 
@@ -1566,6 +1591,10 @@
           const id = cb.dataset.t2Id;
           if (cb.checked) state.selectedIds.add(id);
           else state.selectedIds.delete(id);
+          const cntEl = document.getElementById('tab2SelectedCountLabel');
+          const allEl = document.getElementById('tab2MasterSelectAllCheckbox');
+          if (cntEl) cntEl.textContent = String(state.selectedIds.size);
+          if (allEl) allEl.checked = state.ws.tab2Rows.length > 0 && state.selectedIds.size === state.ws.tab2Rows.length;
         });
       });
 
@@ -2075,15 +2104,35 @@
         renderTab1();
       });
 
-      document.getElementById('selectUnfilledBtn').addEventListener('click', () => {
+      document.getElementById('tab2MasterSelectAllCheckbox').addEventListener('change', (e) => {
         state.selectedIds.clear();
-        state.ws.tab1Rows.forEach((r) => {
-          const hasName = Boolean(String(r['이름'] || '').trim());
-          const empty = !String(r['구체적 행동 사례'] || '').trim() &&
-            !(state.ws.meta.items || []).some((it, k) => String(r[it.name || `평가항목 ${k + 1}`] || '').trim());
-          if (hasName && empty) state.selectedIds.add(r._id);
+        if (e.target.checked) {
+          state.ws.tab2Rows.forEach((r) => state.selectedIds.add(r._id));
+        }
+        renderTab2();
+      });
+
+      document.getElementById('tab2SelectUncreatedBtn').addEventListener('click', () => {
+        state.selectedIds.clear();
+        state.ws.tab2Rows.forEach((r) => {
+          const hasText = Boolean(String(r['최종 출력본(교사 수정)'] || r['AI 중간 결과값'] || '').trim());
+          if (!hasText) state.selectedIds.add(r._id);
         });
-        renderTab1();
+        renderTab2();
+      });
+
+      document.getElementById('tab2InvertSelectionBtn').addEventListener('click', () => {
+        const next = new Set();
+        state.ws.tab2Rows.forEach((r) => {
+          if (!state.selectedIds.has(r._id)) next.add(r._id);
+        });
+        state.selectedIds = next;
+        renderTab2();
+      });
+
+      document.getElementById('tab2ClearSelectionBtn').addEventListener('click', () => {
+        state.selectedIds.clear();
+        renderTab2();
       });
 
       document.getElementById('invertSelectionBtn').addEventListener('click', () => {
