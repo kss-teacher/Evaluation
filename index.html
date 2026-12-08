@@ -179,6 +179,10 @@
         behaviorChips: ['협동심', '배려', '책임감', '성실성'],
         growthTypes: ['없음', '태도 변화', '관계 개선', '자기주도 성장']
       };
+      const GUARDRAILS_2026 = WR.RECORD_GUARDRAILS_2026 || {
+        awardAndInstitutionTerms: ['수상', '상장', '인증시험', '영재교육원', '영재학급'],
+        duplicateGoRegex: /고,\s*[^.]+고,/
+      };
 
       const STORAGE_KEY = 'ELEM_ASSESS_RULES_SPLIT_V1';
       const $ = (id) => document.getElementById(id);
@@ -405,6 +409,12 @@
         if (m.mode === 'subject' && /[가-힣](?:음|함|임|감|됨),\s/.test(t)) {
           errors.push('[D] 중간 절 종결형(~음, ~함,) 나열 → 연결어미 필요');
         }
+        if (m.mode === 'subject' && GUARDRAILS_2026.duplicateGoRegex && GUARDRAILS_2026.duplicateGoRegex.test(t)) {
+          warnings.push('[D] 한 문장 내 ~고, 중복 연결 감지');
+        }
+        (GUARDRAILS_2026.awardAndInstitutionTerms || []).forEach((term) => {
+          if (t.includes(term)) warnings.push(`[B] 기재 유의 표현('${term}') 확인 필요`);
+        });
         REDUNDANT_PHRASES.forEach((p) => { if (t.includes(p)) warnings.push(`[E] 겹말/번역투 '${p}'`); });
 
         let maxSim = 0;
@@ -713,7 +723,16 @@
               prompt: `학생: ${r1['이름']}\n입력 요약: ${buildRowInputSummary(state.ws, r1)}\n평가문만 한두 문장으로 출력하라.`
             });
             if (res.ok && res.text && r2) {
-              const cleaned = String(res.text).trim();
+              const rawCleaned = String(res.text).trim();
+              const cleaned = typeof WR.polishTeacherNarrative === 'function'
+                ? WR.polishTeacherNarrative(rawCleaned, {
+                    mode: state.ws.meta.mode,
+                    grade: state.ws.meta.grade,
+                    subject: state.ws.meta.subject,
+                    memos: collectStudentMemos(state.ws, r1),
+                    level: (state.ws.meta.items || [])[0] ? r1[(state.ws.meta.items || [])[0].name] : ''
+                  })
+                : rawCleaned;
               r2['AI 중간 결과값'] = cleaned;
               if (!r2['최종 출력본(교사 수정)']) r2['최종 출력본(교사 수정)'] = cleaned;
               r2['최종 수정일시'] = nowKst();
