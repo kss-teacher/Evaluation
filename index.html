@@ -516,37 +516,88 @@
           const cells = [
             `<td class="px-2 py-1.5 text-center"><input type="checkbox" class="t1-chk accent-indigo-600" ${r._checked ? 'checked' : ''} /></td>`,
             `<td class="px-2 py-1.5 text-right tabular-nums font-bold">${escapeHtml(r['번호'])}</td>`,
-            `<td class="px-2 py-1.5"><input type="text" data-row-id="${r._id}" data-field="이름" value="${escapeHtml(r['이름'])}" class="t1-inp w-20 border border-slate-200 rounded px-1.5 py-1 font-bold" /></td>`
+            `<td class="px-2 py-1.5"><input type="text" data-nav-cell="1" data-row-id="${r._id}" data-field="이름" value="${escapeHtml(r['이름'])}" class="t1-inp w-20 border border-slate-200 rounded px-1.5 py-1 font-bold" /></td>`
           ];
           if (m.mode === 'subject') {
             items.forEach((it) => {
               const lvl = r[it.name] || '';
               const memo = getItemMemo(r, it.name);
-              cells.push(`<td class="px-2 py-1.5"><select data-row-id="${r._id}" data-field="${escapeHtml(it.name)}" class="t1-inp border border-slate-200 rounded px-1.5 py-1"><option value="">-</option><option value="상" ${lvl === '상' ? 'selected' : ''}>상</option><option value="중" ${lvl === '중' ? 'selected' : ''}>중</option><option value="하" ${lvl === '하' ? 'selected' : ''}>하</option></select></td>`);
-              cells.push(`<td class="px-2 py-1.5"><input type="text" data-row-id="${r._id}" data-memo-item="${escapeHtml(it.name)}" value="${escapeHtml(memo)}" placeholder="관찰 메모" class="t1-memo w-44 border border-slate-200 rounded px-2 py-1" /></td>`);
+              cells.push(`<td class="px-2 py-1.5"><select data-nav-cell="1" data-row-id="${r._id}" data-field="${escapeHtml(it.name)}" class="t1-inp border border-slate-200 rounded px-1.5 py-1"><option value="">-</option><option value="상" ${lvl === '상' ? 'selected' : ''}>상</option><option value="중" ${lvl === '중' ? 'selected' : ''}>중</option><option value="하" ${lvl === '하' ? 'selected' : ''}>하</option></select></td>`);
+              cells.push(`<td class="px-2 py-1.5"><input type="text" data-nav-cell="1" data-row-id="${r._id}" data-memo-item="${escapeHtml(it.name)}" value="${escapeHtml(memo)}" placeholder="관찰 메모 (Alt+방향키 이동)" class="t1-memo w-44 border border-slate-200 rounded px-2 py-1" /></td>`);
             });
           } else if (m.mode === 'creative_auto_club') {
-            cells.push(`<td class="px-2 py-1.5"><input type="text" data-row-id="${r._id}" data-field="자율·자치 활동" value="${escapeHtml(r['자율·자치 활동'] || '')}" class="t1-inp w-36 border border-slate-200 rounded px-2 py-1" /></td>`);
-            cells.push(`<td class="px-2 py-1.5"><select data-row-id="${r._id}" data-field="자율·자치 참여도" class="t1-inp border border-slate-200 rounded px-1.5 py-1">${CREATIVE_DEFAULTS.autonomyLevels.map((lv) => `<option value="${lv}" ${r['자율·자치 참여도'] === lv ? 'selected' : ''}>${lv}</option>`).join('')}</select></td>`);
-            cells.push(`<td class="px-2 py-1.5"><input type="text" data-row-id="${r._id}" data-field="자율·자치 역할·메모" value="${escapeHtml(r['자율·자치 역할·메모'] || '')}" class="t1-inp w-44 border border-slate-200 rounded px-2 py-1" /></td>`);
-            cells.push(`<td class="px-2 py-1.5"><input type="text" data-row-id="${r._id}" data-field="동아리명" value="${escapeHtml(r['동아리명'] || m.clubName || '')}" class="t1-inp w-28 border border-slate-200 rounded px-2 py-1" /></td>`);
+            cells.push(`<td class="px-2 py-1.5"><input type="text" data-nav-cell="1" data-row-id="${r._id}" data-field="자율·자치 활동" value="${escapeHtml(r['자율·자치 활동'] || '')}" class="t1-inp w-36 border border-slate-200 rounded px-2 py-1" /></td>`);
+            cells.push(`<td class="px-2 py-1.5"><select data-nav-cell="1" data-row-id="${r._id}" data-field="자율·자치 참여도" class="t1-inp border border-slate-200 rounded px-1.5 py-1">${CREATIVE_DEFAULTS.autonomyLevels.map((lv) => `<option value="${lv}" ${r['자율·자치 참여도'] === lv ? 'selected' : ''}>${lv}</option>`).join('')}</select></td>`);
+            cells.push(`<td class="px-2 py-1.5"><input type="text" data-nav-cell="1" data-row-id="${r._id}" data-field="자율·자치 역할·메모" value="${escapeHtml(r['자율·자치 역할·메모'] || '')}" class="t1-inp w-44 border border-slate-200 rounded px-2 py-1" /></td>`);
+            cells.push(`<td class="px-2 py-1.5"><input type="text" data-nav-cell="1" data-row-id="${r._id}" data-field="동아리명" value="${escapeHtml(r['동아리명'] || m.clubName || '')}" class="t1-inp w-28 border border-slate-200 rounded px-2 py-1" /></td>`);
           } else if (m.mode === 'creative_career') {
-            cells.push(`<td class="px-2 py-1.5"><input type="text" data-row-id="${r._id}" data-field="진로 흥미·특기" value="${escapeHtml(r['진로 흥미·특기'] || '')}" class="t1-inp w-32 border border-slate-200 rounded px-2 py-1" /></td>`);
-            cells.push(`<td class="px-2 py-1.5"><input type="text" data-row-id="${r._id}" data-field="진로 활동" value="${escapeHtml(r['진로 활동'] || '')}" class="t1-inp w-36 border border-slate-200 rounded px-2 py-1" /></td>`);
-            cells.push(`<td class="px-2 py-1.5"><input type="text" data-row-id="${r._id}" data-field="진로 역할·메모" value="${escapeHtml(r['진로 역할·메모'] || '')}" class="t1-inp w-44 border border-slate-200 rounded px-2 py-1" /></td>`);
+            cells.push(`<td class="px-2 py-1.5"><input type="text" data-nav-cell="1" data-row-id="${r._id}" data-field="진로 흥미·특기" value="${escapeHtml(r['진로 흥미·특기'] || '')}" class="t1-inp w-32 border border-slate-200 rounded px-2 py-1" /></td>`);
+            cells.push(`<td class="px-2 py-1.5"><input type="text" data-nav-cell="1" data-row-id="${r._id}" data-field="진로 활동" value="${escapeHtml(r['진로 활동'] || '')}" class="t1-inp w-36 border border-slate-200 rounded px-2 py-1" /></td>`);
+            cells.push(`<td class="px-2 py-1.5"><input type="text" data-nav-cell="1" data-row-id="${r._id}" data-field="진로 역할·메모" value="${escapeHtml(r['진로 역할·메모'] || '')}" class="t1-inp w-44 border border-slate-200 rounded px-2 py-1" /></td>`);
           } else {
-            cells.push(`<td class="px-2 py-1.5"><input type="text" data-row-id="${r._id}" data-field="구체적 행동 사례" value="${escapeHtml(r['구체적 행동 사례'] || '')}" class="t1-inp w-44 border border-slate-200 rounded px-2 py-1" /></td>`);
-            cells.push(`<td class="px-2 py-1.5"><select data-row-id="${r._id}" data-field="성장·변화 유형" class="t1-inp border border-slate-200 rounded px-1.5 py-1">${CREATIVE_DEFAULTS.growthTypes.map((gt) => `<option value="${gt}" ${r['성장·변화 유형'] === gt ? 'selected' : ''}>${gt}</option>`).join('')}</select></td>`);
-            cells.push(`<td class="px-2 py-1.5"><input type="text" data-row-id="${r._id}" data-field="성장·변화 메모" value="${escapeHtml(r['성장·변화 메모'] || '')}" class="t1-inp w-40 border border-slate-200 rounded px-2 py-1" /></td>`);
+            cells.push(`<td class="px-2 py-1.5"><input type="text" data-nav-cell="1" data-row-id="${r._id}" data-field="구체적 행동 사례" value="${escapeHtml(r['구체적 행동 사례'] || '')}" class="t1-inp w-44 border border-slate-200 rounded px-2 py-1" /></td>`);
+            cells.push(`<td class="px-2 py-1.5"><select data-nav-cell="1" data-row-id="${r._id}" data-field="성장·변화 유형" class="t1-inp border border-slate-200 rounded px-1.5 py-1">${CREATIVE_DEFAULTS.growthTypes.map((gt) => `<option value="${gt}" ${r['성장·변화 유형'] === gt ? 'selected' : ''}>${gt}</option>`).join('')}</select></td>`);
+            cells.push(`<td class="px-2 py-1.5"><input type="text" data-nav-cell="1" data-row-id="${r._id}" data-field="성장·변화 메모" value="${escapeHtml(r['성장·변화 메모'] || '')}" class="t1-inp w-40 border border-slate-200 rounded px-2 py-1" /></td>`);
           }
           if (state.showGeneralMemoCol) {
-            cells.push(`<td class="px-2 py-1.5"><input type="text" data-row-id="${r._id}" data-field="종합관찰메모" value="${escapeHtml(r['종합관찰메모'] || '')}" placeholder="종합 메모" class="t1-inp w-40 border border-slate-200 rounded px-2 py-1" /></td>`);
+            cells.push(`<td class="px-2 py-1.5"><input type="text" data-nav-cell="1" data-row-id="${r._id}" data-field="종합관찰메모" value="${escapeHtml(r['종합관찰메모'] || '')}" placeholder="종합 메모 (Alt+방향키)" class="t1-inp w-40 border border-slate-200 rounded px-2 py-1" /></td>`);
           }
           return `<tr>${cells.join('')}</tr>`;
         }).join('');
 
         $('distributionSummary').textContent = `총 ${(state.ws.tab1Rows || []).length}명 · 현재 모드: ${state.ws.meta.mode}`;
         saveLocal();
+      }
+
+      function moveTab1NavCell(currentEl, key) {
+        const tbody = $('tab1Tbody');
+        if (!tbody || !currentEl) return;
+        const rows = Array.from(tbody.querySelectorAll('tr'));
+        if (!rows.length) return;
+
+        const curTr = currentEl.closest('tr');
+        const rowIdx = rows.indexOf(curTr);
+        if (rowIdx === -1) return;
+
+        const rowNavs = Array.from(curTr.querySelectorAll('[data-nav-cell="1"]'));
+        const colIdx = rowNavs.indexOf(currentEl);
+        if (colIdx === -1) return;
+
+        let targetEl = null;
+        if (key === 'ArrowRight') {
+          if (colIdx + 1 < rowNavs.length) {
+            targetEl = rowNavs[colIdx + 1];
+          } else if (rowIdx + 1 < rows.length) {
+            const nextRowNavs = Array.from(rows[rowIdx + 1].querySelectorAll('[data-nav-cell="1"]'));
+            targetEl = nextRowNavs[0] || null;
+          }
+        } else if (key === 'ArrowLeft') {
+          if (colIdx - 1 >= 0) {
+            targetEl = rowNavs[colIdx - 1];
+          } else if (rowIdx - 1 >= 0) {
+            const prevRowNavs = Array.from(rows[rowIdx - 1].querySelectorAll('[data-nav-cell="1"]'));
+            targetEl = prevRowNavs[prevRowNavs.length - 1] || null;
+          }
+        } else if (key === 'ArrowDown') {
+          if (rowIdx + 1 < rows.length) {
+            const downNavs = Array.from(rows[rowIdx + 1].querySelectorAll('[data-nav-cell="1"]'));
+            targetEl = downNavs[Math.min(colIdx, downNavs.length - 1)] || null;
+          }
+        } else if (key === 'ArrowUp') {
+          if (rowIdx - 1 >= 0) {
+            const upNavs = Array.from(rows[rowIdx - 1].querySelectorAll('[data-nav-cell="1"]'));
+            targetEl = upNavs[Math.min(colIdx, upNavs.length - 1)] || null;
+          }
+        }
+
+        if (targetEl) {
+          targetEl.focus();
+          if (typeof targetEl.select === 'function' && targetEl.tagName === 'INPUT') {
+            const len = targetEl.value.length;
+            try { targetEl.setSelectionRange(len, len); } catch (_) {}
+          }
+          targetEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        }
       }
 
       function renderTab2() {
@@ -774,33 +825,39 @@
         $('itemsChipList').addEventListener('click', (e) => {
           const delId = e.target.dataset.delItem;
           if (!delId || guardLocked('항목 삭제')) return;
-          state.ws.meta.items = (state.ws.meta.items || []).filter((x) => x.id !== delId);
+          state.ws.meta.items = (state.ws.meta.items || []).filter((it) => it.id !== delId);
           renderHeaderAndMeta();
           renderTab1();
         });
 
-        $('addStudentRowBtn').addEventListener('click', () => {
-          if (guardLocked('학생 추가')) return;
-          const nextNum = (state.ws.tab1Rows || []).length + 1;
-          state.ws.tab1Rows.push({
-            _id: `stu_${Date.now()}_${nextNum}`,
-            _checked: true,
-            '번호': nextNum,
-            '이름': `학생${nextNum}`
-          });
-          renderTab1();
+        $('tab1Tbody').addEventListener('keydown', (e) => {
+          const cell = e.target.closest('[data-nav-cell="1"]');
+          if (!cell) return;
+          if (e.altKey && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+            e.preventDefault();
+            moveTab1NavCell(cell, e.key);
+            return;
+          }
+          if (e.key === 'Enter' && cell.tagName === 'INPUT') {
+            e.preventDefault();
+            cell.dispatchEvent(new Event('change', { bubbles: true }));
+            moveTab1NavCell(cell, 'ArrowDown');
+          }
         });
 
-        $('addSampleRowsBtn').addEventListener('click', addSampleRows);
-        $('lockToggleBtn').addEventListener('click', () => {
-          state.ws.locked = !state.ws.locked;
-          renderHeaderAndMeta();
-          showToast(state.ws.locked ? '평가를 잠갔습니다.' : '평가 잠금을 해제했습니다.', 'info');
-        });
-
-        $('toggleGeneralMemoColChk').addEventListener('change', (e) => {
-          state.showGeneralMemoCol = e.target.checked;
-          renderTab1();
+        $('tab1Tbody').addEventListener('input', (e) => {
+          if (state.ws.locked) return;
+          const inp = e.target.closest('.t1-inp');
+          if (inp) {
+            const row = state.ws.tab1Rows.find((r) => r._id === inp.dataset.rowId);
+            if (row) { row[inp.dataset.field] = inp.value; saveLocal(); }
+            return;
+          }
+          const memoInp = e.target.closest('.t1-memo');
+          if (memoInp) {
+            const row = state.ws.tab1Rows.find((r) => r._id === memoInp.dataset.rowId);
+            if (row) { setItemMemo(row, memoInp.dataset.memoItem, memoInp.value); saveLocal(); }
+          }
         });
 
         $('tab1Tbody').addEventListener('change', (e) => {
