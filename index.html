@@ -1976,12 +1976,6 @@ ${slotDesc}- 문장 간 종결어미 반복 금지.${avoidRule}${fixRule}
           const row = state.ws.tab1Rows.find((r) => r._id === inp.dataset.rowId);
           if (row) { setItemMemoField(row, inp.dataset.field, inp.value); markDirtyAndScheduleSync(row._id); renderDistribution(); }
         });
-        on('tab1Tbody', 'change', (e) => {
-          const inp = e.target.closest('.tab1-input'); if (!inp) return;
-          if (guardLocked('입력 수정')) { renderTab1(); return; }
-          const row = state.ws.tab1Rows.find((r) => r._id === inp.dataset.rowId);
-          if (row) { row[inp.dataset.field] = inp.value; markDirtyAndScheduleSync(row._id); renderDistribution(); }
-        });
         on('refreshCrossSummaryBtn', 'click', async () => {
           const m = state.ws.meta, merged = {};
           if (state.conn.gasUrl && state.conn.token) { const r = await callGasApi('getStudentCrossSheetSummary', { year: m.year, grade: m.grade, classNum: m.classNum, excludeTab2Name: state.ws.tab2Name }); if (r.ok && r.summaryByStudent) Object.assign(merged, r.summaryByStudent); }
