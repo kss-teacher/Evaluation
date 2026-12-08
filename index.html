@@ -1240,9 +1240,84 @@ ${slotDesc}- 문장 간 종결어미 반복 금지.${avoidRule}${fixRule}
         return inter / Math.max(sa.size, sb.size);
       }
 
-      function runSixGuards(ws, r1, text, spec = null, peerTexts = []) {
+     function runSixGuards(ws, r1, text, spec = null, peerTexts = []) {
         const errors = [], warnings = [], t = String(text || '').trim(), m = ws.meta || {};
-        if (!t) const baseGuard = { status, statusLabel, similarityLabel, maxSim, errors, warnings, needsRetry: errors.length > 0, memoMissing, missingMemoTexts, activityMissing, missingActivities, sourceCopyHigh };
+        if (!t) return { status: 'fail', statusLabel: '대기', similarityLabel: '-', maxSim: 0, errors: ['문장이 비어 있음'], warnings: [], needsRetry: false, memoMissing: false, missingMemoTexts: [], activityMissing: false, missingActivities: [], sourceCopyHigh: false, issues: [] };
+
+        if (!/[가-힣](?:함|임|음|짐|됨|봄|감|옴|냄|씀|읽음|보임|지님|나감|참여함|노력함|수행함|여김|익힘|나타냄|드러냄)\.$/.test(t)) errors.push('[A] 끝맺음 음슴체 미흡');
+        const memos = collectStudentMemos(ws, r1);
+        const bp = spec && spec.blueprint ? spec.blueprint : null;
+        const maxChars = m.mode === 'subject' ? (bp ? bp.maxChars : 130) : m.mode === 'behavior' ? 500 : 340;
+        if (t.length > maxChars + 30) warnings.push(`[A] 권장 글자수(${maxChars}자) 초과(${t.length}자)`);
+
+        let memoMissing = false, missingMemoTexts = [];
+        if (memos.length) {
+          const itemNames = (m.items || []).map((x) => x.name);
+          const kws = extractMemoKeywords(memos, itemNames);
+          if (kws.length && !kws.some((kw) => t.includes(kw) || (kw.length >= 3 && t.includes(kw.slice(0, 2))))) {
+            memoMissing = true;
+            missingMemoTexts = memos.map((x) => `${x.label}: "${x.text}"`);
+            warnings.push(`[A] 고유 관찰 메모 반영 미흡 (${memos[0].text.slice(0, 18)}${memos[0].text.length > 18 ? '…' : ''})`);
+          }
+        }
+
+        let activityMissing = false, missingActivities = [];
+        const acts = (spec && spec.assignedActivities) || [];
+        if (m.mode === 'subject' && acts.length) {
+          acts.forEach((act) => {
+            const coreWords = String(act).replace(/활동|놀이|하기|수업/g, '').trim().split(/\s+/).filter((w) => w.length >= 2);
+            const hit = t.includes(act) || (coreWords.length > 0 && coreWords.some((w) => t.includes(w)));
+            if (!hit) missingActivities.push(act);
+          });
+          if (missingActivities.length) {
+            activityMissing = true;
+            warnings.push(`[D] 배정 활동 누락 (${missingActivities.join(', ')})`);
+          }
+        }
+
+        let sourceCopyHigh = false;
+        if (m.mode === 'subject' && (m.items || []).length) {
+          const srcTokens = (m.items || []).map((x) => x.name).join(' ').replace(/[^가-힣\s]/g, '').split(/\s+/).filter((w) => w.length >= 2);
+          if (srcTokens.length >= 6) {
+            const uniq = Array.from(new Set(srcTokens));
+            const hitCnt = uniq.filter((w) => t.includes(w)).length;
+            if (hitCnt / uniq.length >= 0.65) {
+              sourceCopyHigh = true;
+              warnings.push('[D] 원문 복사율 과다 (핵심어 압축 필요)');
+            }
+          }
+        }
+
+        FORBIDDEN_2026.forEach((w) => { if (t.includes(w)) errors.push(`[B] 기재금지어 '${w}'`); });
+        if (m.mode === 'subject') {
+          if (/^이는\s?/.test(t)) errors.push("[B] '이는~' 시작 금지");
+          ['성취', '평가', '학생'].forEach((w) => { if (t.includes(w)) errors.push(`[B] 금지어 '${w}'`); });
+          if (/(?:이었음|였음|했음|되었음)(?:[.,\s]|$)/.test(t)) errors.push('[B] 과거형 어미 감지');
+          if (/(?:못함|부족함|미흡함)/.test(t)) errors.push('[B] 부정적 표현 감지');
+        }
+        STIGMA_WORDS.forEach((w) => { if (t.includes(w)) errors.push(`[C] 낙인 표현 '${w}'`); });
+        if (m.mode === 'subject' && r1 && (m.items || []).every((it) => r1[it.name] === '상') && /노력이 필요/.test(t)) warnings.push("[C] 전체 '상'인데 '노력이 필요' 혼입");
+
+        if (m.mode === 'subject') {
+          if (/[가-힣](?:음|함|임|감|됨),\s/.test(t)) errors.push('[D] 중간 절 종결형(~음, ~함,) 나열 → ~고, ~며로 연결 필요');
+          if (/고,\s*[^.]+고,/.test(t)) warnings.push('[D] 한 문장 내 ~고, 중복');
+          if (bp) {
+            const sents = t.split(/\.\s*/).filter(Boolean);
+            if (sents.length !== bp.sentences) warnings.push(`[D] 목표 ${bp.sentences}문장 ≠ 실제 ${sents.length}문장`);
+          }
+        }
+        REDUNDANT_PHRASES.forEach((p) => { if (t.includes(p)) warnings.push(`[E] 겹말/번역투 '${p}'`); });
+        let maxSim = 0;
+        (peerTexts || []).forEach((pt) => { if (pt && pt !== t) { const s = computeTextSimilarity(t, pt); if (s > maxSim) maxSim = s; } });
+        const simPct = Math.round(maxSim * 100);
+        const similarityLabel = simPct >= 75 ? `유사 ${simPct}%` : `양호 (${simPct}%)`;
+        if (r1) {
+          const inpStr = buildRowInputSummary(ws, r1);
+          HALLUCINATION_ROLES.forEach((w) => { if (t.includes(w) && !inpStr.includes(w)) errors.push(`[F] 미입력 직책/수상('${w}') 환각 의심`); });
+        }
+        const status = errors.length ? 'fail' : warnings.length ? 'warn' : 'pass';
+        const statusLabel = status === 'pass' ? '✅ 통과(6/6)' : status === 'warn' ? `⚠️ 보완(${warnings.length})` : `❌ 위반(${errors.length})`;
+        const baseGuard = { status, statusLabel, similarityLabel, maxSim, errors, warnings, needsRetry: errors.length > 0, memoMissing, missingMemoTexts, activityMissing, missingActivities, sourceCopyHigh };
         return window.PhaseH ? window.PhaseH.enrichGuardResult(ws, r1, t, spec || {}, baseGuard) : baseGuard;
       }
 
