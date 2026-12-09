@@ -81,6 +81,34 @@
     return FALLBACK_MID_CLAUSE_END_RE;
   }
 
+  function findMidClauseHit(text) {
+    const wr = global.WritingRules;
+    if (wr && typeof wr.findMidClauseEnding === 'function') {
+      return wr.findMidClauseEnding(text);
+    }
+    return String(text || '').trim().match(getMidClauseEndRe());
+  }
+
+  function isValidEumseumWithoutDot(text) {
+    const src = String(text || '').trim();
+    if (!src) return false;
+    const wr = global.WritingRules;
+    if (wr && typeof wr.isValidEumseumEnding === 'function') {
+      return wr.isValidEumseumEnding(`${src}.`);
+    }
+    return FALLBACK_VALID_END_NO_DOT_RE.test(src);
+  }
+
+  function normalizeRepairedText(text) {
+    const src = String(text || '').trim();
+    if (!src) return '';
+    const wr = global.WritingRules;
+    if (wr && typeof wr.normalizeGoMyeoComma === 'function') {
+      return wr.normalizeGoMyeoComma(src);
+    }
+    return src.replace(/,\s*,+/g, ', ').replace(/\s+/g, ' ').trim();
+  }
+
   // =========================================================================
   // H-1. 구조화 진단(Structured Diagnostics) 생성
   // =========================================================================
@@ -103,8 +131,7 @@
       };
     }
 
-    const midRe = getMidClauseEndRe();
-    const midMatch = m.mode === 'subject' ? t.match(midRe) : null;
+    const midMatch = m.mode === 'subject' ? findMidClauseHit(t) : null;
     if (midMatch) {
       const alreadyErr = errors.some((e) => e.includes('중간 절 종결형'));
       if (!alreadyErr) errors.push('[D] 중간 절 종결형(~음, ~함,) 나열 → ~고, ~며로 연결 필요');
@@ -132,7 +159,7 @@
       });
     }
 
-    if (!/[.!?]$/.test(t) && FALLBACK_VALID_END_NO_DOT_RE.test(t)) {
+    if (!/[.!?]$/.test(t) && isValidEumseumWithoutDot(t)) {
       issues.push({
         id: 'err_missing_period',
         severity: 'error',
@@ -226,10 +253,10 @@
     if (!src || !issue || issue.fixType !== 'rule') return null;
 
     if (issue.ruleKey === 'split_comma') {
-      const m = src.match(getMidClauseEndRe());
+      const m = findMidClauseHit(src);
       if (!m) return null;
       const replaced = m[0].replace(/,\s+$/, '. ');
-      const revised = src.replace(m[0], replaced);
+      const revised = normalizeRepairedText(src.replace(m[0], replaced));
       return {
         revised,
         changeNote: `중간 종결형 '${m[0].trim()}'의 쉼표를 마침표로 분리하여 목표 문장 수를 맞췄습니다.`
@@ -301,9 +328,9 @@
 [핵심 원칙: 최소 편집(Minimal-Edit Surgical Repair)]
 - 기존 문장에서 잘 쓰인 구체적 사실, 관찰 내용, 활동은 최대한 그대로 보존하라.
 - 오직 [지적된 오류 목록]에 해당하는 구간만 외과적으로 최소 수정하라. (유사도 중복 지적 시 사실은 유지하되 서술어·문장 골격·표현을 새롭게 변주하라.)
-- 2026 초등 생기부 기재요령(기재금지어·낙인어·환각 금지, 표준국어대사전 음슴체 '~함/~임/~보임/~나감.', 현재형, 긍정 성장 표현)을 100% 준수하라.
+- 2026 초등 생기부 기재요령(기재금지어·낙인어·환각 금지, 표준국어대사전 명사형 전성어미 '-(으)ㅁ' 종결 '~함/~임/~남/~듦/~보임/~나감.', 현재형, 긍정 성장 표현)을 100% 준수하라.
 - 권장 분량 기준: 기본 100자(하한 80자 ~ 상한 120자, ±10자 완충) 범위 내에서 간결하게 작성하라.
-- 문장 수 및 연결 구조: 1~3문장은 연결 구간마다 '-고'와 '-며'를 활용하되 '-고' 뒤에 쉼표(,)를 붙여 '-고,' 형태로 이어 주고, 4문장은 2+2, 5문장은 3+2, 6문장 이상은 3+3 묶음 흐름을 유지하라.`;
+- 문장 수 및 연결 구조: 1~3문장은 긴 절 경계의 연결 구간마다 '-고'와 '-며'를 활용하되 '-고' 뒤에 쉼표(,)를 붙여 '-고,' 형태로 이어 주고('그리고·하고·참고' 및 '읽고 쓰며·듣고 말하며' 같은 짧은 밀착 구문 쉼표·중복 쉼표 ',,' 금지), 4문장은 2+2, 5문장은 3+2, 6문장 이상은 3+3 묶음 흐름을 유지하라.`;
 
     const prompt = `[현재 평가문 (보존 기반)]
 "${currentText}"
@@ -333,7 +360,7 @@ ${memoLines}
       const parsed = JSON.parse(cleaned);
       if (parsed && parsed.revised) {
         return {
-          revised: String(parsed.revised).trim(),
+          revised: normalizeRepairedText(parsed.revised),
           changeNote: String(parsed.changeNote || 'AI 정밀 교정 완료').trim()
         };
       }
@@ -344,7 +371,7 @@ ${memoLines}
           const parsed = JSON.parse(m[0]);
           if (parsed && parsed.revised) {
             return {
-              revised: String(parsed.revised).trim(),
+              revised: normalizeRepairedText(parsed.revised),
               changeNote: String(parsed.changeNote || 'AI 정밀 교정 완료').trim()
             };
           }
@@ -352,7 +379,7 @@ ${memoLines}
       }
     }
     return {
-      revised: cleaned || fallbackText,
+      revised: normalizeRepairedText(cleaned) || fallbackText,
       changeNote: 'AI 정밀 교정 완료'
     };
   }
@@ -407,9 +434,9 @@ ${memoLines}
 
     const systemInstruction = `당신은 대한민국 공립 초등학교 ${m.grade || '1'}학년 담임교사이자 생기부 문장 정밀 다듬기 전문가다.
 [필수 준수 규칙]
-- 2026 초등 생기부 기재요령(기재금지어·낙인어·환각·특수기호 금지, 표준국어대사전 명사형 종결 어미 '~함/~임/~보임/~나감.' 사용, 현재형, 긍정·성장 지향 표현)을 100% 준수하라.
+- 2026 초등 생기부 기재요령(기재금지어·낙인어·환각·특수기호 금지, 표준국어대사전 명사형 종결 어미 '-(으)ㅁ' 기반 '~함/~임/~남/~듦/~보임/~나감.' 사용, 현재형, 긍정·성장 지향 표현)을 100% 준수하라.
 - 권장 분량 기준: 기본 100자(하한 80자 ~ 상한 120자, ±10자 완충) 범위를 지켜 간결하고 명확하게 서술하라.
-- 문장 수 및 연결 구조: 1~3문장은 연결 구간마다 '-고'와 '-며'를 사용하고 '-고' 뒤에 쉼표(,)를 붙여 '-고,' 형태로 이어 주며(중복 쉼표 ',,' 금지), 4문장은 2+2, 5문장은 3+2, 6문장 이상은 3+3 묶음으로 연결하라.
+- 문장 수 및 연결 구조: 1~3문장은 긴 절 경계의 연결 구간마다 '-고'와 '-며'를 사용하고 '-고' 뒤에 쉼표(,)를 붙여 '-고,' 형태로 이어 주며('그리고·하고·참고' 및 '읽고 쓰며·듣고 말하며' 같은 짧은 밀착 구문 쉼표·중복 쉼표 ',,' 금지), 4문장은 2+2, 5문장은 3+2, 6문장 이상은 3+3 묶음으로 연결하라.
 - 교과 세특에서는 문두 '이는 ' 시작과 '성취/학생/평가(자기평가·동료평가 예외)' 단어를 피하고, 중간 절 종결형+쉼표('~함, ')를 쓰지 마라.`;
 
     const prompt = `[현재 평가문 (${curLen}자)]
@@ -605,6 +632,10 @@ ${memoLines}
 
   async function runAiTargetedRepair(ctx, rowId, specificIssueId = null, autoApply = false) {
     if (ctx.guardLocked('AI 정밀 교정')) return false;
+    // 헛바퀴 방지: AI 호출 전 최신 형태론(SSOT) 규칙으로 재검증하여 과거 오탐('자라남.' 등) 즉시 해소
+    if (typeof ctx.revalidateAllTab2Rows === 'function') {
+      ctx.revalidateAllTab2Rows(true);
+    }
     const rc = getRowContext(ctx, rowId);
     if (!rc || !rc.currentText) {
       ctx.showToast('교정할 문장이 비어 있습니다.', 'warn');
@@ -615,7 +646,8 @@ ${memoLines}
       ? allIssues.filter((x) => x.id === specificIssueId)
       : allIssues;
     if (!targetIssues.length) {
-      ctx.showToast('교정할 오류·보완 사항이 없습니다.', 'info');
+      if (typeof ctx.renderTab2 === 'function') ctx.renderTab2();
+      ctx.showToast('✅ 최신 한국어 형태론 기준으로 이미 검증을 통과한 문장입니다.', 'success');
       return false;
     }
 
@@ -650,8 +682,17 @@ ${memoLines}
 
     const parsed = parseRepairJson(res.text, rc.currentText);
     if (!parsed.revised || parsed.revised === rc.currentText) {
-      ctx.showToast('수정된 변경 사항이 없습니다.', 'info');
-      return false;
+      const wr = global.WritingRules;
+      const rulePolished = (wr && typeof wr.polishTeacherNarrative === 'function')
+        ? wr.polishTeacherNarrative(rc.currentText)
+        : '';
+      if (rulePolished && rulePolished !== rc.currentText) {
+        parsed.revised = rulePolished;
+        parsed.changeNote = '한국어 구문·쉼표 규칙 정제 적용';
+      } else {
+        ctx.showToast('AI가 원문과 동일한 문장을 반환했습니다. 직접 더블클릭 수정하거나 [🔄 변주]·[🪄 다듬기]를 이용해 보세요.', 'info');
+        return false;
+      }
     }
 
     if (autoApply) {
@@ -728,6 +769,9 @@ ${memoLines}
   // 행 단위 하이브리드 교정 (Tier 1 먼저 → 남은 오류만 Tier 2 AI)
   async function runRowHybridRepair(ctx, rowId, autoApplyAi = false) {
     if (ctx.guardLocked('일괄 보완')) return false;
+    if (typeof ctx.revalidateAllTab2Rows === 'function') {
+      ctx.revalidateAllTab2Rows(true);
+    }
     let rc = getRowContext(ctx, rowId);
     if (!rc || !rc.r2._guardDetail) return false;
 
