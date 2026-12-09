@@ -169,6 +169,12 @@
         standard: { maxChars: 135 },
         detailed: { maxChars: 170 }
       };
+      const MODE_LENGTH_GUIDES = WR.MODE_LENGTH_GUIDES || {
+        subject: { recommendedMax: 170 },
+        creative_auto_club: { recommendedMax: 340 },
+        creative_career: { recommendedMax: 280 },
+        behavior: { recommendedMax: 450 }
+      };
       const MEMO_STOPWORDS = new Set(WR.MEMO_STOPWORDS || ['학생', '활동', '수업', '참여', '노력']);
       const EUMSEUM_ENDINGS = WR.EUMSEUM_ENDINGS || ['함', '임', '음', '짐', '됨', '봄', '감', '옴', '냄', '씀'];
       const CREATIVE_DEFAULTS = WR.CREATIVE_DEFAULTS || {
@@ -180,7 +186,13 @@
         growthTypes: ['없음', '태도 변화', '관계 개선', '자기주도 성장']
       };
       const GUARDRAILS_2026 = WR.RECORD_GUARDRAILS_2026 || {
-        awardAndInstitutionTerms: ['수상', '상장', '인증시험', '영재교육원', '영재학급'],
+        awardAndInstitutionTerms: WR.CAUTION_TERMS_2026 || ['수상', '상장', '인증시험', '영재교육원', '영재학급'],
+        forbiddenSymbolsRegex: /[①-⑮★☆♥♡※◆◇■□●○▲△▶▷☞☎]/,
+        midClauseEndingRegex: /[가-힣](?:음|함|임|감|됨),\s/,
+        validEndWithDotRegex: new RegExp(`[가-힣](?:${EUMSEUM_ENDINGS.join('|')})\\.$`),
+        pastTenseEndingRegex: /(?:이었음|였음|했음|되었음)(?:[.,\s]|$)/,
+        politeEndingRegex: /(?:합니다|습니다|해요|이에요|예요|입니다)(?:[.!?\s]|$)/,
+        negativePhraseRegex: /(?:못함|부족함|미흡함)/,
         duplicateGoRegex: /고,\s*[^.]+고,/
       };
 
@@ -384,14 +396,20 @@
         if (!t) {
           return { status: 'fail', statusLabel: '대기', similarityLabel: '-', maxSim: 0, errors: ['문장이 비어 있음'], warnings: [], needsRetry: false, issues: [] };
         }
-        const endingPattern = EUMSEUM_ENDINGS.join('|');
-        const endingRe = new RegExp(`[가-힣](?:${endingPattern})\\.$`);
-        if (!endingRe.test(t)) errors.push('[A] 끝맺음 음슴체 미흡');
+        const endingRe = GUARDRAILS_2026.validEndWithDotRegex || new RegExp(`[가-힣](?:${EUMSEUM_ENDINGS.join('|')})\\.$`);
+        if (GUARDRAILS_2026.politeEndingRegex && GUARDRAILS_2026.politeEndingRegex.test(t)) {
+          errors.push('[A] 존댓말(하십시오/해요체) 종결 감지 → 명사형(음슴체) 필요');
+        } else if (!endingRe.test(t)) {
+          errors.push('[A] 끝맺음 음슴체 미흡');
+        }
 
         const memos = collectStudentMemos(ws, r1);
         const bp = spec && spec.blueprint ? spec.blueprint : null;
-        const maxChars = bp ? bp.maxChars : (DENSITY_RULES[m.narrativeDensity] || DENSITY_RULES.standard).maxChars;
-        if (t.length > maxChars + 30) warnings.push(`[A] 권장 글자수(${maxChars}자) 초과(${t.length}자)`);
+        const modeGuide = MODE_LENGTH_GUIDES[m.mode] || MODE_LENGTH_GUIDES.subject;
+        const maxChars = m.mode === 'subject'
+          ? (bp ? bp.maxChars : (DENSITY_RULES[m.narrativeDensity] || DENSITY_RULES.standard).maxChars)
+          : (modeGuide ? modeGuide.recommendedMax : 340);
+        if (t.length > maxChars + 30) warnings.push(`[A] 가독성 권장 글자수(${maxChars}자) 초과(${t.length}자)`);
 
         if (memos.length) {
           const kws = extractMemoKeywords(memos);
@@ -401,13 +419,25 @@
         }
 
         FORBIDDEN_2026.forEach((w) => { if (t.includes(w)) errors.push(`[B] 기재금지어 '${w}'`); });
+        if (GUARDRAILS_2026.forbiddenSymbolsRegex && GUARDRAILS_2026.forbiddenSymbolsRegex.test(t)) {
+          errors.push('[B] 기재 지양 특수기호 감지');
+        }
         if (m.mode === 'subject') {
           if (/^이는\s?/.test(t)) errors.push("[B] '이는~' 시작 금지");
-          SUBJECT_BANNED_WORDS.forEach((w) => { if (t.includes(w)) errors.push(`[B] 금지어 '${w}'`); });
+          const hitBanned = typeof WR.findSubjectBannedWords === 'function'
+            ? WR.findSubjectBannedWords(t)
+            : SUBJECT_BANNED_WORDS.filter((w) => t.includes(w));
+          hitBanned.forEach((w) => errors.push(`[B] 금지어 '${w}'`));
+          if (GUARDRAILS_2026.pastTenseEndingRegex && GUARDRAILS_2026.pastTenseEndingRegex.test(t)) {
+            errors.push('[B] 과거형 어미 감지 → 현재형 서술 필요');
+          }
+          if (GUARDRAILS_2026.negativePhraseRegex && GUARDRAILS_2026.negativePhraseRegex.test(t)) {
+            errors.push('[B] 부정적 표현 감지 → 성장 지향 표현 필요');
+          }
         }
         STIGMA_WORDS.forEach((w) => { if (t.includes(w)) errors.push(`[C] 낙인 표현 '${w}'`); });
-        if (m.mode === 'subject' && /[가-힣](?:음|함|임|감|됨),\s/.test(t)) {
-          errors.push('[D] 중간 절 종결형(~음, ~함,) 나열 → 연결어미 필요');
+        if (m.mode === 'subject' && GUARDRAILS_2026.midClauseEndingRegex && GUARDRAILS_2026.midClauseEndingRegex.test(t)) {
+          errors.push('[D] 중간 절 종결형(~음, ~함,) 나열 → 연결어미 또는 문장 분리 필요');
         }
         if (m.mode === 'subject' && GUARDRAILS_2026.duplicateGoRegex && GUARDRAILS_2026.duplicateGoRegex.test(t)) {
           warnings.push('[D] 한 문장 내 ~고, 중복 연결 감지');
