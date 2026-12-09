@@ -483,8 +483,8 @@ ${memoLines}
       return true;
     }
 
-    if (!ctx.state.conn.gasUrl || !ctx.state.conn.token) {
-      ctx.showToast('GAS 미연결 상태입니다. [🔑 GAS·AI]에서 연결하거나 Neon 브릿지를 선택하세요.', 'warn');
+    if (!ctx.state.conn.gasUrl && !ctx.state.conn.apiKey) {
+      ctx.showToast('GAS URL 또는 Gemini API Key가 설정되지 않았습니다. [🔑 GAS·AI 설정]에서 입력해 주세요.', 'warn');
       return false;
     }
 
