@@ -300,7 +300,10 @@
     }
 
     // [A] 형식·어미·분량(하한 80 / 기본 100 / 상한 120, ±10자 완충 경고)·메모 반영
-    if (!GUARDRAILS_2026.validEndWithDotRegex.test(t)) errors.push('[A] 끝맺음 음슴체 미흡');
+    const isValidEnding = typeof WR.isValidEumseumEnding === 'function'
+      ? WR.isValidEumseumEnding(t)
+      : GUARDRAILS_2026.validEndWithDotRegex.test(t);
+    if (!isValidEnding) errors.push('[A] 끝맺음 음슴체 미흡');
     if (GUARDRAILS_2026.politeEndingRegex && GUARDRAILS_2026.politeEndingRegex.test(t)) {
       errors.push('[A] 하십시오/해요체 혼입 감지');
     }
@@ -389,7 +392,10 @@
 
     // [D] 구문 구조
     if (m.mode === 'subject') {
-      if (GUARDRAILS_2026.midClauseEndingRegex.test(t)) {
+      const midHit = typeof WR.findMidClauseEnding === 'function'
+        ? WR.findMidClauseEnding(t)
+        : t.match(GUARDRAILS_2026.midClauseEndingRegex);
+      if (midHit) {
         errors.push('[D] 중간 절 종결형(~음, ~함,) 나열 → ~고, ~며로 연결 필요');
       }
       if (GUARDRAILS_2026.duplicateGoRegex.test(t)) warnings.push('[D] 한 문장 내 ~고, 중복');
@@ -508,6 +514,7 @@
   // 4. AI 프롬프트 빌더 & 응답 정제
   // =========================================================================
   function extractCleanNarrative(rawText) {
+    const { WR } = getRules();
     let cleaned = String(rawText || '').replace(/```json|```/gi, '').trim();
     if (!cleaned) return '';
     if (cleaned.startsWith('{') || cleaned.startsWith('[')) {
@@ -524,13 +531,19 @@
     cleaned = cleaned.replace(/^["']|["']$/g, '').trim();
     if (!cleaned) return '';
 
-    // '-고' 또는 '-며' 뒤에 쉼표(,)가 빠진 연결 구간을 보완 (중복 쉼표 ',,' 방지)
-    cleaned = cleaned.replace(/([가-힣]{1,6}(?:고|며))(?!,)\s+(?=[가-힣]{2,})/g, (match, conn, offset, fullStr) => {
-      const prevChar = offset > 0 ? fullStr[offset - 1] : '';
-      if (prevChar === ',') return match;
-      return `${conn}, `;
-    });
-    cleaned = cleaned.replace(/,\s*,+/g, ', ');
+    // writing-rules.js(SSOT) 3단 필터 기반 '-고'/'-며' 쉼표 보정 연동 (비연결어미·짧은 밀착 동사구 보호)
+    if (typeof WR.normalizeGoMyeoComma === 'function') {
+      cleaned = WR.normalizeGoMyeoComma(cleaned);
+    } else {
+      cleaned = cleaned.replace(/([가-힣]{2,8}고)(?!,)\s+(?=[가-힣]{2,})/g, (match, conn, offset, fullStr) => {
+        const prevChar = offset > 0 ? fullStr[offset - 1] : '';
+        if (prevChar === ',' || /^(?:그리고|하고|라고|이라고|다고|냐고|자고|참고|최고|사고|창고|학교|말고|빼고)$/.test(conn)) {
+          return match;
+        }
+        return `${conn}, `;
+      });
+      cleaned = cleaned.replace(/,\s*,+/g, ', ');
+    }
 
     return cleaned.trim();
   }
@@ -617,7 +630,7 @@
 - 문체: 자연스러운 초등 담임교사 관찰 서술, 표준 명사형 어미(음슴체: ~함, ~임, ~보임, ~나감, ~돋보임.)로 끝맺음. 하십시오/해요체 및 과거형(~했음, ~였음) 금지.
 - 길이 및 호흡: 기본 ${defaultChars}자(하한 ${minChars}자 ~ 상한 ${maxChars}자, ±10자 완충)에 맞추어 한 문장을 짧고 간결하게 작성.
 - 문장 수 및 연결 방식 규칙:
-  - 1~3문장일 때: 연결 구간마다 '-고'와 '-며'를 사용하고, '-고' 뒤에 쉼표(,)를 붙여 '-고,' 형태로 이어 줄 것(예: "자료를 살펴보고, 핵심을 정리하며 자신의 생각을 발표함."). 쉼표를 중복(,,)으로 쓰지 말고, 한 문장 안에서 '-고,'가 반복되지 않도록 호흡 조절.
+  - 1~3문장일 때: 긴 절 경계의 연결 구간마다 '-고'와 '-며'를 사용하고, '-고' 뒤에 쉼표(,)를 붙여 '-고,' 형태로 이어 줄 것(예: "자료를 꼼꼼히 살펴보고, 핵심을 정리하며 자신의 생각을 발표함."). 단, '그리고·하고·참고' 같은 비연결어미나 '읽고 쓰며·듣고 말하며' 같은 짧은 밀착 동사구 사이에는 쉼표를 넣지 말며, 쉼표 중복(,,) 및 한 문장 내 '-고,' 반복을 피할 것.
   - 4문장일 때: '2 + 2' 구조(앞 2문장 + 뒤 2문장)로 묶어 자연스럽게 연결.
   - 5문장일 때: '3 + 2' 구조(앞 3문장 + 뒤 2문장)로 묶어 자연스럽게 연결.
   - 6문장 이상일 때: '3 + 3' 구조(앞 3문장 + 뒤 3문장 중심)로 묶어 자연스럽게 연결.
