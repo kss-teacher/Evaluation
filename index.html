@@ -33,8 +33,59 @@
     }
     .sheet-scroll-box thead th.sticky.left-0,
     .sheet-scroll-box thead th.sticky.left-9,
+    .sheet-scroll-box thead th.sticky.left-\[80px\],
     .sheet-scroll-box thead th.sticky.left-\[84px\] {
       z-index: 35;
+    }
+
+    /* === 탭 2 열 너비 최적화 · 4줄 접기/펼치기 · 엑셀형 드래그 리사이즈 === */
+    #tab2Table {
+      table-layout: fixed;
+      width: 100%;
+      min-width: 1180px;
+    }
+    #tab2Table th.resizable-th {
+      position: sticky;
+      top: 0;
+      user-select: none;
+    }
+    .col-resizer {
+      position: absolute;
+      top: 0;
+      right: 0;
+      width: 7px;
+      height: 100%;
+      cursor: col-resize;
+      z-index: 40;
+      background: transparent;
+      transition: background-color 0.15s ease;
+    }
+    .col-resizer:hover,
+    .col-resizer.is-resizing {
+      background: rgba(79, 70, 229, 0.45);
+    }
+    .tab2-clamp-box {
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 4;
+      overflow: hidden;
+      word-break: keep-all;
+      overflow-wrap: anywhere;
+      line-height: 1.45;
+    }
+    .tab2-clamp-box.is-expanded {
+      display: block;
+      -webkit-line-clamp: unset;
+      overflow: visible;
+    }
+    #tab2Table.hide-ai-col col.col-ai-result,
+    #tab2Table.hide-ai-col th.col-ai-result,
+    #tab2Table.hide-ai-col td.col-ai-result {
+      display: none;
+    }
+    body.is-col-resizing {
+      cursor: col-resize !important;
+      user-select: none !important;
     }
   </style>
 </head>
@@ -168,6 +219,8 @@
           <button type="button" id="clearSelectedResultsBtn" class="px-3 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold">🗑️ 선택 결과 지우기</button>
         </div>
         <div class="flex flex-wrap items-center gap-2">
+          <button type="button" id="toggleAiColBtn" class="px-2.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-bold">👁️ AI 결과 열 숨기기</button>
+          <button type="button" id="resetTab2ColWidthBtn" class="px-2.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-bold" title="드래그로 조절한 열 너비를 기본 비율로 복원">↔ 열 너비 초기화</button>
           <button type="button" id="copyNeisAllBtn" class="px-3 py-2 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-extrabold">📋 나이스 일괄 복사</button>
           <button type="button" id="exportExcelBtn" class="px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 font-bold">📊 엑셀 다운로드</button>
         </div>
@@ -185,16 +238,37 @@
       </div>
 
       <div id="tab2ScrollBox" class="sheet-scroll-box border border-slate-200 rounded-xl">
-        <table class="w-full text-xs border-collapse">
+        <table id="tab2Table" class="w-full text-xs border-collapse">
+          <colgroup>
+            <col data-col-key="chk" style="width: 36px;" />
+            <col data-col-key="no" style="width: 44px;" />
+            <col data-col-key="name" style="width: 88px;" />
+            <col data-col-key="summary" style="width: 220px;" />
+            <col data-col-key="ai" class="col-ai-result" style="width: 260px;" />
+            <col data-col-key="final" style="width: 420px;" />
+            <col data-col-key="guard" style="width: 270px;" />
+          </colgroup>
           <thead class="bg-slate-100 text-slate-700 font-extrabold">
             <tr>
-              <th class="px-2 py-2.5 w-9 text-center sticky left-0 z-20 bg-slate-100"><input type="checkbox" id="selectAllTab2Chk" class="accent-indigo-600" /></th>
-              <th class="px-2 py-2.5 w-12 text-right sticky left-9 z-20 bg-slate-100">번호</th>
-              <th class="px-2.5 py-2.5 w-24 text-left sticky left-[84px] z-20 bg-slate-100 sticky-col-shadow border-r border-slate-200">이름</th>
-              <th class="px-2.5 py-2.5 text-left border-r border-slate-200">입력 요약</th>
-              <th class="px-2.5 py-2.5 text-left border-r border-slate-200">AI 결과</th>
-              <th class="px-2.5 py-2.5 text-left border-r border-slate-200">최종 출력본 (더블클릭 수정)</th>
-              <th class="px-2.5 py-2.5 w-64 text-left">6중 검증 &amp; 교정</th>
+              <th class="px-2 py-2.5 text-center sticky left-0 z-20 bg-slate-100"><input type="checkbox" id="selectAllTab2Chk" class="accent-indigo-600" /></th>
+              <th class="px-2 py-2.5 text-right sticky left-9 z-20 bg-slate-100">번호</th>
+              <th class="px-2.5 py-2.5 text-left sticky left-[80px] z-20 bg-slate-100 sticky-col-shadow border-r border-slate-200">이름</th>
+              <th class="resizable-th px-2.5 py-2.5 text-left border-r border-slate-200" data-col-key="summary">
+                입력 요약
+                <span class="col-resizer" data-resize-col="summary" title="드래그하여 열 너비 조절"></span>
+              </th>
+              <th class="resizable-th col-ai-result px-2.5 py-2.5 text-left border-r border-slate-200" data-col-key="ai">
+                AI 결과
+                <span class="col-resizer" data-resize-col="ai" title="드래그하여 열 너비 조절"></span>
+              </th>
+              <th class="resizable-th px-2.5 py-2.5 text-left border-r border-slate-200" data-col-key="final">
+                최종 출력본 (더블클릭 수정)
+                <span class="col-resizer" data-resize-col="final" title="드래그하여 열 너비 조절"></span>
+              </th>
+              <th class="resizable-th px-2.5 py-2.5 text-left" data-col-key="guard">
+                6중 검증 &amp; 교정
+                <span class="col-resizer" data-resize-col="guard" title="드래그하여 열 너비 조절"></span>
+              </th>
             </tr>
           </thead>
           <tbody id="tab2Tbody" class="divide-y divide-slate-100"></tbody>
@@ -384,6 +458,15 @@
       ];
 
       const STORAGE_KEY = 'ELEM_ASSESS_RULES_SPLIT_V1';
+      const TAB2_COL_STORAGE_KEY = 'ELEM_ASSESS_TAB2_COL_LAYOUT_V1';
+      const TAB2_DEFAULT_WIDTHS = {
+        summary: 220,
+        ai: 260,
+        final: 420,
+        guard: 270
+      };
+      const tab2ExpandedCells = {};
+
       const $ = (id) => document.getElementById(id);
       const NON_EVAL_ITEM_NAMES = new Set([
         '번호', '이름', '학년', '반', '개별고정활동', '종합관찰메모',
@@ -552,6 +635,131 @@
             }
           } catch (_) {}
         }, { passive: false });
+      }
+
+      // =========================================================================
+      // 탭 2 열 너비 수동 드래그 리사이즈 · AI 열 토글 · 셀 펼치기/접기 컨트롤러
+      // =========================================================================
+      function loadTab2LayoutPref() {
+        try {
+          const raw = localStorage.getItem(TAB2_COL_STORAGE_KEY);
+          const parsed = raw ? JSON.parse(raw) : {};
+          return {
+            widths: { ...TAB2_DEFAULT_WIDTHS, ...(parsed.widths || {}) },
+            hideAiCol: Boolean(parsed.hideAiCol)
+          };
+        } catch (_) {
+          return { widths: { ...TAB2_DEFAULT_WIDTHS }, hideAiCol: false };
+        }
+      }
+
+      function saveTab2LayoutPref(pref) {
+        try {
+          localStorage.setItem(TAB2_COL_STORAGE_KEY, JSON.stringify(pref));
+        } catch (_) {}
+      }
+
+      function applyTab2LayoutPref(pref) {
+        const table = $('tab2Table');
+        if (!table) return;
+
+        Object.keys(TAB2_DEFAULT_WIDTHS).forEach((key) => {
+          const col = table.querySelector(`col[data-col-key="${key}"]`);
+          const w = Math.max(130, Math.min(900, Number(pref.widths[key]) || TAB2_DEFAULT_WIDTHS[key]));
+          if (col) col.style.width = `${w}px`;
+        });
+
+        table.classList.toggle('hide-ai-col', Boolean(pref.hideAiCol));
+        const toggleBtn = $('toggleAiColBtn');
+        if (toggleBtn) {
+          toggleBtn.textContent = pref.hideAiCol ? '👁️ AI 결과 열 보이기' : '👁️ AI 결과 열 숨기기';
+          toggleBtn.classList.toggle('bg-indigo-50', pref.hideAiCol);
+          toggleBtn.classList.toggle('text-indigo-700', pref.hideAiCol);
+          toggleBtn.classList.toggle('border-indigo-300', pref.hideAiCol);
+        }
+      }
+
+      function initTab2LayoutControls() {
+        const pref = loadTab2LayoutPref();
+        applyTab2LayoutPref(pref);
+
+        const table = $('tab2Table');
+        if (table && table.dataset.resizeBound !== '1') {
+          table.dataset.resizeBound = '1';
+          // 1) 엑셀형 열 경계 드래그 리사이즈
+          table.querySelectorAll('.col-resizer').forEach((handle) => {
+            handle.addEventListener('mousedown', (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              const colKey = handle.dataset.resizeCol;
+              const colEl = table.querySelector(`col[data-col-key="${colKey}"]`);
+              const thEl = handle.closest('th');
+              if (!colEl || !thEl) return;
+
+              const startX = e.clientX;
+              const startWidth = thEl.getBoundingClientRect().width;
+              handle.classList.add('is-resizing');
+              document.body.classList.add('is-col-resizing');
+
+              const onMouseMove = (ev) => {
+                const nextW = Math.max(130, Math.min(900, Math.round(startWidth + (ev.clientX - startX))));
+                colEl.style.width = `${nextW}px`;
+                pref.widths[colKey] = nextW;
+              };
+
+              const onMouseUp = () => {
+                handle.classList.remove('is-resizing');
+                document.body.classList.remove('is-col-resizing');
+                document.removeEventListener('mousemove', onMouseMove);
+                document.removeEventListener('mouseup', onMouseUp);
+                saveTab2LayoutPref(pref);
+              };
+
+              document.addEventListener('mousemove', onMouseMove);
+              document.addEventListener('mouseup', onMouseUp);
+            });
+          });
+        }
+
+        // 2) AI 결과 열 숨기기 / 보이기 토글
+        const toggleBtn = $('toggleAiColBtn');
+        if (toggleBtn && toggleBtn.dataset.bound !== '1') {
+          toggleBtn.dataset.bound = '1';
+          toggleBtn.addEventListener('click', () => {
+            pref.hideAiCol = !pref.hideAiCol;
+            applyTab2LayoutPref(pref);
+            saveTab2LayoutPref(pref);
+          });
+        }
+
+        // 3) 열 너비 초기화
+        const resetBtn = $('resetTab2ColWidthBtn');
+        if (resetBtn && resetBtn.dataset.bound !== '1') {
+          resetBtn.dataset.bound = '1';
+          resetBtn.addEventListener('click', () => {
+            pref.widths = { ...TAB2_DEFAULT_WIDTHS };
+            pref.hideAiCol = false;
+            applyTab2LayoutPref(pref);
+            saveTab2LayoutPref(pref);
+            showToast('↔ 탭 2 열 너비를 기본 비율로 초기화했습니다.', 'info');
+          });
+        }
+
+        // 4) 입력 요약 · AI 결과 [▼ 전체보기 / ▲ 접기] 이벤트 위임
+        const tbody = $('tab2Tbody');
+        if (tbody && tbody.dataset.expandBound !== '1') {
+          tbody.dataset.expandBound = '1';
+          tbody.addEventListener('click', (e) => {
+            const btn = e.target.closest('.btn-tab2-expand');
+            if (!btn) return;
+            const key = btn.dataset.expandKey;
+            if (!key) return;
+            tab2ExpandedCells[key] = !tab2ExpandedCells[key];
+            const box = btn.closest('td') && btn.closest('td').querySelector('.tab2-clamp-box');
+            if (box) box.classList.toggle('is-expanded', tab2ExpandedCells[key]);
+            btn.textContent = tab2ExpandedCells[key] ? '▲ 접기' : '▼ 전체보기';
+          });
+        }
       }
 
       function loadLocal() {
@@ -1051,11 +1259,15 @@
         tbody.innerHTML = rows.map((r2, idx) => {
           const r1 = state.ws.tab1Rows[idx] || {};
           const checked = Boolean(r1._checked);
-          const aiTxt = String(r2['AI 중간 결과값'] || '');
+          const summaryRaw = String(r2['입력요약'] || '').trim();
+          const aiTxt = String(r2['AI 중간 결과값'] || '').trim();
           const finalTxt = String(r2['최종 출력본(교사 수정)'] || '');
           const dispTxt = finalTxt || aiTxt;
           const bytes = calcNeisBytes(dispTxt);
           const g = r2._guardDetail || { status: 'fail', statusLabel: '대기', similarityLabel: '-', errors: [], warnings: [], issues: [] };
+
+          const isSummaryExp = Boolean(tab2ExpandedCells[`${r2._id}::summary`]);
+          const isAiExp = Boolean(tab2ExpandedCells[`${r2._id}::ai`]);
 
           const badgeCls = g.status === 'pass'
             ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
@@ -1079,7 +1291,7 @@
               }</div>`;
 
           const aiToFinalBtn = aiTxt
-            ? `<button type="button" data-t2-promote-id="${escapeHtml(r2._id)}" class="t2-promote-btn mt-1 px-2 py-0.5 rounded bg-slate-100 hover:bg-indigo-100 text-indigo-700 text-[10px] font-extrabold">→ 최종본으로 옮기기</button>`
+            ? `<button type="button" data-t2-promote-id="${escapeHtml(r2._id)}" class="t2-promote-btn px-2 py-0.5 rounded bg-slate-100 hover:bg-indigo-100 text-indigo-700 text-[10px] font-extrabold">→ 최종본으로 옮기기</button>`
             : '';
 
           const actionPanelHtml = typeof PH.renderActionableDiagnostics === 'function'
@@ -1093,13 +1305,19 @@
           return `<tr data-t2-row-id="${escapeHtml(r2._id)}" class="align-top hover:bg-slate-50/60">
             <td class="px-1.5 py-1.5 text-center sticky left-0 z-10 bg-white"><input type="checkbox" data-t2-chk-id="${escapeHtml(r2._id)}" class="t2-row-chk accent-indigo-600 cursor-pointer" ${checked ? 'checked' : ''} /></td>
             <td class="px-1.5 py-1.5 text-right sticky left-9 z-10 bg-white font-bold text-slate-500 tabular-nums">${escapeHtml(r2['번호'])}</td>
-            <td class="px-2 py-1.5 sticky left-[80px] z-10 bg-white sticky-col-shadow border-r border-slate-200 font-extrabold text-slate-800">${escapeHtml(r2['이름'] || '(이름 없음)')}</td>
-            <td class="px-2 py-1.5 border-r border-slate-200 text-[11px] text-slate-600 leading-snug max-w-[230px]">${escapeHtml(r2['입력요약'] || '-')}</td>
-            <td class="px-2 py-1.5 border-r border-slate-200 text-xs text-slate-700 leading-snug max-w-[250px]">
-              <div class="whitespace-pre-wrap">${escapeHtml(aiTxt || '-')}</div>
-              ${aiToFinalBtn}
+            <td class="px-2 py-1.5 sticky left-[80px] z-10 bg-white sticky-col-shadow border-r border-slate-200 font-extrabold text-slate-800 truncate">${escapeHtml(r2['이름'] || '(이름 없음)')}</td>
+            <td class="px-2.5 py-1.5 border-r border-slate-200 text-[11px] text-slate-600">
+              <div class="tab2-clamp-box ${isSummaryExp ? 'is-expanded' : ''}">${escapeHtml(summaryRaw || '-')}</div>
+              ${summaryRaw.length > 68 ? `<button type="button" data-expand-key="${escapeHtml(r2._id)}::summary" class="btn-tab2-expand mt-1 text-[10px] font-extrabold text-indigo-600 hover:underline">${isSummaryExp ? '▲ 접기' : '▼ 전체보기'}</button>` : ''}
             </td>
-            <td class="px-2 py-1.5 border-r border-slate-200 min-w-[250px]">
+            <td class="col-ai-result px-2.5 py-1.5 border-r border-slate-200 text-xs text-slate-700">
+              <div class="tab2-clamp-box whitespace-pre-wrap ${isAiExp ? 'is-expanded' : ''}">${escapeHtml(aiTxt || '-')}</div>
+              <div class="mt-1 flex flex-wrap items-center gap-1.5">
+                ${aiTxt.length > 72 ? `<button type="button" data-expand-key="${escapeHtml(r2._id)}::ai" class="btn-tab2-expand text-[10px] font-extrabold text-indigo-600 hover:underline">${isAiExp ? '▲ 접기' : '▼ 전체보기'}</button>` : ''}
+                ${aiToFinalBtn}
+              </div>
+            </td>
+            <td class="px-2.5 py-1.5 border-r border-slate-200">
               ${finalCellHtml}
               <div class="mt-0.5 flex items-center justify-between text-[10px] text-slate-400 tabular-nums">
                 <span>${dispTxt.length}자 · ${bytes}B</span>
@@ -1107,7 +1325,7 @@
               </div>
               ${diffHtml}
             </td>
-            <td class="px-2 py-1.5">
+            <td class="px-2.5 py-1.5">
               <div class="flex flex-wrap items-center gap-1">
                 <span class="px-2 py-0.5 rounded-full border text-[10px] font-extrabold ${badgeCls}">${escapeHtml(g.statusLabel)}</span>
                 <span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-bold">${escapeHtml(g.similarityLabel || '-')}</span>
@@ -1734,6 +1952,7 @@
         renderHeaderAndMeta();
         renderTab1();
         bindEvents();
+        initTab2LayoutControls();
         if (window.AppFrame && typeof window.AppFrame.bindEvents === 'function') {
           window.AppFrame.bindEvents(getFrameContext);
         }
