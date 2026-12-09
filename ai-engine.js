@@ -160,13 +160,11 @@
     const count = Math.max(1, Number(itemCount) || 1);
     const chars = Math.max(0, Number(totalMemoChars) || 0);
 
-    // 과도한 문장 쪼개기·장황화를 막기 위해 항목 수와 메모 분량을 보수적으로 반영해 1~4문장 중심으로 산정
+    // 불필요한 문장 수 부풀림과 장황한 서술을 줄이기 위해 1~3문장 중심으로 간결하게 산정
     let sentences = 1;
-    if (chars >= 150 || count >= 6) {
-      sentences = 4;
-    } else if (chars >= 105 || count >= 4) {
+    if (chars >= 180 || count >= 6) {
       sentences = 3;
-    } else if (chars >= 45 || count >= 2) {
+    } else if (chars >= 65 || count >= 3) {
       sentences = 2;
     } else {
       sentences = 1;
@@ -181,14 +179,14 @@
           groups: sentences <= 3 ? [sentences] : (sentences === 4 ? [2, 2] : (sentences === 5 ? [3, 2] : [3, 3])),
           label: sentences <= 3 ? `${sentences}문장 ('~고, ~며' 자연 연결)` : `${sentences}문장 묶음 연결`,
           guide: sentences <= 3
-            ? "1~3문장 구간이므로 '-고,'와 '-며'를 자연스럽게 이어 주되 한 문장 내 '-고,' 중복은 피함"
+            ? "1~3문장 구간이므로 '-고,'와 '-며'에 쉼표(,)를 붙여 자연스럽게 이어 주되 한 문장 내 '-고,' 중복은 피함"
             : `${sentences}문장을 의미 단락 묶음으로 나누어 자연스럽게 연결`
         };
 
-    // 문장이 길어지지 않도록 density 기준 권장 글자수를 유지하되 문장 수당 소폭(18자)만 보정
+    // 문장이 지나치게 길어지지 않도록 density 권장 상한을 유지하되 문장 수 보정 폭을 최소화
     const baseMax = rule.maxChars || 135;
-    const extraBySentences = Math.max(0, sentences - 2) * 18;
-    const maxChars = baseMax + extraBySentences;
+    const extraBySentences = Math.max(0, sentences - 2) * 12;
+    const maxChars = Math.min(baseMax + 24, baseMax + extraBySentences);
 
     return {
       sentences,
@@ -436,21 +434,31 @@
   // 4. AI 프롬프트 빌더 & 응답 정제
   // =========================================================================
   function extractCleanNarrative(rawText) {
-    const cleaned = String(rawText || '').replace(/```json|```/gi, '').trim();
+    let cleaned = String(rawText || '').replace(/```json|```/gi, '').trim();
     if (!cleaned) return '';
     if (cleaned.startsWith('{') || cleaned.startsWith('[')) {
       try {
         const parsed = JSON.parse(cleaned);
-        if (typeof parsed === 'string') return parsed.trim();
-        if (Array.isArray(parsed) && parsed[0]) {
-          return String(parsed[0].text || parsed[0].revised || parsed[0].narrative || '').trim();
-        }
-        if (parsed && typeof parsed === 'object') {
-          return String(parsed.text || parsed.revised || parsed.narrative || parsed.result || '').trim();
+        if (typeof parsed === 'string') cleaned = parsed.trim();
+        else if (Array.isArray(parsed) && parsed[0]) {
+          cleaned = String(parsed[0].text || parsed[0].revised || parsed[0].narrative || '').trim();
+        } else if (parsed && typeof parsed === 'object') {
+          cleaned = String(parsed.text || parsed.revised || parsed.narrative || parsed.result || '').trim();
         }
       } catch (_) {}
     }
-    return cleaned.replace(/^["']|["']$/g, '').trim();
+    cleaned = cleaned.replace(/^["']|["']$/g, '').trim();
+    if (!cleaned) return '';
+
+    // '-고' 또는 '-며' 뒤에 쉼표(,)가 빠진 연결 구간을 보완 (예: '살피고 이해함' -> '살피고, 이해함')
+    cleaned = cleaned.replace(/([가-힣]{1,6}(?:고|며))\s+(?=[가-힣]{2,})/g, (match, conn, offset, fullStr) => {
+      const prevChar = offset > 0 ? fullStr[offset - 1] : '';
+      // 이미 쉼표가 붙어 있거나 종결형·명사형 어미('~고,'가 아닌 경우)는 과도한 치환 방지
+      if (prevChar === ',') return match;
+      return `${conn}, `;
+    });
+
+    return cleaned.trim();
   }
 
   function buildAiPromptForStudent(ws, r1, idx, usedEndings = [], helpers = {}) {
@@ -533,9 +541,9 @@
 [2026학년도 초등학교 학교생활기록부 기재요령 및 2022 개정 교육과정 준수]
 - 영역: ${modeLabelMap[mode] || '수행평가'}${domains.length ? ` (2022 개정 영역: ${domains.join(', ')})` : ''}
 - 문체: 자연스러운 초등 담임교사 관찰 서술, 표준 명사형 어미(음슴체: ~함, ~임, ~보임, ~나감, ~돋보임.)로 끝맺음. 하십시오/해요체 및 과거형(~했음, ~였음) 금지.
-- 길이 및 호흡: 한 문장을 지나치게 길게 늘이지 말고 간결하게 끊어 쓰며, 전체 글자수도 권장 분량 이내로 간명하게 작성.
+- 길이 및 호흡: 한 문장을 짧고 간결하게 끊어 쓰며, 전체 글자수도 권장 분량 이내로 간명하게 작성.
 - 문장 수 및 연결 방식 규칙:
-  * 1~3문장일 때: 연결 구간마다 '-고,'와 '-며'를 자연스럽게 이어 주되(예: "~고, ... ~며 ..."), 한 문장 안에서 '-고,'가 중복되지 않도록 호흡 조절.
+  * 1~3문장일 때: 연결 구간마다 '-고,'와 '-며'를 사용하고 반드시 '-고,'와 '-며' 뒤에 쉼표(,)를 붙여 자연스럽게 이어 줄 것(예: "자료를 살펴보고, 핵심을 정리하며 자신의 생각을 발표함."). 한 문장 안에서 '-고,'가 중복되지 않도록 호흡 조절.
   * 4문장일 때: '2 + 2' 구조(앞 2문장 + 뒤 2문장)로 묶어 자연스럽게 연결.
   * 5문장일 때: '3 + 2' 구조(앞 3문장 + 뒤 2문장)로 묶어 자연스럽게 연결.
   * 6문장 이상일 때: '3 + 3' 구조(앞 3문장 + 뒤 3문장 중심)로 묶어 자연스럽게 연결.
@@ -565,9 +573,9 @@
     if (acts.length) promptParts.push(`[참고 수업 활동] ${acts.join(', ')}`);
     if (gradeLevelGuidance) promptParts.push(`[학년·성취수준 서술 가이드] ${gradeLevelGuidance}`);
     if (bp) {
-      promptParts.push(`[목표 문장 설계] 총 ${bp.sentences}문장 · 연결 구조(${bp.groupingLabel}) · ${bp.groupingGuide} · 문장당 45~65자 내외, 전체 ${targetMaxChars}자 이내로 간결하게 작성`);
+      promptParts.push(`[목표 문장 설계] 총 ${bp.sentences}문장 · 연결 구조(${bp.groupingLabel}) · ${bp.groupingGuide} · 문장당 35~50자 내외로 짧고 간결하게, 전체 ${targetMaxChars}자 이내로 작성`);
     } else {
-      promptParts.push(`[분량 가이드] ${targetMaxChars}자 이내로 간결하게 작성 (초등 나이스 글자수 무제한)`);
+      promptParts.push(`[분량 가이드] ${Math.min(targetMaxChars, 140)}자 이내로 짧고 간결하게 작성 (초등 나이스 글자수 무제한)`);
     }
     if (rotatedVerbs.length) promptParts.push(`[자연스러운 서술어 참고(변주용)] ${rotatedVerbs.join(' / ')}`);
     if (usedEndings.length) promptParts.push(`[직전 학생과 중복 회피할 종결 표현] ${usedEndings.slice(-3).join(', ')}`);
