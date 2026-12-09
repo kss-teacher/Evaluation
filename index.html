@@ -8,6 +8,7 @@
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
   <script src="./writing-rules.js"></script>
   <script src="./repair-engine.js"></script>
+  <script src="./sheets-sync.js"></script>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
   <style>
     * { font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, system-ui, sans-serif; }
@@ -20,10 +21,13 @@
     <div class="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-3">
       <div>
         <h1 class="text-base sm:text-lg font-extrabold text-slate-900">초등 수행평가·창체·행발 올인원 AI 워크스페이스</h1>
-        <p class="text-[11px] text-slate-500">2022 개정 교육과정 · 규칙 분리(`writing-rules.js`) · 6중 검증 & 교정(`repair-engine.js`)</p>
+        <p class="text-[11px] text-slate-500">2022 개정 교육과정 · 규칙(`writing-rules.js`) · 교정(`repair-engine.js`) · 양방향 시트(`sheets-sync.js`)</p>
       </div>
       <div class="flex flex-wrap items-center gap-2 text-xs">
         <span id="syncStatusBadge" class="px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 font-bold">로컬 준비</span>
+        <button type="button" id="openLoadSheetModalBtn" class="px-2.5 py-1.5 rounded-xl font-bold border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100">📂 시트 불러오기</button>
+        <button type="button" id="openCreatePairModalBtn" class="px-2.5 py-1.5 rounded-xl font-bold border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100">➕ 새 평가 시트</button>
+        <button type="button" id="saveSheetNowBtn" class="px-2.5 py-1.5 rounded-xl font-bold border border-slate-300 bg-white hover:bg-slate-50 text-slate-700">☁️ 저장</button>
         <button type="button" id="switchTab1Btn" class="px-3 py-1.5 rounded-xl font-extrabold bg-indigo-600 text-white">탭 1 · 입력 표</button>
         <button type="button" id="switchTab2Btn" class="px-3 py-1.5 rounded-xl font-extrabold bg-slate-100 text-slate-700 hover:bg-slate-200">탭 2 · AI 생성·검증</button>
         <button type="button" id="openConnModalBtn" class="px-3 py-1.5 rounded-xl font-bold border border-slate-300 bg-white hover:bg-slate-50">🔑 GAS·AI 설정</button>
@@ -147,7 +151,102 @@
         <input id="connTokenInput" type="text" autocomplete="off" class="w-full border border-slate-300 rounded-xl px-3 py-2 masked-token" />
       </div>
       <div class="flex justify-end gap-2 pt-2">
-        <button type="button" id="saveConnBtn" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-extrabold">저장</button>
+        <button type="button" id="testConnBtn" class="px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold">🔌 연결 테스트</button>
+        <button type="button" id="saveConnBtn" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold">저장 및 연결</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3단계: 구글시트 불러오기 모달 (탭 이름 무관 · 양식 기반 양방향 연동) -->
+  <div id="loadSheetModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-2xl w-full max-h-[88vh] flex flex-col shadow-xl border border-slate-200 overflow-hidden">
+      <div class="flex items-center justify-between px-5 py-3.5 border-b border-slate-200">
+        <div>
+          <h2 class="text-sm font-extrabold text-slate-900">📂 구글시트 불러오기 (양방향 연동)</h2>
+          <p class="text-[11px] text-slate-500">탭 이름과 상관없이 1행 양식(번호·이름)이 맞으면 바로 양방향 연동됩니다.</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <button type="button" id="refreshSheetListBtn" class="px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold">🔄 새로고침</button>
+          <button type="button" id="closeLoadSheetModalBtn" class="text-slate-400 hover:text-slate-700 font-bold px-1">✕</button>
+        </div>
+      </div>
+
+      <div class="p-5 overflow-y-auto space-y-4 text-xs flex-1">
+        <div id="currentLinkInfoBar" class="hidden flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-emerald-50 border border-emerald-200">
+          <div class="space-y-0.5">
+            <div class="font-extrabold text-emerald-900">현재 양방향 연동 중</div>
+            <div id="currentLinkInfoText" class="text-[11px] text-emerald-800"></div>
+          </div>
+          <button type="button" id="detachSheetBtn" class="px-2.5 py-1 rounded-lg bg-white border border-rose-200 text-rose-700 hover:bg-rose-50 font-bold">🔌 연동 해제(로컬)</button>
+        </div>
+
+        <div id="loadSheetStatusMsg" class="hidden p-3 rounded-xl bg-slate-50 border border-slate-200 text-slate-600 font-semibold"></div>
+
+        <!-- 섹션 1: 자동 매칭된 평가 페어 -->
+        <div class="space-y-2">
+          <div class="flex items-center justify-between">
+            <h3 class="font-extrabold text-slate-800">1. 평가 페어 바로 불러오기 (1클릭)</h3>
+            <span id="spreadsheetNameHint" class="text-[11px] text-slate-500 font-semibold"></span>
+          </div>
+          <div id="matchedPairsList" class="space-y-2"></div>
+        </div>
+
+        <!-- 섹션 2: 탭 이름 무관 자유 시트 매칭 -->
+        <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+          <div>
+            <h3 class="font-extrabold text-slate-800">2. 자유 시트 연결 (기존 임의 이름 시트)</h3>
+            <p class="text-[11px] text-slate-500">양식이 맞는 A형(입력 표) 시트를 고르면 B형(평가 결과) 시트와 짝지어 양방향 연동합니다.</p>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div>
+              <label class="block text-[11px] font-bold text-slate-700 mb-1">A형 · 입력 표(평가요소) 시트</label>
+              <select id="manualSelectA" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white font-semibold"></select>
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-slate-700 mb-1">B형 · 평가 결과 시트 (선택)</label>
+              <select id="manualSelectB" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white font-semibold"></select>
+            </div>
+          </div>
+          <div class="flex justify-end">
+            <button type="button" id="applyManualPairBtn" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold">🔗 선택한 시트로 양방향 연동</button>
+          </div>
+        </div>
+
+        <!-- 섹션 3: 전체 시트 양식 판별 현황 -->
+        <div class="space-y-1.5">
+          <h3 class="font-extrabold text-slate-700">3. 스프레드시트 전체 탭 양식 판별 결과</h3>
+          <div id="allSheetsSchemaList" class="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden bg-white"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3단계: 새 평가 시트 생성 모달 (N-A / N-B 단축 탭명 자동 채번) -->
+  <div id="createPairModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-3.5 shadow-xl border border-slate-200 text-xs">
+      <div class="flex items-center justify-between">
+        <h2 class="text-sm font-extrabold text-slate-900">➕ 새 평가 시트 만들기 (단축 탭명)</h2>
+        <button type="button" id="closeCreatePairModalBtn" class="text-slate-400 hover:text-slate-700 font-bold">✕</button>
+      </div>
+      <div class="space-y-2">
+        <label class="block font-bold text-slate-700">짧은 평가 제목</label>
+        <input id="newPairTitleInput" type="text" placeholder="예: 문법 문항, 읽기·쓰기, 1학기 행발" class="w-full border border-slate-300 rounded-xl px-3 py-2 font-semibold" />
+        <div class="p-3 rounded-xl bg-indigo-50 border border-indigo-100 space-y-1">
+          <div class="text-[11px] font-bold text-indigo-800">생성될 구글시트 탭 이름 미리보기</div>
+          <div class="flex flex-wrap gap-1.5">
+            <span id="createPairPreviewA" class="px-2 py-0.5 rounded-md bg-white border border-indigo-200 text-indigo-900 font-extrabold">1-A. 평가</span>
+            <span id="createPairPreviewB" class="px-2 py-0.5 rounded-md bg-white border border-emerald-200 text-emerald-900 font-extrabold">1-B. 평가</span>
+          </div>
+          <p class="text-[10px] text-slate-500">학년·과목·서술밀도·잠금 정보는 숨김 시트(_APP_META)에 안전하게 함께 보관됩니다.</p>
+        </div>
+        <label class="flex items-center gap-2 pt-1 font-bold text-slate-700 cursor-pointer">
+          <input type="checkbox" id="seedCurrentRowsChk" checked class="accent-indigo-600" />
+          <span>현재 화면의 학생 입력·결과 데이터를 새 시트에 함께 저장</span>
+        </label>
+      </div>
+      <div class="flex justify-end gap-2 pt-1">
+        <button type="button" id="cancelCreatePairBtn" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold">취소</button>
+        <button type="button" id="confirmCreatePairBtn" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold">☁️ 생성 및 양방향 연동</button>
       </div>
     </div>
   </div>
@@ -272,7 +371,13 @@
 
       function saveLocal() {
         try {
-          localStorage.setItem(STORAGE_KEY, JSON.stringify({ conn: state.conn, ws: state.ws, showGeneralMemoCol: state.showGeneralMemoCol }));
+          const sheetLink = window.SheetsSync ? window.SheetsSync.exportLinkState() : null;
+          localStorage.setItem(STORAGE_KEY, JSON.stringify({
+            conn: state.conn,
+            ws: state.ws,
+            showGeneralMemoCol: state.showGeneralMemoCol,
+            sheetLink
+          }));
         } catch (_) {}
       }
 
@@ -284,167 +389,311 @@
           if (parsed.conn) state.conn = { ...state.conn, ...parsed.conn };
           if (parsed.ws) state.ws = { ...state.ws, ...parsed.ws, meta: { ...state.ws.meta, ...(parsed.ws.meta || {}) } };
           if (typeof parsed.showGeneralMemoCol === 'boolean') state.showGeneralMemoCol = parsed.showGeneralMemoCol;
+          if (parsed.sheetLink && window.SheetsSync) {
+            window.SheetsSync.restoreLinkState(parsed.sheetLink);
+          }
         } catch (_) {}
       }
 
-      function syncTab2RowsFromTab1() {
-        const prevMap = new Map((state.ws.tab2Rows || []).map((r) => [r._id, r]));
-        state.ws.tab2Rows = (state.ws.tab1Rows || []).map((r1, idx) => {
-          const old = prevMap.get(r1._id);
-          const summary = buildRowInputSummary(state.ws, r1);
-          return {
-            _id: r1._id,
-            '번호': r1['번호'] || idx + 1,
-            '이름': r1['이름'] || '',
-            '입력요약': summary,
-            'AI 중간 결과값': old ? old['AI 중간 결과값'] : '',
-            '최종 출력본(교사 수정)': old ? old['최종 출력본(교사 수정)'] : '',
-            '글자수': old ? old['글자수'] : 0,
-            '나이스 바이트': old ? old['나이스 바이트'] : 0,
-            '최종 수정일시': old ? old['최종 수정일시'] : '',
-            _guardDetail: old ? old._guardDetail : null
-          };
-        });
+      function getSyncContext() {
+        return {
+          state,
+          callGasApi,
+          saveLocal,
+          showToast,
+          calcNeisBytes,
+          buildRowInputSummary,
+          syncTab2RowsFromTab1,
+          renderHeaderAndMeta,
+          renderTab1,
+          renderTab2,
+          revalidateAllTab2Rows,
+          nowKst
+        };
+      }
+
+      function markDirtyAndScheduleSync(immediate = false) {
+        if (window.SheetsSync) {
+          window.SheetsSync.scheduleAutoSave(getSyncContext(), { immediate });
+        } else {
+          saveLocal();
+        }
+      }
+
+      function setProgress(pct, label) {
+        $('progressWrap').classList.remove('hidden');
+        $('progressPct').textContent = `${pct}%`;
+        $('progressLabel').textContent = label;
+        $('progressBar').style.width = `${pct}%`;
+      }
+
+      async function callGasApi(action, payload = {}) {
+        const url = String((state.conn && state.conn.gasUrl) || '').trim();
+        if (!url) return { ok: false, error: 'GAS 웹앱 URL이 설정되지 않았습니다.' };
+        try {
+          const res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({
+              action,
+              token: String((state.conn && state.conn.token) || '').trim(),
+              payload
+            })
+          });
+          const text = await res.text();
+          let data = null;
+          try {
+            data = JSON.parse(text);
+          } catch (_) {
+            return { ok: false, error: `GAS 응답 JSON 파싱 실패 (HTTP ${res.status}): ${text.slice(0, 120)}` };
+          }
+          return data || { ok: false, error: 'GAS 응답이 비어 있습니다.' };
+        } catch (err) {
+          return { ok: false, error: err && err.message ? err.message : String(err) };
+        }
       }
 
       function getItemMemo(row, itemName) {
-        const key = `${itemName}_메모`;
-        if (Object.prototype.hasOwnProperty.call(row, key)) return String(row[key] || '');
-        return String(row[`메모(${itemName})`] || '');
-      }
-
-      function setItemMemo(row, itemName, val) {
-        row[`${itemName}_메모`] = val;
-        delete row[`메모(${itemName})`];
-      }
-
-      function collectStudentMemos(ws, r1) {
-        const out = [];
-        const m = ws.meta || {};
-        if (m.mode === 'subject') {
-          (m.items || []).forEach((it) => {
-            const txt = getItemMemo(r1, it.name).trim();
-            if (txt) out.push({ label: it.name, text: txt });
-          });
-        } else if (m.mode === 'creative_auto_club') {
-          if (String(r1['자율·자치 역할·메모'] || '').trim()) out.push({ label: '자율·자치 메모', text: String(r1['자율·자치 역할·메모']).trim() });
-          if (String(r1['동아리 메모'] || '').trim()) out.push({ label: '동아리 메모', text: String(r1['동아리 메모']).trim() });
-        } else if (m.mode === 'creative_career') {
-          if (String(r1['진로 역할·메모'] || '').trim()) out.push({ label: '진로 메모', text: String(r1['진로 역할·메모']).trim() });
-        } else {
-          if (String(r1['구체적 행동 사례'] || '').trim()) out.push({ label: '행동 사례', text: String(r1['구체적 행동 사례']).trim() });
-          if (String(r1['성장·변화 메모'] || '').trim()) out.push({ label: '성장 메모', text: String(r1['성장·변화 메모']).trim() });
+        if (!row || !itemName) return '';
+        const newKey = `${itemName}_메모`;
+        if (Object.prototype.hasOwnProperty.call(row, newKey)) {
+          return String(row[newKey] == null ? '' : row[newKey]);
         }
-        if (String(r1['종합관찰메모'] || '').trim()) out.push({ label: '종합관찰메모', text: String(r1['종합관찰메모']).trim() });
-        return out;
+        const legacyKey = `메모(${itemName})`;
+        return String(row[legacyKey] == null ? '' : row[legacyKey]);
       }
 
-      function extractMemoKeywords(memos) {
-        const words = [];
-        (memos || []).forEach((x) => {
-          String(x.text || '')
-            .replace(/[^가-힣\s]/g, ' ')
-            .split(/\s+/)
-            .filter((w) => w.length >= 2 && !MEMO_STOPWORDS.has(w))
-            .forEach((w) => words.push(w));
-        });
-        return Array.from(new Set(words));
-      }
-
-      function computeSentenceBlueprint(itemCount, memoChars, density) {
-        const rule = DENSITY_RULES[density] || DENSITY_RULES.standard;
-        const sentences = itemCount >= 2 || memoChars >= 35 ? 2 : 1;
-        const maxChars = rule.maxChars + Math.min(30, Math.floor(memoChars / 2));
-        return { sentences, maxChars, groups: sentences === 2 ? [1, 1] : [1] };
-      }
-
-      function assignActivitiesForStudent(meta, r1, idx) {
-        const base = meta.subject ? [`${meta.subject} 탐구 활동`] : [CREATIVE_DEFAULTS.clubActivityDesc];
-        return idx % 2 === 1 && meta.items && meta.items[1] ? [...base, `${meta.items[1].name} 연습`] : base;
+      function setItemMemo(row, itemName, value) {
+        if (!row || !itemName) return;
+        row[`${itemName}_메모`] = String(value == null ? '' : value);
+        const legacyKey = `메모(${itemName})`;
+        if (Object.prototype.hasOwnProperty.call(row, legacyKey)) {
+          delete row[legacyKey];
+        }
       }
 
       function buildRowInputSummary(ws, r1) {
-        const m = ws.meta || {};
+        const m = (ws && ws.meta) || {};
+        if (!r1) return '';
         if (m.mode === 'subject') {
           const parts = (m.items || []).map((it) => {
             const memo = getItemMemo(r1, it.name).trim();
             return `${it.name}:${r1[it.name] || '미입력'}${memo ? `(${memo})` : ''}`;
           });
-          if (String(r1['종합관찰메모'] || '').trim()) parts.push(`종합:${String(r1['종합관찰메모']).trim()}`);
+          if (String(r1['종합관찰메모'] || '').trim()) {
+            parts.push(`종합:${String(r1['종합관찰메모']).trim()}`);
+          }
           return parts.join(' | ');
         }
         if (m.mode === 'creative_auto_club') {
-          return `자율[${r1['자율·자치 활동'] || '-'}/${r1['자율·자치 참여도'] || '-'}] · 동아리[${r1['동아리명'] || m.clubName || '-'}]`;
+          return `자율[${r1['자율·자치 활동'] || '-'}/${r1['자율·자치 참여도'] || '-'}${r1['자율·자치 역할·메모'] ? '/' + r1['자율·자치 역할·메모'] : ''}] · 동아리[${r1['동아리명'] || m.clubName || '-'}]`;
         }
         if (m.mode === 'creative_career') {
-          return `흥미[${r1['진로 흥미·특기'] || '-'}] · 활동[${r1['진로 활동'] || '-'}]`;
+          return `흥미[${r1['진로 흥미·특기'] || '-'}] · 활동[${r1['진로 활동'] || '-'}${r1['진로 역할·메모'] ? '/' + r1['진로 역할·메모'] : ''}]`;
         }
-        return `행동[${r1['구체적 행동 사례'] || '-'}] · 성장[${r1['성장·변화 유형'] || CREATIVE_DEFAULTS.growthTypes[0]}]`;
+        return `사례[${r1['구체적 행동 사례'] || '-'}] · 성장[${r1['성장·변화 유형'] || '없음'} ${r1['성장·변화 메모'] || ''}]`;
+      }
+
+      function collectStudentMemos(ws, r1) {
+        const m = (ws && ws.meta) || {};
+        const out = [];
+        if (!r1) return out;
+        if (m.mode === 'subject') {
+          (m.items || []).forEach((it) => {
+            const txt = getItemMemo(r1, it.name).trim();
+            if (txt) out.push({ label: `${it.name} 메모`, text: txt });
+          });
+        } else if (m.mode === 'creative_auto_club') {
+          const t1 = String(r1['자율·자치 역할·메모'] || '').trim();
+          if (t1) out.push({ label: '자율·자치 역할·메모', text: t1 });
+        } else if (m.mode === 'creative_career') {
+          const t1 = String(r1['진로 역할·메모'] || '').trim();
+          if (t1) out.push({ label: '진로 역할·메모', text: t1 });
+        } else {
+          const t1 = String(r1['구체적 행동 사례'] || '').trim();
+          const t2 = String(r1['성장·변화 메모'] || '').trim();
+          if (t1) out.push({ label: '구체적 행동 사례', text: t1 });
+          if (t2) out.push({ label: '성장·변화 메모', text: t2 });
+        }
+        const gen = String(r1['종합관찰메모'] || '').trim();
+        if (gen) out.push({ label: '종합관찰메모', text: gen });
+        return out;
+      }
+
+      function extractMemoKeywords(memos, itemNames = []) {
+        const itemTokenSet = new Set(
+          (itemNames || []).join(' ').replace(/[^가-힣\s]/g, ' ').split(/\s+/).filter((w) => w.length >= 2)
+        );
+        const kws = new Set();
+        (memos || []).forEach((m) => {
+          const tokens = String(m.text || '').replace(/[^가-힣\s]/g, ' ').split(/\s+/);
+          tokens.forEach((tok) => {
+            const w = tok.trim();
+            if (w.length < 2 || MEMO_STOPWORDS.has(w) || itemTokenSet.has(w)) return;
+            kws.add(w);
+          });
+        });
+        return Array.from(kws);
+      }
+
+      function computeSentenceBlueprint(itemCount, totalMemoChars, density = 'standard') {
+        const rule = DENSITY_RULES[density] || DENSITY_RULES.standard;
+        const count = Math.max(1, Number(itemCount) || 1);
+        const sentences = count >= 3 || totalMemoChars >= 45 ? 2 : 1;
+        const groups = sentences === 2
+          ? [Math.ceil(count / 2), Math.max(1, Math.floor(count / 2))]
+          : [count];
+        return {
+          sentences,
+          groups,
+          pattern: sentences === 2 ? '활동·배움 + 성장·태도' : '활동·배움 통합 서술',
+          maxChars: rule.maxChars || 135
+        };
+      }
+
+      function assignActivitiesForStudent(meta, r1, idx) {
+        const pool = (meta && Array.isArray(meta.activities)) ? meta.activities.filter(Boolean) : [];
+        if (!pool.length) return [];
+        return [pool[idx % pool.length]];
       }
 
       function computeTextSimilarity(a, b) {
-        const setA = new Set(String(a || '').replace(/[^가-힣a-zA-Z0-9\s]/g, '').split(/\s+/).filter(Boolean));
-        const setB = new Set(String(b || '').replace(/[^가-힣a-zA-Z0-9\s]/g, '').split(/\s+/).filter(Boolean));
-        if (!setA.size || !setB.size) return 0;
+        const cleanA = String(a || '').replace(/\s+/g, '');
+        const cleanB = String(b || '').replace(/\s+/g, '');
+        if (cleanA.length < 2 || cleanB.length < 2) return 0;
+        const setA = new Set();
+        const setB = new Set();
+        for (let i = 0; i < cleanA.length - 1; i++) setA.add(cleanA.slice(i, i + 2));
+        for (let i = 0; i < cleanB.length - 1; i++) setB.add(cleanB.slice(i, i + 2));
         let inter = 0;
-        setA.forEach((w) => { if (setB.has(w)) inter++; });
-        return inter / Math.max(setA.size, setB.size);
+        setA.forEach((g) => { if (setB.has(g)) inter++; });
+        const union = setA.size + setB.size - inter;
+        return union ? inter / union : 0;
+      }
+
+      function syncTab2RowsFromTab1() {
+        const ws = state.ws;
+        const prevMap = new Map();
+        (ws.tab2Rows || []).forEach((r2) => {
+          if (r2 && r2._id) prevMap.set(r2._id, r2);
+        });
+        ws.tab2Rows = (ws.tab1Rows || []).map((r1, idx) => {
+          const prev = prevMap.get(r1._id) || {};
+          const aiTxt = String(prev['AI 중간 결과값'] || '');
+          const finalTxt = String(prev['최종 출력본(교사 수정)'] || '');
+          const disp = finalTxt || aiTxt;
+          return {
+            _id: r1._id,
+            '번호': r1['번호'] !== undefined && r1['번호'] !== '' ? r1['번호'] : idx + 1,
+            '이름': r1['이름'] || '',
+            '입력요약': buildRowInputSummary(ws, r1),
+            'AI 중간 결과값': aiTxt,
+            '최종 출력본(교사 수정)': finalTxt,
+            '글자수': disp.length,
+            '나이스 바이트': calcNeisBytes(disp),
+            '최종 수정일시': String(prev['최종 수정일시'] || ''),
+            _guardDetail: prev._guardDetail || null
+          };
+        });
       }
 
       function runSixGuards(ws, r1, text, spec = null, peerTexts = []) {
-        const errors = [], warnings = [], t = String(text || '').trim(), m = ws.meta || {};
+        const errors = [];
+        const warnings = [];
+        const t = String(text || '').trim();
+        const m = (ws && ws.meta) || {};
         if (!t) {
-          return { status: 'fail', statusLabel: '대기', similarityLabel: '-', maxSim: 0, errors: ['문장이 비어 있음'], warnings: [], needsRetry: false, issues: [] };
+          return {
+            status: 'fail',
+            statusLabel: '대기',
+            similarityLabel: '-',
+            maxSim: 0,
+            errors: ['문장이 비어 있음'],
+            warnings: [],
+            needsRetry: false,
+            memoMissing: false,
+            missingMemoTexts: [],
+            activityMissing: false,
+            missingActivities: [],
+            sourceCopyHigh: false,
+            issues: []
+          };
         }
-        const endingRe = GUARDRAILS_2026.validEndWithDotRegex || new RegExp(`[가-힣](?:${EUMSEUM_ENDINGS.join('|')})\\.$`);
-        if (GUARDRAILS_2026.politeEndingRegex && GUARDRAILS_2026.politeEndingRegex.test(t)) {
-          errors.push('[A] 존댓말(하십시오/해요체) 종결 감지 → 명사형(음슴체) 필요');
-        } else if (!endingRe.test(t)) {
-          errors.push('[A] 끝맺음 음슴체 미흡');
-        }
+
+        if (!GUARDRAILS_2026.validEndWithDotRegex.test(t)) errors.push('[A] 끝맺음 음슴체 미흡');
+        if (GUARDRAILS_2026.politeEndingRegex && GUARDRAILS_2026.politeEndingRegex.test(t)) errors.push('[A] 하십시오/해요체 혼입 감지');
+        if (GUARDRAILS_2026.forbiddenSymbolsRegex && GUARDRAILS_2026.forbiddenSymbolsRegex.test(t)) warnings.push('[A] 기재 지양 특수기호 포함');
 
         const memos = collectStudentMemos(ws, r1);
         const bp = spec && spec.blueprint ? spec.blueprint : null;
         const modeGuide = MODE_LENGTH_GUIDES[m.mode] || MODE_LENGTH_GUIDES.subject;
-        const maxChars = m.mode === 'subject'
-          ? (bp ? bp.maxChars : (DENSITY_RULES[m.narrativeDensity] || DENSITY_RULES.standard).maxChars)
-          : (modeGuide ? modeGuide.recommendedMax : 340);
-        if (t.length > maxChars + 30) warnings.push(`[A] 가독성 권장 글자수(${maxChars}자) 초과(${t.length}자)`);
+        const maxChars = m.mode === 'subject' ? (bp ? bp.maxChars : 135) : (modeGuide ? modeGuide.recommendedMax : 340);
+        if (t.length > maxChars + 30) warnings.push(`[A] 권장 글자수(${maxChars}자) 초과(${t.length}자)`);
 
+        let memoMissing = false;
+        let missingMemoTexts = [];
         if (memos.length) {
-          const kws = extractMemoKeywords(memos);
-          if (kws.length && !kws.some((kw) => t.includes(kw))) {
-            warnings.push(`[A] 고유 관찰 메모 반영 미흡 (${memos[0].text.slice(0, 18)})`);
+          const itemNames = (m.items || []).map((x) => x.name);
+          const kws = extractMemoKeywords(memos, itemNames);
+          if (kws.length && !kws.some((kw) => t.includes(kw) || (kw.length >= 3 && t.includes(kw.slice(0, 2))))) {
+            memoMissing = true;
+            missingMemoTexts = memos.map((x) => `${x.label}: "${x.text}"`);
+            warnings.push(`[A] 고유 관찰 메모 반영 미흡 (${memos[0].text.slice(0, 18)}${memos[0].text.length > 18 ? '…' : ''})`);
+          }
+        }
+
+        let activityMissing = false;
+        const missingActivities = [];
+        const acts = (spec && spec.assignedActivities) || [];
+        if (m.mode === 'subject' && acts.length) {
+          acts.forEach((act) => {
+            const coreWords = String(act).replace(/활동|놀이|하기|수업/g, '').trim().split(/\s+/).filter((w) => w.length >= 2);
+            const hit = t.includes(act) || (coreWords.length > 0 && coreWords.some((w) => t.includes(w)));
+            if (!hit) missingActivities.push(act);
+          });
+          if (missingActivities.length) {
+            activityMissing = true;
+            warnings.push(`[D] 배정 활동 누락 (${missingActivities.join(', ')})`);
+          }
+        }
+
+        let sourceCopyHigh = false;
+        if (m.mode === 'subject' && (m.items || []).length) {
+          const srcTokens = (m.items || []).map((x) => x.name).join(' ').replace(/[^가-힣\s]/g, '').split(/\s+/).filter((w) => w.length >= 2);
+          if (srcTokens.length >= 6) {
+            const uniq = Array.from(new Set(srcTokens));
+            const hitCnt = uniq.filter((w) => t.includes(w)).length;
+            if (hitCnt / uniq.length >= 0.65) {
+              sourceCopyHigh = true;
+              warnings.push('[D] 원문 복사율 과다 (핵심어 압축 필요)');
+            }
           }
         }
 
         FORBIDDEN_2026.forEach((w) => { if (t.includes(w)) errors.push(`[B] 기재금지어 '${w}'`); });
-        if (GUARDRAILS_2026.forbiddenSymbolsRegex && GUARDRAILS_2026.forbiddenSymbolsRegex.test(t)) {
-          errors.push('[B] 기재 지양 특수기호 감지');
-        }
         if (m.mode === 'subject') {
           if (/^이는\s?/.test(t)) errors.push("[B] '이는~' 시작 금지");
-          const hitBanned = typeof WR.findSubjectBannedWords === 'function'
+          const bannedHits = typeof WR.findSubjectBannedWords === 'function'
             ? WR.findSubjectBannedWords(t)
             : SUBJECT_BANNED_WORDS.filter((w) => t.includes(w));
-          hitBanned.forEach((w) => errors.push(`[B] 금지어 '${w}'`));
-          if (GUARDRAILS_2026.pastTenseEndingRegex && GUARDRAILS_2026.pastTenseEndingRegex.test(t)) {
-            errors.push('[B] 과거형 어미 감지 → 현재형 서술 필요');
-          }
-          if (GUARDRAILS_2026.negativePhraseRegex && GUARDRAILS_2026.negativePhraseRegex.test(t)) {
-            errors.push('[B] 부정적 표현 감지 → 성장 지향 표현 필요');
-          }
+          bannedHits.forEach((w) => errors.push(`[B] 금지어 '${w}'`));
+          if (GUARDRAILS_2026.pastTenseEndingRegex.test(t)) errors.push('[B] 과거형 어미 감지');
+          if (GUARDRAILS_2026.negativePhraseRegex.test(t)) errors.push('[B] 부정적 표현 감지');
         }
         STIGMA_WORDS.forEach((w) => { if (t.includes(w)) errors.push(`[C] 낙인 표현 '${w}'`); });
-        if (m.mode === 'subject' && GUARDRAILS_2026.midClauseEndingRegex && GUARDRAILS_2026.midClauseEndingRegex.test(t)) {
-          errors.push('[D] 중간 절 종결형(~음, ~함,) 나열 → 연결어미 또는 문장 분리 필요');
+        if (m.mode === 'subject' && r1 && (m.items || []).length && (m.items || []).every((it) => r1[it.name] === '상') && /노력이 필요/.test(t)) {
+          warnings.push("[C] 전체 '상'인데 '노력이 필요' 혼입");
         }
-        if (m.mode === 'subject' && GUARDRAILS_2026.duplicateGoRegex && GUARDRAILS_2026.duplicateGoRegex.test(t)) {
-          warnings.push('[D] 한 문장 내 ~고, 중복 연결 감지');
+
+        if (m.mode === 'subject') {
+          if (GUARDRAILS_2026.midClauseEndingRegex.test(t)) errors.push('[D] 중간 절 종결형(~음, ~함,) 나열 → ~고, ~며로 연결 필요');
+          if (GUARDRAILS_2026.duplicateGoRegex.test(t)) warnings.push('[D] 한 문장 내 ~고, 중복');
+          if (bp) {
+            const sents = t.split(/\.\s*/).filter(Boolean);
+            if (sents.length !== bp.sentences) warnings.push(`[D] 목표 ${bp.sentences}문장 ≠ 실제 ${sents.length}문장`);
+          }
         }
-        (GUARDRAILS_2026.awardAndInstitutionTerms || []).forEach((term) => {
-          if (t.includes(term)) warnings.push(`[B] 기재 유의 표현('${term}') 확인 필요`);
-        });
+
         REDUNDANT_PHRASES.forEach((p) => { if (t.includes(p)) warnings.push(`[E] 겹말/번역투 '${p}'`); });
 
         let maxSim = 0;
@@ -466,47 +715,39 @@
 
         const status = errors.length ? 'fail' : warnings.length ? 'warn' : 'pass';
         const statusLabel = status === 'pass' ? '✅ 통과(6/6)' : status === 'warn' ? `⚠️ 보완(${warnings.length})` : `❌ 위반(${errors.length})`;
-        const baseGuard = { status, statusLabel, similarityLabel, maxSim, errors, warnings, needsRetry: errors.length > 0 };
+        const baseGuard = {
+          status,
+          statusLabel,
+          similarityLabel,
+          maxSim,
+          errors,
+          warnings,
+          needsRetry: errors.length > 0,
+          memoMissing,
+          missingMemoTexts,
+          activityMissing,
+          missingActivities,
+          sourceCopyHigh
+        };
         return window.PhaseH ? window.PhaseH.enrichGuardResult(ws, r1, t, spec || {}, baseGuard) : baseGuard;
       }
 
       function revalidateAllTab2Rows(silent = false) {
-        const texts = (state.ws.tab2Rows || []).map((r) => String(r['최종 출력본(교사 수정)'] || r['AI 중간 결과값'] || '').trim());
-        (state.ws.tab2Rows || []).forEach((r2, idx) => {
-          const r1 = state.ws.tab1Rows[idx];
-          const memos = r1 ? collectStudentMemos(state.ws, r1) : [];
-          const totalChars = memos.reduce((acc, x) => acc + x.text.length, 0);
-          const bp = state.ws.meta.mode === 'subject'
-            ? computeSentenceBlueprint((state.ws.meta.items || []).length, totalChars, state.ws.meta.narrativeDensity)
+        syncTab2RowsFromTab1();
+        const ws = state.ws;
+        const peerTexts = (ws.tab2Rows || []).map((r2) => String(r2['최종 출력본(교사 수정)'] || r2['AI 중간 결과값'] || '').trim());
+        (ws.tab2Rows || []).forEach((r2, idx) => {
+          const r1 = ws.tab1Rows[idx];
+          const disp = peerTexts[idx];
+          const memos = collectStudentMemos(ws, r1);
+          const totalMemoChars = memos.reduce((acc, x) => acc + x.text.length, 0);
+          const bp = ws.meta.mode === 'subject'
+            ? computeSentenceBlueprint((ws.meta.items || []).length, totalMemoChars, ws.meta.narrativeDensity || 'standard')
             : null;
-          const acts = state.ws.meta.mode === 'subject' ? assignActivitiesForStudent(state.ws.meta, r1, idx) : [];
-          const disp = texts[idx];
-          r2['글자수'] = disp.length;
-          r2['나이스 바이트'] = calcNeisBytes(disp);
-          r2._guardDetail = runSixGuards(state.ws, r1, disp, { blueprint: bp, assignedActivities: acts }, texts);
+          const acts = ws.meta.mode === 'subject' ? assignActivitiesForStudent(ws.meta, r1, idx) : [];
+          r2._guardDetail = runSixGuards(ws, r1, disp, { blueprint: bp, assignedActivities: acts }, peerTexts);
         });
-        if (!silent) renderTab2();
-      }
-
-      async function callGasApi(action, payload = {}) {
-        if (!state.conn.gasUrl) return { ok: false, error: 'GAS URL이 설정되지 않았습니다.' };
-        try {
-          const res = await fetch(state.conn.gasUrl, {
-            method: 'POST',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify({ action, token: state.conn.token, payload })
-          });
-          return await res.json();
-        } catch (err) {
-          return { ok: false, error: err.message || String(err) };
-        }
-      }
-
-      function setProgress(pct, label) {
-        $('progressWrap').classList.remove('hidden');
-        $('progressPct').textContent = `${pct}%`;
-        $('progressLabel').textContent = label;
-        $('progressBar').style.width = `${pct}%`;
+        if (!silent && state.activeTab === 'tab2') renderTab2();
       }
 
       function renderHeaderAndMeta() {
@@ -717,7 +958,7 @@
           state,
           callGasApi,
           revalidateAllTab2Rows,
-          markDirtyAndScheduleSync: () => saveLocal(),
+          markDirtyAndScheduleSync: () => markDirtyAndScheduleSync(false),
           renderTab2,
           showToast,
           setProgress,
@@ -885,6 +1126,7 @@
           }
           revalidateAllTab2Rows(true);
           renderTab2();
+          markDirtyAndScheduleSync(true);
           showToast(`AI 생성 완료 (${successCount}/${targets.length}명 반영)`, 'success');
         } finally {
           state.isGeneratingAi = false;
@@ -928,24 +1170,215 @@
           return row;
         });
         renderTab1();
+        markDirtyAndScheduleSync(false);
         showToast('샘플 학생 2명을 채웠습니다.', 'success');
+      }
+
+      // =========================================================================
+      // 3단계: 구글시트 불러오기 & 새 평가 시트 생성 모달 컨트롤러
+      // =========================================================================
+      function buildSuggestedPairTitle() {
+        const m = state.ws.meta || {};
+        if (m.mode === 'creative_auto_club') return '창체 자율동아리';
+        if (m.mode === 'creative_career') return '창체 진로';
+        if (m.mode === 'behavior') return '행동특성 종합의견';
+        const subj = m.subject || '교과';
+        const firstItem = (m.items && m.items[0] && m.items[0].name) ? m.items[0].name.slice(0, 10) : '수행평가';
+        return `${subj} ${firstItem}`.trim();
+      }
+
+      function updateCreatePairPreview() {
+        const nextNo = (window.SheetsSync && window.SheetsSync.getState().nextPairNo) || 1;
+        const title = $('newPairTitleInput').value.trim() || buildSuggestedPairTitle();
+        $('createPairPreviewA').textContent = `${nextNo}-A. ${title}`;
+        $('createPairPreviewB').textContent = `${nextNo}-B. ${title}`;
+      }
+
+      async function openCreatePairModal() {
+        if (!window.SheetsSync) return showToast('sheets-sync.js가 로드되지 않았습니다.', 'error');
+        if (!state.conn.gasUrl) {
+          showToast('먼저 [🔑 GAS·AI 설정]에서 GAS URL을 입력해 주세요.', 'warn');
+          $('openConnModalBtn').click();
+          return;
+        }
+        $('newPairTitleInput').value = buildSuggestedPairTitle();
+        $('seedCurrentRowsChk').checked = true;
+        updateCreatePairPreview();
+        $('createPairModal').classList.remove('hidden');
+
+        // 최신 다음 순번(nextPairNo)을 GAS에서 조용히 동기화
+        const pingRes = await window.SheetsSync.ping(getSyncContext(), { silent: true });
+        if (pingRes && pingRes.ok) updateCreatePairPreview();
+      }
+
+      function updateCurrentLinkBanner() {
+        const bar = $('currentLinkInfoBar');
+        const txt = $('currentLinkInfoText');
+        if (!bar || !txt || !window.SheetsSync) return;
+        const st = window.SheetsSync.getState();
+        if (st.sheetIdA) {
+          bar.classList.remove('hidden');
+          txt.textContent = `A형(입력): [${st.nameA}]  ↔  B형(결과): [${st.nameB || '자동 생성'}]${st.lastSyncedAt ? ` · 마지막 저장: ${st.lastSyncedAt}` : ''}`;
+        } else {
+          bar.classList.add('hidden');
+        }
+      }
+
+      async function fetchAndRenderSheetList() {
+        if (!window.SheetsSync) return;
+        const statusEl = $('loadSheetStatusMsg');
+        const pairsEl = $('matchedPairsList');
+        const schemaEl = $('allSheetsSchemaList');
+        const selA = $('manualSelectA');
+        const selB = $('manualSelectB');
+
+        updateCurrentLinkBanner();
+        statusEl.classList.remove('hidden');
+        statusEl.textContent = '☁️ 구글시트 목록과 양식을 분석하고 있습니다...';
+        pairsEl.innerHTML = '';
+        schemaEl.innerHTML = '';
+
+        const res = await window.SheetsSync.listSheets(getSyncContext());
+        if (!res || !res.ok) {
+          statusEl.textContent = `⚠️ 목록 조회 실패: ${(res && res.error) || 'GAS 설정을 확인해 주세요.'}`;
+          return;
+        }
+
+        statusEl.classList.add('hidden');
+        $('spreadsheetNameHint').textContent = res.spreadsheetName ? `파일: ${res.spreadsheetName} (다음 순번: ${res.nextPairNo}번)` : '';
+
+        const pairs = Array.isArray(res.pairs) ? res.pairs : [];
+        const sheets = Array.isArray(res.sheets) ? res.sheets : [];
+        const linkedIdA = window.SheetsSync.getState().sheetIdA;
+
+        // 1) 자동 매칭된 페어 목록
+        if (!pairs.length) {
+          pairsEl.innerHTML = '<div class="p-3 rounded-xl bg-slate-50 border border-dashed border-slate-300 text-slate-500">자동 매칭된 평가 페어가 아직 없습니다. 아래 [2. 자유 시트 연결] 또는 [➕ 새 평가 시트]를 이용해 보세요.</div>';
+        } else {
+          pairsEl.innerHTML = pairs.map((p) => {
+            const isCurrent = linkedIdA && Number(p.sheetIdA) === Number(linkedIdA);
+            const pairTag = p.pairNo ? `<span class="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 font-extrabold">${p.pairNo}번</span>` : '';
+            const curTag = isCurrent ? '<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-extrabold">연동 중</span>' : '';
+            return `<div class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl border ${isCurrent ? 'border-emerald-300 bg-emerald-50/40' : 'border-slate-200 bg-white'}">
+              <div class="space-y-0.5 min-w-0">
+                <div class="flex flex-wrap items-center gap-1.5 font-extrabold text-slate-900">
+                  ${pairTag}<span>${escapeHtml(p.title || p.nameA || '평가')}</span>${curTag}
+                </div>
+                <div class="text-[11px] text-slate-500 truncate">
+                  A: ${escapeHtml(p.nameA || '없음')} · B: ${escapeHtml(p.nameB || '자동 생성')} · 학생 ${p.rowCount || 0}명${p.updatedAt ? ` · ${escapeHtml(p.updatedAt)}` : ''}
+                </div>
+              </div>
+              <button type="button" data-sheet-a="${p.sheetIdA || ''}" data-sheet-b="${p.sheetIdB || ''}" ${!p.sheetIdA ? 'disabled' : ''} class="btn-load-pair shrink-0 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white font-extrabold">📂 불러오기</button>
+            </div>`;
+          }).join('');
+        }
+
+        // 2) 자유 매칭 드롭다운 (양식이 맞는 A형/B형만 필터링)
+        const aSheets = sheets.filter((s) => s.kind === 'A');
+        const bSheets = sheets.filter((s) => s.kind === 'B');
+        selA.innerHTML = aSheets.length
+          ? aSheets.map((s) => `<option value="${s.sheetId}">${escapeHtml(s.name)} (${s.rowCount}명 · ${escapeHtml(s.inferredMode)})</option>`).join('')
+          : '<option value="">양식에 맞는 A형(입력 표) 시트가 없습니다</option>';
+        selB.innerHTML = `<option value="">자동 생성 (짝 결과 시트 새로 만들기)</option>` +
+          bSheets.map((s) => `<option value="${s.sheetId}">${escapeHtml(s.name)} (${s.rowCount}명)</option>`).join('');
+
+        // 3) 전체 탭 양식 판별 목록
+        schemaEl.innerHTML = sheets.length
+          ? sheets.map((s) => {
+              const badgeCls = s.kind === 'A' ? 'bg-indigo-100 text-indigo-800'
+                : s.kind === 'B' ? 'bg-emerald-100 text-emerald-800'
+                : 'bg-slate-100 text-slate-500';
+              return `<div class="flex items-center justify-between gap-2 px-3 py-2">
+                <div class="truncate">
+                  <span class="font-bold text-slate-800">${escapeHtml(s.name)}</span>
+                  <span class="text-[10px] text-slate-400 ml-1.5">${s.rowCount}행</span>
+                </div>
+                <span class="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-extrabold ${badgeCls}">${escapeHtml(s.kindLabel)}</span>
+              </div>`;
+            }).join('')
+          : '<div class="p-3 text-slate-500">표시할 시트가 없습니다.</div>';
+      }
+
+      function openLoadSheetModal() {
+        if (!window.SheetsSync) return showToast('sheets-sync.js가 로드되지 않았습니다.', 'error');
+        if (!state.conn.gasUrl) {
+          showToast('먼저 [🔑 GAS·AI 설정]에서 GAS URL을 입력해 주세요.', 'warn');
+          $('openConnModalBtn').click();
+          return;
+        }
+        $('loadSheetModal').classList.remove('hidden');
+        fetchAndRenderSheetList();
       }
 
       function bindEvents() {
         $('switchTab1Btn').addEventListener('click', () => switchView('tab1'));
         $('switchTab2Btn').addEventListener('click', () => switchView('tab2'));
+        $('openLoadSheetModalBtn').addEventListener('click', openLoadSheetModal);
+        $('closeLoadSheetModalBtn').addEventListener('click', () => $('loadSheetModal').classList.add('hidden'));
+        $('refreshSheetListBtn').addEventListener('click', fetchAndRenderSheetList);
+        $('detachSheetBtn').addEventListener('click', () => {
+          if (window.SheetsSync) {
+            window.SheetsSync.detachToLocal(getSyncContext());
+            updateCurrentLinkBanner();
+          }
+        });
+        $('matchedPairsList').addEventListener('click', async (e) => {
+          const btn = e.target.closest('.btn-load-pair');
+          if (!btn || !window.SheetsSync) return;
+          const sheetIdA = Number(btn.dataset.sheetA);
+          const sheetIdB = btn.dataset.sheetB ? Number(btn.dataset.sheetB) : null;
+          if (!sheetIdA) return;
+          const res = await window.SheetsSync.loadPair(getSyncContext(), { sheetIdA, sheetIdB, autoCreateB: true });
+          if (res && res.ok) $('loadSheetModal').classList.add('hidden');
+        });
+        $('applyManualPairBtn').addEventListener('click', async () => {
+          if (!window.SheetsSync) return;
+          const sheetIdA = Number($('manualSelectA').value);
+          const sheetIdB = $('manualSelectB').value ? Number($('manualSelectB').value) : null;
+          if (!sheetIdA) return showToast('불러올 A형(입력 표) 시트를 선택해 주세요.', 'warn');
+          const res = await window.SheetsSync.loadPair(getSyncContext(), { sheetIdA, sheetIdB, autoCreateB: !sheetIdB });
+          if (res && res.ok) $('loadSheetModal').classList.add('hidden');
+        });
+
+        $('openCreatePairModalBtn').addEventListener('click', openCreatePairModal);
+        $('closeCreatePairModalBtn').addEventListener('click', () => $('createPairModal').classList.add('hidden'));
+        $('cancelCreatePairBtn').addEventListener('click', () => $('createPairModal').classList.add('hidden'));
+        $('newPairTitleInput').addEventListener('input', updateCreatePairPreview);
+        $('confirmCreatePairBtn').addEventListener('click', async () => {
+          if (!window.SheetsSync) return;
+          const title = $('newPairTitleInput').value.trim() || buildSuggestedPairTitle();
+          const seedCurrentRows = $('seedCurrentRowsChk').checked;
+          const res = await window.SheetsSync.createPair(getSyncContext(), { title, seedCurrentRows });
+          if (res && res.ok) $('createPairModal').classList.add('hidden');
+        });
+
+        $('saveSheetNowBtn').addEventListener('click', () => {
+          if (!window.SheetsSync) return showToast('sheets-sync.js가 로드되지 않았습니다.', 'error');
+          window.SheetsSync.saveNow(getSyncContext(), { silent: false });
+        });
+
         $('openConnModalBtn').addEventListener('click', () => {
           $('connGasUrlInput').value = state.conn.gasUrl || '';
           $('connTokenInput').value = state.conn.token || '';
           $('connModal').classList.remove('hidden');
         });
         $('closeConnModalBtn').addEventListener('click', () => $('connModal').classList.add('hidden'));
-        $('saveConnBtn').addEventListener('click', () => {
+        $('testConnBtn').addEventListener('click', async () => {
+          state.conn.gasUrl = $('connGasUrlInput').value.trim();
+          state.conn.token = $('connTokenInput').value.trim();
+          saveLocal();
+          if (window.SheetsSync) await window.SheetsSync.ping(getSyncContext(), { silent: false });
+        });
+        $('saveConnBtn').addEventListener('click', async () => {
           state.conn.gasUrl = $('connGasUrlInput').value.trim();
           state.conn.token = $('connTokenInput').value.trim();
           saveLocal();
           $('connModal').classList.add('hidden');
-          showToast('GAS 연결 설정을 저장했습니다.', 'success');
+          if (window.SheetsSync && state.conn.gasUrl) {
+            await window.SheetsSync.ping(getSyncContext(), { silent: false });
+          } else {
+            showToast('GAS 연결 설정을 저장했습니다.', 'success');
+          }
         });
 
         document.querySelectorAll('.mode-btn').forEach((btn) => {
@@ -954,6 +1387,7 @@
             state.ws.meta.mode = btn.dataset.mode;
             renderHeaderAndMeta();
             renderTab1();
+            markDirtyAndScheduleSync(false);
           });
         });
 
@@ -961,26 +1395,27 @@
           if (guardLocked('학년 변경')) return renderHeaderAndMeta();
           state.ws.meta.grade = Number(e.target.value) || 3;
           renderHeaderAndMeta();
+          markDirtyAndScheduleSync(false);
         });
 
         $('subjectSelect').addEventListener('change', (e) => {
           if (guardLocked('과목 변경')) return renderHeaderAndMeta();
           state.ws.meta.subject = e.target.value;
-          saveLocal();
+          markDirtyAndScheduleSync(false);
         });
 
         $('densitySelect').addEventListener('change', (e) => {
           state.ws.meta.narrativeDensity = e.target.value;
           revalidateAllTab2Rows(true);
           if (state.activeTab === 'tab2') renderTab2();
-          else saveLocal();
+          markDirtyAndScheduleSync(false);
         });
 
         $('addSampleRowsBtn').addEventListener('click', addSampleRows);
         $('lockToggleBtn').addEventListener('click', () => {
           state.ws.locked = !state.ws.locked;
           renderHeaderAndMeta();
-          saveLocal();
+          markDirtyAndScheduleSync(true);
           showToast(state.ws.locked ? '🔒 평가를 잠금 상태로 전환했습니다.' : '🔓 평가 잠금을 해제했습니다.', 'info');
         });
         $('addStudentRowBtn').addEventListener('click', () => {
@@ -994,6 +1429,7 @@
             '종합관찰메모': ''
           });
           renderTab1();
+          markDirtyAndScheduleSync(false);
         });
         $('toggleGeneralMemoColChk').addEventListener('change', (e) => {
           state.showGeneralMemoCol = e.target.checked;
@@ -1013,6 +1449,7 @@
           $('newItemInput').value = '';
           renderHeaderAndMeta();
           renderTab1();
+          markDirtyAndScheduleSync(false);
         });
 
         $('itemsChipList').addEventListener('click', (e) => {
@@ -1021,6 +1458,7 @@
           state.ws.meta.items = (state.ws.meta.items || []).filter((it) => it.id !== delId);
           renderHeaderAndMeta();
           renderTab1();
+          markDirtyAndScheduleSync(false);
         });
 
         $('tab1Tbody').addEventListener('keydown', (e) => {
@@ -1043,13 +1481,13 @@
           const inp = e.target.closest('.t1-inp');
           if (inp) {
             const row = state.ws.tab1Rows.find((r) => r._id === inp.dataset.rowId);
-            if (row) { row[inp.dataset.field] = inp.value; saveLocal(); }
+            if (row) { row[inp.dataset.field] = inp.value; markDirtyAndScheduleSync(false); }
             return;
           }
           const memoInp = e.target.closest('.t1-memo');
           if (memoInp) {
             const row = state.ws.tab1Rows.find((r) => r._id === memoInp.dataset.rowId);
-            if (row) { setItemMemo(row, memoInp.dataset.memoItem, memoInp.value); saveLocal(); }
+            if (row) { setItemMemo(row, memoInp.dataset.memoItem, memoInp.value); markDirtyAndScheduleSync(false); }
           }
         });
 
@@ -1066,13 +1504,13 @@
           const inp = e.target.closest('.t1-inp');
           if (inp) {
             const row = state.ws.tab1Rows.find((r) => r._id === inp.dataset.rowId);
-            if (row) { row[inp.dataset.field] = inp.value; saveLocal(); }
+            if (row) { row[inp.dataset.field] = inp.value; markDirtyAndScheduleSync(false); }
             return;
           }
           const memoInp = e.target.closest('.t1-memo');
           if (memoInp) {
             const row = state.ws.tab1Rows.find((r) => r._id === memoInp.dataset.rowId);
-            if (row) { setItemMemo(row, memoInp.dataset.memoItem, memoInp.value); saveLocal(); }
+            if (row) { setItemMemo(row, memoInp.dataset.memoItem, memoInp.value); markDirtyAndScheduleSync(false); }
           }
         });
 
@@ -1093,6 +1531,7 @@
             }
           });
           renderTab2();
+          markDirtyAndScheduleSync(false);
         });
 
         $('tab2Tbody').addEventListener('dblclick', (e) => {
@@ -1124,6 +1563,7 @@
             state.inlineEditId = null;
             revalidateAllTab2Rows(true);
             renderTab2();
+            markDirtyAndScheduleSync(false);
             return;
           }
           if (window.PhaseH) {
@@ -1148,6 +1588,7 @@
               r2['최종 수정일시'] = nowKst();
               revalidateAllTab2Rows(true);
               renderTab2();
+              markDirtyAndScheduleSync(false);
             }
             return;
           }
@@ -1159,6 +1600,7 @@
               r2['최종 출력본(교사 수정)'] = '';
               r2._guardDetail = null;
               renderTab2();
+              markDirtyAndScheduleSync(false);
             }
           }
         });
@@ -1188,6 +1630,18 @@
       bindEvents();
       renderHeaderAndMeta();
       switchView('tab1');
+      if (window.SheetsSync) {
+        window.SheetsSync.refreshBadgeFromState();
+        if (state.conn.gasUrl) {
+          window.SheetsSync.ping(getSyncContext(), { silent: true });
+        }
+      }
+      window.addEventListener('beforeunload', (e) => {
+        if (window.SheetsSync && window.SheetsSync.hasUnsavedChanges()) {
+          e.preventDefault();
+          e.returnValue = '';
+        }
+      });
     })();
   </script>
 </body>
