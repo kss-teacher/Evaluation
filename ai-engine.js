@@ -67,6 +67,24 @@
     return String(row[legacyKey] == null ? '' : row[legacyKey]);
   }
 
+  function isNonEvalMetaName(name) {
+    const s = String(name == null ? '' : name).trim();
+    if (!s) return true;
+    return ['번호', '이름', '학년', '반', '개별고정활동', '종합관찰메모'].includes(s) ||
+      /_메모$/.test(s) || /^메모\(/.test(s);
+  }
+
+  function getCleanSubjectItems(meta) {
+    const raw = (meta && Array.isArray(meta.items)) ? meta.items : [];
+    const seen = new Set();
+    return raw.filter((it) => {
+      const n = String((it && it.name) || '').trim();
+      if (!n || isNonEvalMetaName(n) || seen.has(n)) return false;
+      seen.add(n);
+      return true;
+    });
+  }
+
   function defaultCollectStudentMemos(ws, r1) {
     const m = (ws && ws.meta) || {};
     const out = [];
@@ -97,10 +115,14 @@
     const m = (ws && ws.meta) || {};
     if (!r1) return '';
     if (m.mode === 'subject') {
-      const parts = (m.items || []).map((it) => {
+      const cleanItems = getCleanSubjectItems(m);
+      const parts = cleanItems.map((it) => {
         const memo = defaultGetItemMemo(r1, it.name).trim();
         return `${it.name}:${r1[it.name] || '미입력'}${memo ? `(${memo})` : ''}`;
       });
+      if (String(r1['개별고정활동'] || '').trim() && r1['개별고정활동'] !== '(자동 배정)') {
+        parts.push(`활동:${String(r1['개별고정활동']).trim()}`);
+      }
       if (String(r1['종합관찰메모'] || '').trim()) {
         parts.push(`종합:${String(r1['종합관찰메모']).trim()}`);
       }
@@ -225,6 +247,7 @@
 
     const memos = collectMemos(ws, r1);
     const bp = spec && spec.blueprint ? spec.blueprint : null;
+    const cleanItems = getCleanSubjectItems(m);
     const modeGuide = MODE_LENGTH_GUIDES[m.mode] || MODE_LENGTH_GUIDES.subject;
     const maxChars = m.mode === 'subject'
       ? (bp ? bp.maxChars : 135)
@@ -234,7 +257,7 @@
     let memoMissing = false;
     let missingMemoTexts = [];
     if (memos.length) {
-      const itemNames = (m.items || []).map((x) => x.name);
+      const itemNames = cleanItems.map((x) => x.name);
       const kws = extractMemoKeywords(memos, itemNames);
       if (kws.length && !kws.some((kw) => t.includes(kw) || (kw.length >= 3 && t.includes(kw.slice(0, 2))))) {
         memoMissing = true;
@@ -260,8 +283,8 @@
     }
 
     let sourceCopyHigh = false;
-    if (m.mode === 'subject' && (m.items || []).length) {
-      const srcTokens = (m.items || []).map((x) => x.name).join(' ').replace(/[^가-힣\s]/g, '').split(/\s+/).filter((w) => w.length >= 2);
+    if (m.mode === 'subject' && cleanItems.length) {
+      const srcTokens = cleanItems.map((x) => x.name).join(' ').replace(/[^가-힣\s]/g, '').split(/\s+/).filter((w) => w.length >= 2);
       if (srcTokens.length >= 6) {
         const uniq = Array.from(new Set(srcTokens));
         const hitCnt = uniq.filter((w) => t.includes(w)).length;
@@ -286,7 +309,7 @@
 
     // [C] 낙인 표현 및 성취 불일치
     STIGMA_WORDS.forEach((w) => { if (t.includes(w)) errors.push(`[C] 낙인 표현 '${w}'`); });
-    if (m.mode === 'subject' && r1 && (m.items || []).length && (m.items || []).every((it) => r1[it.name] === '상') && /노력이 필요/.test(t)) {
+    if (m.mode === 'subject' && r1 && cleanItems.length && cleanItems.every((it) => r1[it.name] === '상') && /노력이 필요/.test(t)) {
       warnings.push("[C] 전체 '상'인데 '노력이 필요' 혼입");
     }
 
@@ -418,8 +441,9 @@
     const mode = m.mode || 'subject';
     const memos = collectMemos(ws, r1);
     const totalMemoChars = memos.reduce((acc, x) => acc + x.text.length, 0);
+    const cleanItems = getCleanSubjectItems(m);
     const bp = mode === 'subject'
-      ? computeSentenceBlueprint((m.items || []).length, totalMemoChars, m.narrativeDensity || 'standard')
+      ? computeSentenceBlueprint(cleanItems.length, totalMemoChars, m.narrativeDensity || 'standard')
       : null;
     const acts = mode === 'subject' ? assignActivitiesForStudent(m, r1, idx) : [];
     const modeGuide = MODE_LENGTH_GUIDES[mode] || MODE_LENGTH_GUIDES.subject;
@@ -545,6 +569,7 @@
 
     const myEpoch = state.workspaceEpoch;
     const usedEndings = [];
+    const cleanItems = getCleanSubjectItems(state.ws.meta);
     let successCount = 0;
 
     try {
@@ -576,7 +601,7 @@
                 grade: state.ws.meta.grade,
                 subject: state.ws.meta.subject,
                 memos: collectMemos(state.ws, r1),
-                level: (state.ws.meta.items || [])[0] ? r1[(state.ws.meta.items || [])[0].name] : ''
+                level: cleanItems[0] ? r1[cleanItems[0].name] : ''
               })
             : extracted;
 
