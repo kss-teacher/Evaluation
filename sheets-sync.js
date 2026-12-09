@@ -170,13 +170,16 @@
     const mode = (meta && meta.mode) || 'subject';
     const cols = ['번호', '이름'];
     if (mode === 'subject') {
-      const nonItemSet = new Set(['번호', '이름', '학년', '반', '개별고정활동', '종합관찰메모']);
+      const nonItemSet = new Set([
+        '번호', '이름', '학년', '반', '개별고정활동', '종합관찰메모',
+        '최종동기화', '최종동기화일시', '최종 수정일시', '동기화일시'
+      ]);
       const rawItems = (meta && Array.isArray(meta.items) && meta.items.length)
         ? meta.items
         : [{ name: '듣기·말하기' }, { name: '읽기·쓰기' }];
       const items = rawItems.filter((it) => {
         const n = String((it && it.name) || '').trim();
-        return n && !nonItemSet.has(n) && !/_메모$/.test(n) && !/^메모\(/.test(n);
+        return n && !nonItemSet.has(n) && !/동기화/.test(n) && !/_메모$/.test(n) && !/^메모\(/.test(n);
       });
       const safeItems = items.length ? items : [{ name: '듣기·말하기' }, { name: '읽기·쓰기' }];
       safeItems.forEach((it) => {
@@ -265,6 +268,7 @@
     const prevMeta = ws.meta || {};
     const nonItemSet = new Set([
       '번호', '이름', '학년', '반', '개별고정활동', '종합관찰메모',
+      '최종동기화', '최종동기화일시', '최종 수정일시', '동기화일시',
       '자율·자치 활동', '자율·자치 참여도', '자율·자치 역할·메모', '동아리명',
       '진로 흥미·특기', '진로 활동', '진로 역할·메모',
       '구체적 행동 사례', '성장·변화 유형', '성장·변화 메모'
@@ -284,7 +288,7 @@
           };
         })
         .filter((it) => {
-          if (!it.name || nonItemSet.has(it.name)) return false;
+          if (!it.name || nonItemSet.has(it.name) || /동기화/.test(it.name)) return false;
           if (/_메모$/.test(it.name) || /^메모\(/.test(it.name)) return false;
           if (seen.has(it.name)) return false;
           seen.add(it.name);
