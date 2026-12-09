@@ -21,7 +21,7 @@
     <div class="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-3">
       <div>
         <h1 class="text-base sm:text-lg font-extrabold text-slate-900">초등 수행평가·창체·행발 올인원 AI 워크스페이스</h1>
-        <p class="text-[11px] text-slate-500">2022 개정 교육과정 · 규칙(`writing-rules.js`) · 교정(`repair-engine.js`) · 양방향 시트(`sheets-sync.js`)</p>
+        <p class="text-[11px] text-slate-500">2022 개정 교육과정 · 규칙(writing-rules.js) · 교정(repair-engine.js) · 양방향 시트(sheets-sync.js)</p>
       </div>
       <div class="flex flex-wrap items-center gap-2 text-xs">
         <span id="syncStatusBadge" class="px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 font-bold">로컬 준비</span>
@@ -101,6 +101,7 @@
           <button type="button" id="genSelectedAiBtn" class="px-3 py-1.5 rounded-xl font-extrabold bg-indigo-600 hover:bg-indigo-700 text-white">✨ 선택 학생 AI 생성</button>
           <button type="button" id="revalidateAllBtn" class="px-2.5 py-1.5 rounded-xl font-bold border border-slate-300 bg-white hover:bg-slate-50 text-slate-700">🛡️ 6중 재검증</button>
           <button type="button" id="autoRepairAllBtn" class="px-3 py-1.5 rounded-xl font-extrabold bg-amber-500 hover:bg-amber-600 text-white shadow-sm">🛠️ 보완·위반 자동 교정</button>
+          <button type="button" id="abortAiGenBtn" class="hidden px-3 py-1.5 rounded-xl font-extrabold bg-rose-600 hover:bg-rose-700 text-white shadow-sm">⏹️ AI 작업 중단</button>
           <button type="button" id="clearSelectedResultsBtn" class="px-2.5 py-1.5 rounded-xl font-bold border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700">🧹 선택 지우기</button>
         </div>
         <div class="flex items-center gap-2 text-xs">
@@ -1079,11 +1080,15 @@
 
       async function runBatchGeneration(selectedOnly = true) {
         if (guardLocked('AI 생성')) return;
+        if (state.isGeneratingAi) return showToast('이미 AI 작업이 진행 중입니다.', 'warn');
         const targets = (state.ws.tab1Rows || []).filter((r) => !selectedOnly || r._checked);
         if (!targets.length) return showToast('대상 학생을 선택해 주세요.', 'warn');
         if (!state.conn.gasUrl) return showToast('먼저 [🔑 GAS·AI 설정]에서 GAS URL을 입력해 주세요.', 'warn');
 
         state.isGeneratingAi = true;
+        state.abortAiRequested = false;
+        const abortBtn = $('abortAiGenBtn');
+        if (abortBtn) abortBtn.classList.remove('hidden');
         const myEpoch = state.workspaceEpoch;
         const usedEndings = [];
         let successCount = 0;
@@ -1127,9 +1132,16 @@
           revalidateAllTab2Rows(true);
           renderTab2();
           markDirtyAndScheduleSync(true);
-          showToast(`AI 생성 완료 (${successCount}/${targets.length}명 반영)`, 'success');
+          showToast(
+            state.abortAiRequested
+              ? `AI 작업을 중단했습니다. (${successCount}/${targets.length}명 반영)`
+              : `AI 생성 완료 (${successCount}/${targets.length}명 반영)`,
+            state.abortAiRequested ? 'warn' : 'success'
+          );
         } finally {
           state.isGeneratingAi = false;
+          state.abortAiRequested = false;
+          if (abortBtn) abortBtn.classList.add('hidden');
         }
       }
 
@@ -1426,6 +1438,9 @@
             _checked: true,
             '번호': nextNo,
             '이름': '',
+            '자율·자치 참여도': CREATIVE_DEFAULTS.autonomyLevels[0] || '적극 참여',
+            '동아리명': state.ws.meta.clubName || CREATIVE_DEFAULTS.clubName,
+            '성장·변화 유형': CREATIVE_DEFAULTS.growthTypes[0] || '없음',
             '종합관찰메모': ''
           });
           renderTab1();
@@ -1515,6 +1530,10 @@
         });
 
         $('genSelectedAiBtn').addEventListener('click', () => runBatchGeneration(true));
+        $('abortAiGenBtn').addEventListener('click', () => {
+          state.abortAiRequested = true;
+          showToast('⏹️ 현재 학생 처리 후 AI 작업을 중단합니다...', 'warn');
+        });
         $('revalidateAllBtn').addEventListener('click', () => { revalidateAllTab2Rows(false); showToast('6중 재검증을 완료했습니다.', 'info'); });
         $('autoRepairAllBtn').addEventListener('click', () => {
           if (!window.PhaseH) return showToast('repair-engine.js 연결을 확인해 주세요.', 'error');
