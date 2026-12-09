@@ -578,81 +578,6 @@
         $('progressBar').style.width = `${pct}%`;
       }
 
-      async function callGeminiDirect(apiKey, payload = {}) {
-        const models = ['gemini-flash-lite-latest', 'gemini-3.5-flash-lite', 'gemini-flash-latest'];
-        const body = {
-          contents: [{ role: 'user', parts: [{ text: String(payload.prompt || '') }] }],
-          generationConfig: {
-            temperature: typeof payload.temperature === 'number' ? payload.temperature : 0.45
-          }
-        };
-        if (payload.systemInstruction) {
-          body.systemInstruction = { parts: [{ text: String(payload.systemInstruction) }] };
-        }
-        if (payload.responseMimeType) {
-          body.generationConfig.responseMimeType = String(payload.responseMimeType);
-        }
-        let lastErr = '';
-        for (const model of models) {
-          try {
-            const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-            const res = await fetch(endpoint, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(body)
-            });
-            const data = await res.json();
-            if (res.ok) {
-              const outText = data && data.candidates && data.candidates[0] &&
-                data.candidates[0].content && data.candidates[0].content.parts &&
-                data.candidates[0].content.parts[0] && data.candidates[0].content.parts[0].text;
-              if (outText) return { ok: true, text: String(outText).trim(), model };
-            }
-            lastErr = (data && data.error && data.error.message) ? data.error.message : `HTTP ${res.status}`;
-            if (res.status !== 404 && res.status !== 429 && res.status !== 503) break;
-          } catch (err) {
-            lastErr = err && err.message ? err.message : String(err);
-          }
-        }
-        return { ok: false, error: lastErr || 'Gemini 직접 호출 실패' };
-      }
-
-      async function callGasApi(action, payload = {}) {
-        const url = String((state.conn && state.conn.gasUrl) || '').trim();
-        const clientApiKey = String((state.conn && state.conn.apiKey) || '').trim();
-        const finalPayload = { ...(payload || {}) };
-
-        if ((action === 'callGemini' || action === 'ping') && clientApiKey && !finalPayload.apiKey) {
-          finalPayload.apiKey = clientApiKey;
-        }
-        if (action === 'callGemini' && !url && clientApiKey) {
-          return await callGeminiDirect(clientApiKey, finalPayload);
-        }
-        if (!url) return { ok: false, error: 'GAS 웹앱 URL이 설정되지 않았습니다.' };
-
-        try {
-          const res = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify({
-              action,
-              token: String((state.conn && state.conn.token) || '').trim(),
-              payload: finalPayload
-            })
-          });
-          const text = await res.text();
-          let data = null;
-          try {
-            data = JSON.parse(text);
-          } catch (_) {
-            return { ok: false, error: `GAS 응답 JSON 파싱 실패 (HTTP ${res.status}): ${text.slice(0, 120)}` };
-          }
-          return data || { ok: false, error: 'GAS 응답이 비어 있습니다.' };
-        } catch (err) {
-          return { ok: false, error: err && err.message ? err.message : String(err) };
-        }
-      }
-
       function getItemMemo(row, itemName) {
         if (!row || !itemName) return '';
         const newKey = `${itemName}_메모`;
@@ -665,42 +590,12 @@
 
       function setItemMemo(row, itemName, value) {
         if (!row || !itemName) return;
-        row[`${itemName}_메모`] = String(value == null ? '' : value);
+        const newKey = `${itemName}_메모`;
+        row[newKey] = value == null ? '' : String(value);
         const legacyKey = `메모(${itemName})`;
         if (Object.prototype.hasOwnProperty.call(row, legacyKey)) {
           delete row[legacyKey];
         }
-      }
-
-      function normalizeLevelVal(v) {
-        const s = String(v || '').trim();
-        if (s === '하') return '성장';
-        return s;
-      }
-
-      function buildRowInputSummary(ws, r1) {
-        const m = (ws && ws.meta) || {};
-        if (!r1) return '';
-        if (m.mode === 'subject') {
-          const parts = (m.items || []).map((it) => {
-            const memo = getItemMemo(r1, it.name).trim();
-            return `${it.name}:${r1[it.name] || '미입력'}${memo ? `(${memo})` : ''}`;
-          });
-          if (String(r1['개별고정활동'] || '').trim() && r1['개별고정활동'] !== '(자동 배정)') {
-            parts.push(`활동:${String(r1['개별고정활동']).trim()}`);
-          }
-          if (String(r1['종합관찰메모'] || '').trim()) {
-            parts.push(`종합:${String(r1['종합관찰메모']).trim()}`);
-          }
-          return parts.join(' | ');
-        }
-        if (m.mode === 'creative_auto_club') {
-          return `자율[${r1['자율·자치 활동'] || '-'}/${r1['자율·자치 참여도'] || '-'}${r1['자율·자치 역할·메모'] ? '/' + r1['자율·자치 역할·메모'] : ''}] · 동아리[${r1['동아리명'] || m.clubName || '-'}]`;
-        }
-        if (m.mode === 'creative_career') {
-          return `흥미[${r1['진로 흥미·특기'] || '-'}] · 활동[${r1['진로 활동'] || '-'}${r1['진로 역할·메모'] ? '/' + r1['진로 역할·메모'] : ''}]`;
-        }
-        return `사례[${r1['구체적 행동 사례'] || '-'}] · 성장[${r1['성장·변화 유형'] || '없음'} ${r1['성장·변화 메모'] || ''}]`;
       }
 
       function collectStudentMemos(ws, r1) {
@@ -729,491 +624,542 @@
         return out;
       }
 
+      function buildRowInputSummary(ws, r1) {
+        if (window.AiEngine && typeof window.AiEngine.buildRowInputSummary === 'function') {
+          return window.AiEngine.buildRowInputSummary(ws, r1);
+        }
+        const m = (ws && ws.meta) || {};
+        if (!r1) return '';
+        if (m.mode === 'subject') {
+          const parts = sanitizeEvalItemsList(m.items).map((it) => {
+            const memo = getItemMemo(r1, it.name).trim();
+            return `${it.name}:${r1[it.name] || '미입력'}${memo ? `(${memo})` : ''}`;
+          });
+          if (String(r1['종합관찰메모'] || '').trim()) parts.push(`종합:${String(r1['종합관찰메모']).trim()}`);
+          return parts.join(' | ');
+        }
+        if (m.mode === 'creative_auto_club') {
+          return `자율[${r1['자율·자치 활동'] || '-'}/${r1['자율·자치 참여도'] || '-'}${r1['자율·자치 역할·메모'] ? '/' + r1['자율·자치 역할·메모'] : ''}] · 동아리[${r1['동아리명'] || m.clubName || '-'}]`;
+        }
+        if (m.mode === 'creative_career') {
+          return `흥미[${r1['진로 흥미·특기'] || '-'}] · 활동[${r1['진로 활동'] || '-'}${r1['진로 역할·메모'] ? '/' + r1['진로 역할·메모'] : ''}]`;
+        }
+        return `사례[${r1['구체적 행동 사례'] || '-'}] · 성장[${r1['성장·변화 유형'] || '없음'} ${r1['성장·변화 메모'] || ''}]`;
+      }
+
       function syncTab2RowsFromTab1() {
         const ws = state.ws;
-        const prevMap = new Map();
-        (ws.tab2Rows || []).forEach((r2) => {
-          if (r2 && r2._id) prevMap.set(r2._id, r2);
-        });
+        const prevMap = new Map((ws.tab2Rows || []).map((r) => [r._id, r]));
         ws.tab2Rows = (ws.tab1Rows || []).map((r1, idx) => {
+          const no = r1['번호'] !== undefined && r1['번호'] !== '' ? r1['번호'] : idx + 1;
+          r1['번호'] = no;
           const prev = prevMap.get(r1._id) || {};
+          const summary = buildRowInputSummary(ws, r1);
           const aiTxt = String(prev['AI 중간 결과값'] || '');
           const finalTxt = String(prev['최종 출력본(교사 수정)'] || '');
           const disp = finalTxt || aiTxt;
           return {
             _id: r1._id,
-            '번호': r1['번호'] !== undefined && r1['번호'] !== '' ? r1['번호'] : idx + 1,
+            '번호': no,
             '이름': r1['이름'] || '',
-            '입력요약': buildRowInputSummary(ws, r1),
+            '입력요약': summary,
             'AI 중간 결과값': aiTxt,
             '최종 출력본(교사 수정)': finalTxt,
             '글자수': disp.length,
             '나이스 바이트': calcNeisBytes(disp),
-            '최종 수정일시': String(prev['최종 수정일시'] || ''),
+            '최종 수정일시': prev['최종 수정일시'] || '',
             _guardDetail: prev._guardDetail || null
           };
         });
       }
 
-      function getAiContext() {
-        return {
-          state,
-          callGasApi,
-          syncTab2RowsFromTab1,
-          collectStudentMemos,
-          buildRowInputSummary,
-          renderTab2,
-          markDirtyAndScheduleSync,
-          showToast,
-          setProgress,
-          guardLocked,
-          nowKst
-        };
-      }
-
       function revalidateAllTab2Rows(silent = false) {
         if (window.AiEngine && typeof window.AiEngine.revalidateAllTab2Rows === 'function') {
-          window.AiEngine.revalidateAllTab2Rows(getAiContext(), silent);
+          window.AiEngine.revalidateAllTab2Rows({
+            state,
+            activeTab: state.activeTab,
+            syncTab2RowsFromTab1,
+            collectStudentMemos,
+            buildRowInputSummary,
+            renderTab2
+          }, silent);
+        }
+      }
+
+      function renderHeaderAndMeta() {
+        const m = state.ws.meta;
+        document.querySelectorAll('.mode-btn').forEach((btn) => {
+          const active = btn.dataset.mode === m.mode;
+          btn.className = `mode-btn px-3 py-1.5 rounded-xl text-xs transition ${
+            active ? 'font-extrabold bg-indigo-600 text-white shadow-sm' : 'font-bold bg-slate-100 text-slate-700 hover:bg-slate-200'
+          }`;
+        });
+
+        const lockBtn = $('lockToggleBtn');
+        if (lockBtn) {
+          lockBtn.textContent = state.ws.locked ? '🔒 평가 잠금됨' : '🔓 평가 잠금';
+          lockBtn.className = state.ws.locked
+            ? 'px-2.5 py-1.5 rounded-xl text-xs font-extrabold bg-rose-100 text-rose-800 border border-rose-300'
+            : 'px-2.5 py-1.5 rounded-xl text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100';
+        }
+
+        const isSubject = m.mode === 'subject';
+        if ($('subjectConfigBar')) $('subjectConfigBar').classList.toggle('hidden', !isSubject);
+        if ($('subjectWrap')) $('subjectWrap').classList.toggle('hidden', !isSubject);
+        if ($('gradeSelect')) $('gradeSelect').value = String(m.grade || 3);
+        if ($('densitySelect')) $('densitySelect').value = String(m.narrativeDensity || 'standard');
+
+        const wr = window.WritingRules || {};
+        const subjSel = $('subjectSelect');
+        if (subjSel && isSubject) {
+          const list = typeof wr.getSubjectsForGrade === 'function'
+            ? wr.getSubjectsForGrade(m.grade || 3)
+            : ['국어', '수학', '사회', '도덕', '과학', '체육', '음악', '미술', '영어'];
+          const chosen = list.includes(m.subject) ? m.subject : list[0];
+          m.subject = chosen;
+          subjSel.innerHTML = list.map((s) => `<option value="${escapeHtml(s)}" ${s === chosen ? 'selected' : ''}>${escapeHtml(s)}</option>`).join('');
+        }
+
+        const chipBox = $('itemsChipList');
+        if (chipBox && isSubject) {
+          const cleanItems = sanitizeEvalItemsList(m.items);
+          m.items = cleanItems;
+          chipBox.innerHTML = cleanItems.map((it, i) => `
+            <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-800 font-bold">
+              <span>${escapeHtml(it.name)}</span>
+              ${cleanItems.length > 1 ? `<button type="button" data-del-item-idx="${i}" title="항목 삭제" class="del-item-chip-btn text-indigo-500 hover:text-rose-600 font-extrabold">×</button>` : ''}
+            </span>
+          `).join('');
+        }
+
+        if (window.AppFrame) {
+          if (typeof window.AppFrame.renderHeaderSheetBadge === 'function') window.AppFrame.renderHeaderSheetBadge(getFrameContext());
+          if (typeof window.AppFrame.renderDistribution === 'function') window.AppFrame.renderDistribution(getFrameContext());
+          if (typeof window.AppFrame.renderRowDensityButtons === 'function') window.AppFrame.renderRowDensityButtons(getFrameContext());
+        }
+      }
+
+      function renderTab1() {
+        const thead = $('tab1Thead');
+        const tbody = $('tab1Tbody');
+        if (!thead || !tbody) return;
+
+        const m = state.ws.meta || {};
+        const rows = state.ws.tab1Rows || [];
+        const isSubject = m.mode === 'subject';
+        const items = isSubject ? sanitizeEvalItemsList(m.items) : [];
+        if (isSubject) m.items = items;
+        const cd = CREATIVE_DEFAULTS;
+
+        const rowPadCls = state.rowDensity === 'compact' ? 'py-1.5' : state.rowDensity === 'wide' ? 'py-3.5' : 'py-2.5';
+
+        let headHtml = `<tr>
+          <th class="px-2 py-2.5 w-9 text-center sticky left-0 z-20 bg-slate-100"><input type="checkbox" id="selectAllTab1Chk" class="accent-indigo-600" /></th>
+          <th class="px-2 py-2.5 w-12 text-right sticky left-9 z-20 bg-slate-100">번호</th>
+          <th class="px-2.5 py-2.5 min-w-[132px] text-left sticky left-[84px] z-20 bg-slate-100 sticky-col-shadow border-r border-slate-200">이름</th>`;
+
+        if (isSubject) {
+          items.forEach((it) => {
+            headHtml += `<th class="px-3 py-2.5 min-w-[240px] text-left border-r border-slate-200">
+              <div class="font-extrabold text-slate-800 truncate" title="${escapeHtml(it.name)}">${escapeHtml(it.name)}</div>
+              <div class="text-[10px] font-semibold text-slate-400">${escapeHtml(it.category || '지식·이해')} · 수준 + 자동확장 메모</div>
+            </th>`;
+          });
+          headHtml += `<th class="px-2.5 py-2.5 min-w-[135px] text-left border-r border-slate-200">개별고정활동</th>`;
+        } else if (m.mode === 'creative_auto_club') {
+          headHtml += `
+            <th class="px-3 py-2.5 min-w-[170px] text-left border-r border-slate-200">자율·자치 활동</th>
+            <th class="px-2.5 py-2.5 min-w-[125px] text-left border-r border-slate-200">참여도</th>
+            <th class="px-3 py-2.5 min-w-[200px] text-left border-r border-slate-200">역할·메모</th>
+            <th class="px-3 py-2.5 min-w-[140px] text-left border-r border-slate-200">동아리명</th>`;
+        } else if (m.mode === 'creative_career') {
+          headHtml += `
+            <th class="px-3 py-2.5 min-w-[165px] text-left border-r border-slate-200">진로 흥미·특기</th>
+            <th class="px-3 py-2.5 min-w-[170px] text-left border-r border-slate-200">진로 활동</th>
+            <th class="px-3 py-2.5 min-w-[200px] text-left border-r border-slate-200">역할·메모</th>`;
         } else {
-          syncTab2RowsFromTab1();
-          if (!silent && state.activeTab === 'tab2') renderTab2();
+          headHtml += `
+            <th class="px-3 py-2.5 min-w-[210px] text-left border-r border-slate-200">구체적 행동 사례</th>
+            <th class="px-2.5 py-2.5 min-w-[135px] text-left border-r border-slate-200">성장·변화 유형</th>
+            <th class="px-3 py-2.5 min-w-[190px] text-left border-r border-slate-200">성장·변화 메모</th>`;
         }
-      }
 
-      // =====================================================================
-      // 3단계: 상단 헤더 시트명 배지 & 3색 성취도 분포 바 (frame.js 위임)
-      // =====================================================================
-      function renderHeaderSheetBadge() {
-        if (window.AppFrame && typeof window.AppFrame.renderHeaderSheetBadge === 'function') {
-          window.AppFrame.renderHeaderSheetBadge(getFrameContext());
+        if (state.showGeneralMemoCol) {
+          headHtml += `<th class="px-3 py-2.5 min-w-[220px] text-left border-r border-slate-200">
+            <div class="font-extrabold text-violet-800">종합 관찰 메모</div>
+            <div class="text-[10px] font-semibold text-violet-400">전반적 태도·장문 자유 기록</div>
+          </th>`;
         }
-      }
+        headHtml += `<th class="px-2 py-2.5 w-10 text-center">삭제</th></tr>`;
+        thead.innerHTML = headHtml;
 
-      function renderDistribution() {
+        if (!rows.length) {
+          const totalCols = isSubject ? items.length + 5 : 7;
+          tbody.innerHTML = `<tr><td colspan="${totalCols}" class="px-4 py-8 text-center text-slate-400 font-semibold">학생 행이 없습니다. 상단의 [📋 명단 일괄 붙여넣기], [+ 1명 추가], 또는 [🪄 샘플 학급 채우기]를 눌러 시작해 보세요.</td></tr>`;
+          if (window.AppFrame && typeof window.AppFrame.renderDistribution === 'function') window.AppFrame.renderDistribution(getFrameContext());
+          return;
+        }
+
+        const actPool = Array.isArray(m.activities) ? m.activities.filter(Boolean) : [];
+        tbody.innerHTML = rows.map((r, rIdx) => {
+          const no = r['번호'] !== undefined && r['번호'] !== '' ? r['번호'] : rIdx + 1;
+          r['번호'] = no;
+          const rowBg = r._checked ? 'bg-white hover:bg-indigo-50/20' : 'bg-slate-50/60 hover:bg-slate-100/60';
+          const stickyBg = r._checked ? 'bg-white' : 'bg-slate-50';
+
+          let html = `<tr data-row-id="${escapeHtml(r._id)}" class="${rowBg} align-top transition-colors">
+            <td class="px-2 ${rowPadCls} text-center sticky left-0 z-10 ${stickyBg}"><input type="checkbox" class="t1-chk accent-indigo-600 cursor-pointer" ${r._checked ? 'checked' : ''} /></td>
+            <td class="px-2 ${rowPadCls} text-right sticky left-9 z-10 ${stickyBg} font-bold text-slate-500 tabular-nums">${escapeHtml(no)}</td>
+            <td class="px-2 ${rowPadCls} sticky left-[84px] z-10 ${stickyBg} sticky-col-shadow border-r border-slate-200">
+              <div class="flex items-center gap-1">
+                <input type="text" data-field="이름" value="${escapeHtml(r['이름'] || '')}" placeholder="이름" class="t1-nav-input w-full min-w-[74px] border border-slate-200 focus:border-indigo-400 rounded-lg px-2 py-1 text-xs font-bold text-slate-800 bg-white/90 focus:outline-none" />
+                <button type="button" data-detail-row-id="${escapeHtml(r._id)}" title="장문 상세 메모장 열기" class="t1-detail-btn shrink-0 px-1.5 py-1 rounded-lg bg-violet-50 hover:bg-violet-100 text-violet-700 border border-violet-200 text-[10px] font-extrabold">⤢</button>
+              </div>
+            </td>`;
+
+          if (isSubject) {
+            items.forEach((it) => {
+              const curLvl = String(r[it.name] || '').trim() === '하' ? '성장' : String(r[it.name] || '').trim();
+              const memoVal = getItemMemo(r, it.name);
+              const chipsHtml = LEVEL_CHIPS.map((c) => {
+                const act = curLvl === c.value;
+                return `<button type="button" data-item-name="${escapeHtml(it.name)}" data-lvl="${c.value}" class="t1-lvl-chip px-2 py-0.5 rounded-lg border text-[10px] font-extrabold transition ${act ? c.activeCls : c.idleCls}">${c.label}</button>`;
+              }).join('');
+              html += `<td class="px-2.5 ${rowPadCls} border-r border-slate-200 space-y-1.5">
+                <div class="flex flex-wrap gap-1">${chipsHtml}</div>
+                <textarea data-memo-item="${escapeHtml(it.name)}" rows="1" placeholder="관찰 메모 (Tab 옆칸·Enter 아래칸)..." class="t1-nav-input auto-ta w-full border border-slate-200 focus:border-indigo-400 rounded-lg px-2 py-1 text-xs leading-snug bg-white focus:outline-none">${escapeHtml(memoVal)}</textarea>
+              </td>`;
+            });
+
+            const fixedAct = String(r['개별고정활동'] || '');
+            html += `<td class="px-2 ${rowPadCls} border-r border-slate-200">
+              <select data-field="개별고정활동" class="t1-nav-input w-full border border-slate-200 rounded-lg px-1.5 py-1 text-xs font-semibold bg-white">
+                <option value="">(자동 배정)</option>
+                ${actPool.map((a) => `<option value="${escapeHtml(a)}" ${fixedAct === a ? 'selected' : ''}>${escapeHtml(a)}</option>`).join('')}
+              </select>
+            </td>`;
+          } else if (m.mode === 'creative_auto_club') {
+            const partVal = String(r['자율·자치 참여도'] || cd.autonomyLevels[0] || '적극 참여');
+            const clubVal = r['동아리명'] !== undefined ? String(r['동아리명']) : (m.clubName || cd.clubName);
+            html += `
+              <td class="px-2 ${rowPadCls} border-r border-slate-200"><input type="text" data-field="자율·자치 활동" value="${escapeHtml(r['자율·자치 활동'] || '')}" placeholder="자율·자치 활동" class="t1-nav-input w-full border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white" /></td>
+              <td class="px-2 ${rowPadCls} border-r border-slate-200">
+                <select data-field="자율·자치 참여도" class="t1-nav-input w-full border border-slate-200 rounded-lg px-1.5 py-1 text-xs font-semibold bg-white">
+                  ${cd.autonomyLevels.map((lv) => `<option value="${escapeHtml(lv)}" ${partVal === lv ? 'selected' : ''}>${escapeHtml(lv)}</option>`).join('')}
+                </select>
+              </td>
+              <td class="px-2 ${rowPadCls} border-r border-slate-200"><textarea data-field="자율·자치 역할·메모" rows="1" placeholder="역할 및 관찰 메모..." class="t1-nav-input auto-ta w-full border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white">${escapeHtml(r['자율·자치 역할·메모'] || '')}</textarea></td>
+              <td class="px-2 ${rowPadCls} border-r border-slate-200"><input type="text" data-field="동아리명" value="${escapeHtml(clubVal)}" class="t1-nav-input w-full border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white" /></td>`;
+          } else if (m.mode === 'creative_career') {
+            html += `
+              <td class="px-2 ${rowPadCls} border-r border-slate-200"><input type="text" data-field="진로 흥미·특기" value="${escapeHtml(r['진로 흥미·특기'] || '')}" placeholder="흥미·특기" class="t1-nav-input w-full border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white" /></td>
+              <td class="px-2 ${rowPadCls} border-r border-slate-200"><input type="text" data-field="진로 활동" value="${escapeHtml(r['진로 활동'] || '')}" placeholder="진로 체험·탐색" class="t1-nav-input w-full border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white" /></td>
+              <td class="px-2 ${rowPadCls} border-r border-slate-200"><textarea data-field="진로 역할·메모" rows="1" placeholder="진로 활동 관찰 메모..." class="t1-nav-input auto-ta w-full border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white">${escapeHtml(r['진로 역할·메모'] || '')}</textarea></td>`;
+          } else {
+            const gType = String(r['성장·변화 유형'] || cd.growthTypes[0] || '없음');
+            html += `
+              <td class="px-2 ${rowPadCls} border-r border-slate-200"><textarea data-field="구체적 행동 사례" rows="1" placeholder="구체적 행동 사례..." class="t1-nav-input auto-ta w-full border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white">${escapeHtml(r['구체적 행동 사례'] || '')}</textarea></td>
+              <td class="px-2 ${rowPadCls} border-r border-slate-200">
+                <select data-field="성장·변화 유형" class="t1-nav-input w-full border border-slate-200 rounded-lg px-1.5 py-1 text-xs font-semibold bg-white">
+                  ${cd.growthTypes.map((gt) => `<option value="${escapeHtml(gt)}" ${gType === gt ? 'selected' : ''}>${escapeHtml(gt)}</option>`).join('')}
+                </select>
+              </td>
+              <td class="px-2 ${rowPadCls} border-r border-slate-200"><textarea data-field="성장·변화 메모" rows="1" placeholder="성장·변화 메모..." class="t1-nav-input auto-ta w-full border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white">${escapeHtml(r['성장·변화 메모'] || '')}</textarea></td>`;
+          }
+
+          if (state.showGeneralMemoCol) {
+            html += `<td class="px-2.5 ${rowPadCls} border-r border-slate-200">
+              <textarea data-field="종합관찰메모" rows="1" placeholder="종합 관찰 메모..." class="t1-nav-input auto-ta w-full border border-violet-200 focus:border-violet-400 rounded-lg px-2 py-1 text-xs leading-snug bg-white focus:outline-none">${escapeHtml(r['종합관찰메모'] || '')}</textarea>
+            </td>`;
+          }
+
+          html += `<td class="px-2 ${rowPadCls} text-center">
+            <button type="button" data-del-row-id="${escapeHtml(r._id)}" title="행 삭제" class="t1-del-row-btn text-slate-400 hover:text-rose-600 font-extrabold px-1.5 py-0.5 rounded">×</button>
+          </td></tr>`;
+          return html;
+        }).join('');
+
+        resizeAllTab1Textareas();
         if (window.AppFrame && typeof window.AppFrame.renderDistribution === 'function') {
           window.AppFrame.renderDistribution(getFrameContext());
         }
       }
 
-      function renderRowDensityButtons() {
-        if (window.AppFrame && typeof window.AppFrame.renderRowDensityButtons === 'function') {
-          window.AppFrame.renderRowDensityButtons(getFrameContext());
-        }
-      }
-
-      function renderHeaderAndMeta() {
-        $('gradeSelect').value = String(state.ws.meta.grade || 3);
-        $('densitySelect').value = state.ws.meta.narrativeDensity || 'standard';
-        const cleanedItems = sanitizeEvalItemsList(state.ws.meta.items);
-        if (cleanedItems.length) {
-          state.ws.meta.items = cleanedItems;
-        }
-        const subjects = typeof WR.getSubjectsForGrade === 'function'
-          ? WR.getSubjectsForGrade(state.ws.meta.grade)
-          : ['국어', '수학'];
-        if (!subjects.includes(state.ws.meta.subject)) state.ws.meta.subject = subjects[0];
-        $('subjectSelect').innerHTML = subjects.map((s) => `<option value="${escapeHtml(s)}" ${s === state.ws.meta.subject ? 'selected' : ''}>${escapeHtml(s)}</option>`).join('');
-        $('subjectWrap').classList.toggle('hidden', state.ws.meta.mode !== 'subject');
-        $('subjectConfigBar').classList.toggle('hidden', state.ws.meta.mode !== 'subject');
-        $('lockToggleBtn').textContent = state.ws.locked ? '🔒 평가 잠금됨' : '🔓 평가 잠금';
-        $('toggleGeneralMemoColChk').checked = Boolean(state.showGeneralMemoCol);
-
-        document.querySelectorAll('.mode-btn').forEach((btn) => {
-          const active = btn.dataset.mode === state.ws.meta.mode;
-          btn.className = `mode-btn px-3 py-1.5 rounded-xl text-xs font-extrabold transition ${active ? 'bg-indigo-600 text-white shadow-sm' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`;
-        });
-
-        $('itemsChipList').innerHTML = (state.ws.meta.items || []).map((it) => `
-          <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-800 font-bold">
-            ${escapeHtml(it.name)}${it.category ? `<span class="text-[10px] text-indigo-500 font-semibold">(${escapeHtml(it.category)})</span>` : ''}
-            <button type="button" data-del-item="${escapeHtml(it.id)}" class="text-indigo-500 hover:text-rose-600 font-extrabold">×</button>
-          </span>
-        `).join('');
-
-        renderHeaderSheetBadge();
-        renderRowDensityButtons();
-      }
-
-      function buildLevelChipsHtml(rowId, itemName, curVal) {
-        const norm = normalizeLevelVal(curVal);
-        return `<div class="flex flex-wrap items-center gap-1" data-chip-group="${escapeHtml(rowId)}::${escapeHtml(itemName)}">
-          ${LEVEL_CHIPS.map((c) => {
-            const isActive = norm === c.value;
-            return `<button type="button" data-row-id="${escapeHtml(rowId)}" data-item-name="${escapeHtml(itemName)}" data-level="${c.value}" class="lvl-chip-btn px-2 py-0.5 rounded-lg border text-[11px] font-extrabold transition ${isActive ? c.activeCls : c.idleCls}">${c.label}</button>`;
-          }).join('')}
-        </div>`;
-      }
-
-      function renderTab1() {
-        syncTab2RowsFromTab1();
-        const m = state.ws.meta;
-        const items = sanitizeEvalItemsList(m.items);
-        m.items = items;
-        const activities = Array.isArray(m.activities) ? m.activities.filter(Boolean) : [];
-        const padCls = state.rowDensity === 'compact' ? 'py-1.5' : state.rowDensity === 'wide' ? 'py-3.5' : 'py-2.5';
-        const taRows = state.rowDensity === 'compact' ? 1 : state.rowDensity === 'wide' ? 3 : 2;
-
-        // 1) 테이블 헤더 구성
-        const thCells = [
-          `<th class="px-2 py-2.5 w-9 text-center border-r border-slate-200">선택</th>`,
-          `<th class="px-2 py-2.5 w-12 text-right border-r border-slate-200">번호</th>`,
-          `<th class="px-2.5 py-2.5 w-32 text-left border-r border-slate-200 whitespace-nowrap">이름·메모장</th>`
-        ];
-
-        if (m.mode === 'subject') {
-          items.forEach((it) => {
-            const sub = `${it.category || '평가요소'} · 수준 + 자동확장 메모`;
-            thCells.push(`<th class="px-3 py-2.5 text-left border-r border-slate-200 min-w-[230px]">
-              <div class="font-extrabold text-slate-800 leading-snug">${escapeHtml(it.name)}</div>
-              <div class="text-[10px] font-semibold text-slate-400 mt-0.5">${escapeHtml(sub)}</div>
-            </th>`);
-          });
-        } else if (m.mode === 'creative_auto_club') {
-          ['자율·자치 활동', '자율·자치 참여도', '자율·자치 역할·메모', '동아리명'].forEach((c) => {
-            thCells.push(`<th class="px-2.5 py-2.5 text-left whitespace-nowrap border-r border-slate-200">${escapeHtml(c)}</th>`);
-          });
-        } else if (m.mode === 'creative_career') {
-          ['진로 흥미·특기', '진로 활동', '진로 역할·메모'].forEach((c) => {
-            thCells.push(`<th class="px-2.5 py-2.5 text-left whitespace-nowrap border-r border-slate-200">${escapeHtml(c)}</th>`);
-          });
-        } else {
-          ['구체적 행동 사례', '성장·변화 유형', '성장·변화 메모'].forEach((c) => {
-            thCells.push(`<th class="px-2.5 py-2.5 text-left whitespace-nowrap border-r border-slate-200">${escapeHtml(c)}</th>`);
-          });
-        }
-
-        if (state.showGeneralMemoCol) {
-          thCells.push(`<th class="px-3 py-2.5 text-left border-r border-slate-200 min-w-[200px]">
-            <div class="font-extrabold text-violet-700">종합 관찰 메모</div>
-            <div class="text-[10px] font-semibold text-violet-400 mt-0.5">전반적 태도·장문 자유 기록</div>
-          </th>`);
-        }
-
-        if (m.mode === 'subject') {
-          thCells.push(`<th class="px-2.5 py-2.5 text-left border-r border-slate-200 min-w-[130px] whitespace-nowrap">개별고정활동</th>`);
-        }
-
-        // 4-6단계: 행 삭제 열
-        thCells.push(`<th class="px-2 py-2.5 w-11 text-center whitespace-nowrap">삭제</th>`);
-
-        $('tab1Thead').innerHTML = `<tr>${thCells.join('')}</tr>`;
-
-        // 2) 테이블 본문 구성
-        $('tab1Tbody').innerHTML = (state.ws.tab1Rows || []).map((r) => {
-          const cells = [
-            `<td class="px-2 ${padCls} text-center align-top border-r border-slate-100"><input type="checkbox" class="t1-chk accent-indigo-600 mt-1" ${r._checked ? 'checked' : ''} /></td>`,
-            `<td class="px-2 ${padCls} text-right align-top tabular-nums font-bold text-slate-600 border-r border-slate-100"><span class="inline-block mt-1">${escapeHtml(r['번호'])}</span></td>`,
-            `<td class="px-2 ${padCls} align-top border-r border-slate-100">
-              <div class="flex items-center gap-1">
-                <input type="text" data-nav-cell="1" data-row-id="${r._id}" data-field="이름" value="${escapeHtml(r['이름'])}" class="t1-inp w-20 border border-slate-200 rounded-lg px-2 py-1 font-extrabold text-slate-800 focus:border-indigo-400 focus:outline-none" />
-                <button type="button" data-row-id="${r._id}" title="장문 상세 메모장 열기" class="btn-open-detail-memo shrink-0 w-7 h-7 rounded-lg bg-violet-600 hover:bg-violet-700 text-white font-extrabold flex items-center justify-center shadow-sm transition">⤢</button>
-              </div>
-            </td>`
-          ];
-
-          if (m.mode === 'subject') {
-            items.forEach((it) => {
-              const lvl = r[it.name] || '';
-              const memo = getItemMemo(r, it.name);
-              cells.push(`<td class="px-3 ${padCls} align-top border-r border-slate-100 space-y-1.5">
-                ${buildLevelChipsHtml(r._id, it.name, lvl)}
-                <textarea data-nav-cell="1" data-row-id="${r._id}" data-memo-item="${escapeHtml(it.name)}" rows="${taRows}" placeholder="관찰 메모 (자동 확장 · Alt+방향키 이동)..." class="t1-memo auto-ta w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs leading-relaxed bg-slate-50/40 focus:bg-white focus:border-indigo-400 focus:outline-none">${escapeHtml(memo)}</textarea>
-              </td>`);
-            });
-          } else if (m.mode === 'creative_auto_club') {
-            cells.push(`<td class="px-2 ${padCls} align-top border-r border-slate-100"><input type="text" data-nav-cell="1" data-row-id="${r._id}" data-field="자율·자치 활동" value="${escapeHtml(r['자율·자치 활동'] || '')}" class="t1-inp w-36 border border-slate-200 rounded-lg px-2 py-1.5" /></td>`);
-            cells.push(`<td class="px-2 ${padCls} align-top border-r border-slate-100"><select data-nav-cell="1" data-row-id="${r._id}" data-field="자율·자치 참여도" class="t1-inp border border-slate-200 rounded-lg px-2 py-1.5 bg-white font-semibold">${CREATIVE_DEFAULTS.autonomyLevels.map((lv) => `<option value="${lv}" ${r['자율·자치 참여도'] === lv ? 'selected' : ''}>${lv}</option>`).join('')}</select></td>`);
-            cells.push(`<td class="px-2 ${padCls} align-top border-r border-slate-100"><textarea data-nav-cell="1" data-row-id="${r._id}" data-field="자율·자치 역할·메모" rows="${taRows}" class="t1-inp auto-ta w-52 border border-slate-200 rounded-lg px-2 py-1.5 leading-relaxed">${escapeHtml(r['자율·자치 역할·메모'] || '')}</textarea></td>`);
-            cells.push(`<td class="px-2 ${padCls} align-top border-r border-slate-100"><input type="text" data-nav-cell="1" data-row-id="${r._id}" data-field="동아리명" value="${escapeHtml(r['동아리명'] || m.clubName || '')}" class="t1-inp w-28 border border-slate-200 rounded-lg px-2 py-1.5" /></td>`);
-          } else if (m.mode === 'creative_career') {
-            cells.push(`<td class="px-2 ${padCls} align-top border-r border-slate-100"><input type="text" data-nav-cell="1" data-row-id="${r._id}" data-field="진로 흥미·특기" value="${escapeHtml(r['진로 흥미·특기'] || '')}" class="t1-inp w-32 border border-slate-200 rounded-lg px-2 py-1.5" /></td>`);
-            cells.push(`<td class="px-2 ${padCls} align-top border-r border-slate-100"><input type="text" data-nav-cell="1" data-row-id="${r._id}" data-field="진로 활동" value="${escapeHtml(r['진로 활동'] || '')}" class="t1-inp w-36 border border-slate-200 rounded-lg px-2 py-1.5" /></td>`);
-            cells.push(`<td class="px-2 ${padCls} align-top border-r border-slate-100"><textarea data-nav-cell="1" data-row-id="${r._id}" data-field="진로 역할·메모" rows="${taRows}" class="t1-inp auto-ta w-52 border border-slate-200 rounded-lg px-2 py-1.5 leading-relaxed">${escapeHtml(r['진로 역할·메모'] || '')}</textarea></td>`);
-          } else {
-            cells.push(`<td class="px-2 ${padCls} align-top border-r border-slate-100"><textarea data-nav-cell="1" data-row-id="${r._id}" data-field="구체적 행동 사례" rows="${taRows}" class="t1-inp auto-ta w-56 border border-slate-200 rounded-lg px-2 py-1.5 leading-relaxed">${escapeHtml(r['구체적 행동 사례'] || '')}</textarea></td>`);
-            cells.push(`<td class="px-2 ${padCls} align-top border-r border-slate-100"><select data-nav-cell="1" data-row-id="${r._id}" data-field="성장·변화 유형" class="t1-inp border border-slate-200 rounded-lg px-2 py-1.5 bg-white font-semibold">${CREATIVE_DEFAULTS.growthTypes.map((gt) => `<option value="${gt}" ${r['성장·변화 유형'] === gt ? 'selected' : ''}>${gt}</option>`).join('')}</select></td>`);
-            cells.push(`<td class="px-2 ${padCls} align-top border-r border-slate-100"><textarea data-nav-cell="1" data-row-id="${r._id}" data-field="성장·변화 메모" rows="${taRows}" class="t1-inp auto-ta w-48 border border-slate-200 rounded-lg px-2 py-1.5 leading-relaxed">${escapeHtml(r['성장·변화 메모'] || '')}</textarea></td>`);
-          }
-
-          if (state.showGeneralMemoCol) {
-            cells.push(`<td class="px-3 ${padCls} align-top border-r border-slate-100">
-              <textarea data-nav-cell="1" data-row-id="${r._id}" data-field="종합관찰메모" rows="${taRows}" placeholder="항목 외 종합 관찰·장문 메모..." class="t1-inp auto-ta w-full border border-violet-200/80 rounded-lg px-2.5 py-1.5 text-xs leading-relaxed bg-violet-50/20 focus:bg-white focus:border-violet-400 focus:outline-none">${escapeHtml(r['종합관찰메모'] || '')}</textarea>
-            </td>`);
-          }
-
-          if (m.mode === 'subject') {
-            const curAct = String(r['개별고정활동'] || '');
-            const actOptions = ['(자동 배정)', ...activities];
-            if (curAct && curAct !== '(자동 배정)' && !actOptions.includes(curAct)) {
-              actOptions.push(curAct);
-            }
-            cells.push(`<td class="px-2.5 ${padCls} align-top border-r border-slate-100">
-              <select data-nav-cell="1" data-row-id="${r._id}" data-field="개별고정활동" class="t1-inp w-full border border-slate-200 rounded-lg px-2 py-1.5 bg-white text-[11px] font-semibold text-slate-700 focus:border-indigo-400 focus:outline-none">
-                ${actOptions.map((act) => {
-                  const val = act === '(자동 배정)' ? '' : act;
-                  const sel = (val === curAct) || (!curAct && val === '');
-                  return `<option value="${escapeHtml(val)}" ${sel ? 'selected' : ''}>${escapeHtml(act)}</option>`;
-                }).join('')}
-              </select>
-            </td>`);
-          }
-
-          // 4-6단계: 행 삭제 버튼
-          cells.push(`<td class="px-2 ${padCls} text-center align-top">
-            <button type="button" data-row-id="${r._id}" title="학생 행 삭제" class="btn-del-student-row mt-0.5 w-6 h-6 rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600 font-extrabold transition">×</button>
-          </td>`);
-
-          return `<tr class="hover:bg-slate-50/60 transition-colors">${cells.join('')}</tr>`;
-        }).join('');
-
-        resizeAllTab1Textareas();
-        renderDistribution();
-        saveLocal();
-      }
-
-      function moveTab1NavCell(currentEl, key) {
-        const tbody = $('tab1Tbody');
-        if (!tbody || !currentEl) return;
-        const rows = Array.from(tbody.querySelectorAll('tr'));
-        if (!rows.length) return;
-
+      // 탭 1·2 공통 Tab(옆칸) / Enter(아래칸) 이동 헬퍼
+      function moveGridFocus(containerSelector, itemSelector, currentEl, dir) {
+        const host = document.querySelector(containerSelector);
+        if (!host || !currentEl) return false;
+        const rows = Array.from(host.querySelectorAll('tr'));
         const curTr = currentEl.closest('tr');
-        const rowIdx = rows.indexOf(curTr);
-        if (rowIdx === -1) return;
+        const rIdx = rows.indexOf(curTr);
+        if (rIdx === -1) return false;
 
-        const rowNavs = Array.from(curTr.querySelectorAll('[data-nav-cell="1"]'));
-        const colIdx = rowNavs.indexOf(currentEl);
-        if (colIdx === -1) return;
+        const rowControls = Array.from(curTr.querySelectorAll(itemSelector));
+        const cIdx = rowControls.indexOf(currentEl);
+        if (cIdx === -1) return false;
 
-        let targetEl = null;
-        if (key === 'ArrowRight') {
-          if (colIdx + 1 < rowNavs.length) {
-            targetEl = rowNavs[colIdx + 1];
-          } else if (rowIdx + 1 < rows.length) {
-            const nextRowNavs = Array.from(rows[rowIdx + 1].querySelectorAll('[data-nav-cell="1"]'));
-            targetEl = nextRowNavs[0] || null;
+        let target = null;
+        if (dir === 'nextCol') {
+          if (cIdx + 1 < rowControls.length) target = rowControls[cIdx + 1];
+          else if (rIdx + 1 < rows.length) {
+            const nextRowCtrls = rows[rIdx + 1].querySelectorAll(itemSelector);
+            target = nextRowCtrls[0] || null;
           }
-        } else if (key === 'ArrowLeft') {
-          if (colIdx - 1 >= 0) {
-            targetEl = rowNavs[colIdx - 1];
-          } else if (rowIdx - 1 >= 0) {
-            const prevRowNavs = Array.from(rows[rowIdx - 1].querySelectorAll('[data-nav-cell="1"]'));
-            targetEl = prevRowNavs[prevRowNavs.length - 1] || null;
+        } else if (dir === 'prevCol') {
+          if (cIdx - 1 >= 0) target = rowControls[cIdx - 1];
+          else if (rIdx - 1 >= 0) {
+            const prevRowCtrls = rows[rIdx - 1].querySelectorAll(itemSelector);
+            target = prevRowCtrls[prevRowCtrls.length - 1] || null;
           }
-        } else if (key === 'ArrowDown') {
-          if (rowIdx + 1 < rows.length) {
-            const downNavs = Array.from(rows[rowIdx + 1].querySelectorAll('[data-nav-cell="1"]'));
-            targetEl = downNavs[Math.min(colIdx, downNavs.length - 1)] || null;
+        } else if (dir === 'downRow') {
+          for (let nr = rIdx + 1; nr < rows.length; nr++) {
+            const cand = rows[nr].querySelectorAll(itemSelector)[cIdx];
+            if (cand) { target = cand; break; }
           }
-        } else if (key === 'ArrowUp') {
-          if (rowIdx - 1 >= 0) {
-            const upNavs = Array.from(rows[rowIdx - 1].querySelectorAll('[data-nav-cell="1"]'));
-            targetEl = upNavs[Math.min(colIdx, upNavs.length - 1)] || null;
+        } else if (dir === 'upRow') {
+          for (let pr = rIdx - 1; pr >= 0; pr--) {
+            const cand = rows[pr].querySelectorAll(itemSelector)[cIdx];
+            if (cand) { target = cand; break; }
           }
         }
 
-        if (targetEl) {
-          targetEl.focus();
-          if (typeof targetEl.setSelectionRange === 'function' && (targetEl.tagName === 'INPUT' || targetEl.tagName === 'TEXTAREA')) {
-            const len = targetEl.value.length;
-            try { targetEl.setSelectionRange(len, len); } catch (_) {}
+        if (target) {
+          target.focus();
+          if (typeof target.setSelectionRange === 'function' && target.type !== 'select-one') {
+            const len = String(target.value || '').length;
+            try { target.setSelectionRange(len, len); } catch (_) {}
           }
-          targetEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          return true;
+        }
+        return false;
+      }
+
+      function commitInlineEdit(rowId, newVal, moveDir = null) {
+        const idx = state.ws.tab2Rows.findIndex((r) => r._id === rowId);
+        if (idx === -1) return;
+        const r2 = state.ws.tab2Rows[idx];
+        const trimmed = String(newVal == null ? '' : newVal).trim();
+        r2['최종 출력본(교사 수정)'] = trimmed;
+        r2['글자수'] = trimmed.length;
+        r2['나이스 바이트'] = calcNeisBytes(trimmed);
+        r2['최종 수정일시'] = nowKst();
+        state.inlineEditId = null;
+        revalidateAllTab2Rows(true);
+        renderTab2();
+        markDirtyAndScheduleSync(false);
+
+        if (moveDir) {
+          setTimeout(() => {
+            const nextEl = $('tab2Tbody') && $('tab2Tbody').querySelector(`[data-t2-final-id="${rowId}"]`);
+            if (nextEl) {
+              if (moveDir === 'next') moveGridFocus('#tab2Tbody', '[data-t2-final-id]', nextEl, 'nextCol');
+              else if (moveDir === 'prev') moveGridFocus('#tab2Tbody', '[data-t2-final-id]', nextEl, 'prevCol');
+              else if (moveDir === 'down') moveGridFocus('#tab2Tbody', '[data-t2-final-id]', nextEl, 'downRow');
+            }
+          }, 0);
         }
       }
 
       function renderTab2() {
+        const tbody = $('tab2Tbody');
+        if (!tbody) return;
+        syncTab2RowsFromTab1();
         const rows = state.ws.tab2Rows || [];
-        $('tab2Tbody').innerHTML = rows.map((r2, idx) => {
+
+        if (!rows.length) {
+          tbody.innerHTML = `<tr><td colspan="7" class="px-4 py-8 text-center text-slate-400 font-semibold">표시할 학생 데이터가 없습니다. 탭 1에서 학생을 먼저 추가해 주세요.</td></tr>`;
+          return;
+        }
+
+        const PH = window.PhaseH || {};
+        tbody.innerHTML = rows.map((r2, idx) => {
           const r1 = state.ws.tab1Rows[idx] || {};
           const checked = Boolean(r1._checked);
-          const aiText = String(r2['AI 중간 결과값'] || '');
-          const finalText = String(r2['최종 출력본(교사 수정)'] || '');
-          const disp = finalText || aiText;
-          const g = r2._guardDetail;
-          const badgeCls = !g || g.statusLabel === '대기' ? 'bg-slate-100 text-slate-600'
-            : g.status === 'pass' ? 'bg-emerald-100 text-emerald-800'
-            : g.status === 'warn' ? 'bg-amber-100 text-amber-800'
-            : 'bg-rose-100 text-rose-800';
+          const aiTxt = String(r2['AI 중간 결과값'] || '');
+          const finalTxt = String(r2['최종 출력본(교사 수정)'] || '');
+          const dispTxt = finalTxt || aiTxt;
+          const bytes = calcNeisBytes(dispTxt);
+          const g = r2._guardDetail || { status: 'fail', statusLabel: '대기', similarityLabel: '-', errors: [], warnings: [], issues: [] };
+
+          const badgeCls = g.status === 'pass'
+            ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+            : g.status === 'warn'
+              ? 'bg-amber-100 text-amber-800 border-amber-200'
+              : 'bg-rose-100 text-rose-800 border-rose-200';
 
           const isEditing = state.inlineEditId === r2._id;
           const finalCellHtml = isEditing
             ? `<div class="space-y-1.5">
-                <textarea data-inline-ta="${r2._id}" rows="3" title="Enter: 아래칸 이동 · Shift+Enter: 줄바꿈 · Esc/외부 더블클릭: 저장 후 나가기" class="w-full border-2 border-indigo-400 rounded-lg p-1.5 text-xs leading-relaxed focus:outline-none">${escapeHtml(disp)}</textarea>
-                <div class="flex items-center justify-between gap-1">
-                  <span class="text-[10px] text-slate-400">Enter 아래칸 · Shift+Enter 줄바꿈 · Esc/바깥 더블클릭 나가기</span>
-                  <div class="flex items-center gap-1">
-                    <button type="button" class="btn-inline-cancel px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-bold">취소</button>
-                    <button type="button" class="btn-inline-save px-2.5 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-bold">저장</button>
-                  </div>
+                <textarea data-t2-edit-id="${escapeHtml(r2._id)}" rows="3" class="t2-inline-ta w-full border-2 border-indigo-500 rounded-xl p-2 text-xs leading-relaxed bg-white focus:outline-none">${escapeHtml(finalTxt || aiTxt)}</textarea>
+                <div class="flex items-center justify-between text-[10px] text-slate-500">
+                  <span>Enter: 저장·아래칸 · Tab: 옆칸 · Esc/바깥 더블클릭: 저장·종료</span>
+                  <button type="button" data-t2-save-id="${escapeHtml(r2._id)}" class="t2-inline-save px-2 py-0.5 rounded bg-indigo-600 text-white font-extrabold">저장</button>
                 </div>
               </div>`
-            : `<div data-edit-row="${r2._id}" title="더블클릭하여 직접 수정" class="min-h-[44px] cursor-pointer rounded p-1 hover:bg-pink-50/70 whitespace-pre-wrap leading-relaxed">${disp ? escapeHtml(disp) : '<span class="text-slate-400">(비어 있음 · 더블클릭 입력)</span>'}</div>`;
+            : `<div data-t2-final-id="${escapeHtml(r2._id)}" tabindex="0" title="더블클릭 또는 Enter로 수정" class="t2-final-cell min-h-[44px] p-1.5 rounded-lg hover:bg-indigo-50/50 cursor-text text-xs leading-relaxed text-slate-800 whitespace-pre-wrap">${
+                dispTxt
+                  ? escapeHtml(dispTxt)
+                  : '<span class="text-slate-400">아직 작성된 평가문이 없습니다. (더블클릭하여 직접 입력 가능)</span>'
+              }</div>`;
 
-          // 5-3단계: 통과(6/6) 상태 포함 문장이 있는 모든 행에 상시 4종 AI 다듬기 바 노출
-          const diagHtml = window.PhaseH && disp
-            ? window.PhaseH.renderActionableDiagnostics(r2, g)
-            : '';
-          const diffHtml = window.PhaseH
-            ? window.PhaseH.renderInlineDiffCard(r2._id, state.pendingRepairDiffs[r2._id], state.repairUndoMap[r2._id] !== undefined)
+          const aiToFinalBtn = aiTxt
+            ? `<button type="button" data-t2-promote-id="${escapeHtml(r2._id)}" class="t2-promote-btn mt-1.5 px-2 py-0.5 rounded bg-slate-100 hover:bg-indigo-100 text-indigo-700 text-[10px] font-extrabold">→ 최종본으로 옮기기</button>`
             : '';
 
-          return `<tr>
-            <td class="px-2 py-2 text-center align-top sticky left-0 z-10 bg-white"><input type="checkbox" data-row-id="${r2._id}" class="t2-chk accent-indigo-600" ${checked ? 'checked' : ''} /></td>
-            <td class="px-2 py-2 text-right align-top sticky left-9 z-10 bg-white tabular-nums font-bold">${escapeHtml(r2['번호'])}</td>
-            <td class="px-2 py-2 align-top sticky left-[84px] z-10 bg-white sticky-col-shadow border-r border-slate-200 font-extrabold">${escapeHtml(r2['이름'])}</td>
-            <td class="px-2.5 py-2 align-top border-r border-slate-200 text-[11px] text-slate-600">${escapeHtml(r2['입력요약'])}</td>
-            <td class="px-2.5 py-2 align-top border-r border-slate-200 space-y-1">
-              <div class="whitespace-pre-wrap leading-relaxed">${aiText ? escapeHtml(aiText) : '<span class="text-slate-400">(미생성)</span>'}</div>
-              ${aiText ? `<button type="button" data-copy-ai-id="${r2._id}" class="btn-copy-ai px-1.5 py-0.5 rounded border border-emerald-200 bg-emerald-50 text-emerald-700 text-[10px] font-bold">→ 최종본</button>` : ''}
+          const actionPanelHtml = typeof PH.renderActionableDiagnostics === 'function'
+            ? PH.renderActionableDiagnostics(r2, g)
+            : (typeof PH.renderAlwaysOnPolishBar === 'function' ? PH.renderAlwaysOnPolishBar(r2) : '');
+
+          const diffHtml = typeof PH.renderInlineDiffCard === 'function'
+            ? PH.renderInlineDiffCard(r2._id, state.pendingRepairDiffs[r2._id], state.repairUndoMap[r2._id] !== undefined)
+            : '';
+
+          return `<tr data-t2-row-id="${escapeHtml(r2._id)}" class="align-top hover:bg-slate-50/60">
+            <td class="px-2 py-2.5 text-center sticky left-0 z-10 bg-white"><input type="checkbox" data-t2-chk-id="${escapeHtml(r2._id)}" class="t2-row-chk accent-indigo-600 cursor-pointer" ${checked ? 'checked' : ''} /></td>
+            <td class="px-2 py-2.5 text-right sticky left-9 z-10 bg-white font-bold text-slate-500 tabular-nums">${escapeHtml(r2['번호'])}</td>
+            <td class="px-2.5 py-2.5 sticky left-[84px] z-10 bg-white sticky-col-shadow border-r border-slate-200 font-extrabold text-slate-800">${escapeHtml(r2['이름'] || '(이름 없음)')}</td>
+            <td class="px-2.5 py-2.5 border-r border-slate-200 text-[11px] text-slate-600 leading-snug max-w-[240px]">${escapeHtml(r2['입력요약'] || '-')}</td>
+            <td class="px-2.5 py-2.5 border-r border-slate-200 text-xs text-slate-700 leading-relaxed max-w-[260px]">
+              <div class="whitespace-pre-wrap">${escapeHtml(aiTxt || '-')}</div>
+              ${aiToFinalBtn}
             </td>
-            <td class="px-2.5 py-2 align-top border-r border-slate-200">${finalCellHtml}${diffHtml}</td>
-            <td class="px-2.5 py-2 align-top space-y-1">
+            <td class="px-2.5 py-2.5 border-r border-slate-200 min-w-[260px]">
+              ${finalCellHtml}
+              <div class="mt-1 flex items-center justify-between text-[10px] text-slate-400 tabular-nums">
+                <span>${dispTxt.length}자 · ${bytes}B</span>
+                <span>${escapeHtml(r2['최종 수정일시'] || '')}</span>
+              </div>
+              ${diffHtml}
+            </td>
+            <td class="px-2.5 py-2.5">
               <div class="flex flex-wrap items-center gap-1">
-                <span class="px-1.5 py-0.5 rounded-full text-[10px] font-bold ${badgeCls}">${escapeHtml(g ? g.statusLabel : '대기')}</span>
-                <span class="text-[10px] text-slate-500 font-semibold">${disp.length}자 · ${calcNeisBytes(disp)}B</span>
+                <span class="px-2 py-0.5 rounded-full border text-[10px] font-extrabold ${badgeCls}">${escapeHtml(g.statusLabel)}</span>
+                <span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-bold">${escapeHtml(g.similarityLabel || '-')}</span>
               </div>
-              <div class="flex items-center gap-1">
-                <button type="button" data-clear-id="${r2._id}" class="btn-clear-t2 px-2 py-0.5 rounded border border-rose-200 bg-rose-50 text-rose-600 text-[10px] font-bold">지우기</button>
-              </div>
-              ${diagHtml}
+              ${actionPanelHtml}
             </td>
           </tr>`;
         }).join('');
-
-        // 인라인 편집 중인 셀이 있으면 즉시 포커스 및 커서 끝 배치
-        if (state.inlineEditId) {
-          const activeTa = $('tab2Tbody').querySelector(`[data-inline-ta="${state.inlineEditId}"]`);
-          if (activeTa) {
-            activeTa.focus();
-            const len = activeTa.value.length;
-            try { activeTa.setSelectionRange(len, len); } catch (_) {}
-            activeTa.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-          }
-        }
-        saveLocal();
-      }
-
-      // 5-3단계: 탭 2 인라인 편집 저장 및 다음 행 이동/이탈 공용 헬퍼
-      function commitInlineEdit(nextRowId = null) {
-        if (!state.inlineEditId) return;
-        const editingId = state.inlineEditId;
-        const ta = $('tab2Tbody') ? $('tab2Tbody').querySelector(`[data-inline-ta="${editingId}"]`) : null;
-        const r2 = (state.ws.tab2Rows || []).find((r) => r._id === editingId);
-        let changed = false;
-
-        if (ta && r2) {
-          const nextVal = ta.value.trim();
-          const prevDisp = String(r2['최종 출력본(교사 수정)'] || r2['AI 중간 결과값'] || '').trim();
-          if (nextVal !== prevDisp) {
-            r2['최종 출력본(교사 수정)'] = nextVal;
-            r2['글자수'] = nextVal.length;
-            r2['나이스 바이트'] = calcNeisBytes(nextVal);
-            r2['최종 수정일시'] = nowKst();
-            changed = true;
-          }
-        }
-
-        state.inlineEditId = nextRowId;
-        if (changed) {
-          revalidateAllTab2Rows(true);
-          markDirtyAndScheduleSync(false);
-        }
-        renderTab2();
       }
 
       function switchView(tabName) {
         state.activeTab = tabName;
-        $('tab1Section').classList.toggle('hidden', tabName !== 'tab1');
-        $('tab2Section').classList.toggle('hidden', tabName !== 'tab2');
-        $('frameBackupTabMount').classList.toggle('hidden', tabName !== 'backup');
+        const t1 = $('tab1Section');
+        const t2 = $('tab2Section');
+        const bk = $('frameBackupTabMount');
+        if (t1) t1.classList.toggle('hidden', tabName !== 'tab1');
+        if (t2) t2.classList.toggle('hidden', tabName !== 'tab2');
+        if (bk) bk.classList.toggle('hidden', tabName !== 'backup');
 
-        $('switchTab1Btn').className = `px-3 py-1.5 rounded-xl text-xs font-extrabold transition ${tabName === 'tab1' ? 'bg-indigo-600 text-white shadow-sm' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`;
-        $('switchTab2Btn').className = `px-3 py-1.5 rounded-xl text-xs font-extrabold transition ${tabName === 'tab2' ? 'bg-indigo-600 text-white shadow-sm' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`;
-        $('switchBackupBtn').className = `px-3 py-1.5 rounded-xl text-xs font-extrabold transition ${tabName === 'backup' ? 'bg-indigo-600 text-white shadow-sm' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`;
+        const b1 = $('switchTab1Btn');
+        const b2 = $('switchTab2Btn');
+        const bBk = $('switchBackupBtn');
+        if (b1) b1.className = `px-3 py-1.5 rounded-xl text-xs font-extrabold transition ${tabName === 'tab1' ? 'bg-indigo-600 text-white shadow-sm' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`;
+        if (b2) b2.className = `px-3 py-1.5 rounded-xl text-xs font-extrabold transition ${tabName === 'tab2' ? 'bg-indigo-600 text-white shadow-sm' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`;
+        if (bBk) bBk.className = `px-3 py-1.5 rounded-xl text-xs font-extrabold transition ${tabName === 'backup' ? 'bg-indigo-600 text-white shadow-sm' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`;
 
-        if (tabName === 'tab2') {
-          syncTab2RowsFromTab1();
-          revalidateAllTab2Rows(true);
-          renderTab2();
-        } else if (tabName === 'backup') {
-          if (window.AppFrame && typeof window.AppFrame.renderBackupTab === 'function') {
-            window.AppFrame.renderBackupTab(getFrameContext());
-          }
-        } else {
+        if (tabName === 'tab1') {
           renderTab1();
+        } else if (tabName === 'tab2') {
+          revalidateAllTab2Rows(false);
+          renderTab2();
+        } else if (tabName === 'backup' && window.AppFrame && typeof window.AppFrame.renderBackupTab === 'function') {
+          window.AppFrame.renderBackupTab(getFrameContext());
         }
       }
 
-      function getPhaseHContext() {
-        return {
-          state,
-          callGasApi,
-          revalidateAllTab2Rows,
-          markDirtyAndScheduleSync: () => markDirtyAndScheduleSync(false),
-          renderTab2,
-          showToast,
-          setProgress,
-          guardLocked,
-          buildRowInputSummary,
-          collectStudentMemos,
-          assignActivitiesForStudent: (...args) => (window.AiEngine ? window.AiEngine.assignActivitiesForStudent(...args) : []),
-          computeSentenceBlueprint: (...args) => (window.AiEngine ? window.AiEngine.computeSentenceBlueprint(...args) : { sentences: 1, groups: [1], pattern: '통합', maxChars: 135 }),
-          calcNeisBytes,
-          nowKst,
-          copyTextSafe: (txt) => navigator.clipboard && navigator.clipboard.writeText(txt).catch(() => {}),
-          openNeonRepairForSingle: () => showToast('Neon 브릿지 입력 모드는 필요 시 연결해 주세요.', 'info')
-        };
-      }
-
-      async function runBatchGeneration(selectedOnly = true) {
-        if (!window.AiEngine || typeof window.AiEngine.runBatchGeneration !== 'function') {
-          return showToast('ai-engine.js가 로드되지 않았습니다.', 'error');
+      async function callGasApi(action, payload = {}) {
+        const conn = state.conn || {};
+        if (action === 'callGemini' && conn.aiEngine === 'gemini_direct_key') {
+          if (!conn.apiKey) {
+            return { ok: false, error: '직접 입력 Gemini API Key가 비어 있습니다. [🔑 GAS·AI]에서 키를 입력해 주세요.' };
+          }
+          return await callGeminiDirect(conn.apiKey, payload);
         }
-        return await window.AiEngine.runBatchGeneration(getAiContext(), selectedOnly);
+
+        if (!conn.gasUrl) {
+          return { ok: false, error: 'GAS 웹앱 URL이 설정되지 않았습니다. [🔑 GAS·AI]에서 URL을 입력해 주세요.' };
+        }
+
+        const mergedPayload = { ...payload };
+        if (action === 'callGemini' && conn.apiKey && !mergedPayload.apiKey) {
+          mergedPayload.apiKey = conn.apiKey;
+        }
+
+        const res = await fetch(conn.gasUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({
+            action,
+            token: conn.token || '',
+            payload: mergedPayload
+          })
+        });
+
+        const text = await res.text();
+        try {
+          return JSON.parse(text);
+        } catch (_) {
+          return { ok: false, error: `GAS 응답 파싱 오류: ${text.slice(0, 180)}` };
+        }
       }
 
-      function addSampleRows() {
-        if (guardLocked('샘플 채우기')) return;
-        const samples = [
-          { name: '김지우', lv1: '상', m1: '친구 의견을 끝까지 경청함', lv2: '상', m2: '문단 중심 내용을 바르게 요약함', general: '협력 태도가 돋보임' },
-          { name: '이서준', lv1: '중', m1: '자신의 생각을 차근차근 말함', lv2: '성장', m2: '받침 규칙을 익히며 꾸준히 발전함', general: '꾸준히 성장하는 모습' },
-          { name: '박하윤', lv1: '지원', m1: '안내를 받으며 낱말을 차근차근 읽음', lv2: '중', m2: '짝 활동에서 성실히 참여함', general: '격려 시 자신감이 높아짐' }
-        ];
-        const firstItem = (state.ws.meta.items || [])[0];
-        const secondItem = (state.ws.meta.items || [])[1];
-        state.ws.tab1Rows = samples.map((s, idx) => {
-          const row = {
-            _id: `stu_${Date.now()}_${idx}`,
-            _checked: true,
-            '번호': idx + 1,
-            '이름': s.name,
-            '개별고정활동': '',
-            '자율·자치 활동': '학급 규칙 정하기',
-            '자율·자치 참여도': CREATIVE_DEFAULTS.autonomyLevels[0],
-            '자율·자치 역할·메모': s.m1,
-            '동아리명': state.ws.meta.clubName,
-            '진로 흥미·특기': '글쓰기와 관찰',
-            '진로 활동': '직업 카드 탐구',
-            '진로 역할·메모': s.m2,
-            '구체적 행동 사례': s.m1,
-            '성장·변화 유형': CREATIVE_DEFAULTS.growthTypes[3],
-            '성장·변화 메모': s.general,
-            '종합관찰메모': s.general
-          };
-          if (firstItem) {
-            row[firstItem.name] = s.lv1;
-            setItemMemo(row, firstItem.name, s.m1);
-          }
-          if (secondItem) {
-            row[secondItem.name] = s.lv2;
-            setItemMemo(row, secondItem.name, s.m2);
-          }
-          return row;
+      function addStudentRow() {
+        if (guardLocked('학생 추가')) return;
+        const nextNo = (state.ws.tab1Rows || []).length + 1;
+        state.ws.tab1Rows.push({
+          _id: `stu_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          _checked: true,
+          '번호': nextNo,
+          '이름': '',
+          '개별고정활동': '',
+          '자율·자치 참여도': CREATIVE_DEFAULTS.autonomyLevels[0] || '적극 참여',
+          '동아리명': state.ws.meta.clubName || CREATIVE_DEFAULTS.clubName,
+          '성장·변화 유형': CREATIVE_DEFAULTS.growthTypes[0] || '없음',
+          '종합관찰메모': ''
         });
         renderTab1();
         markDirtyAndScheduleSync(false);
-        showToast('샘플 학생 3명을 채웠습니다.', 'success');
+      }
+
+      function copyNeisAll() {
+        syncTab2RowsFromTab1();
+        const lines = (state.ws.tab2Rows || []).map((r) =>
+          String(r['최종 출력본(교사 수정)'] || r['AI 중간 결과값'] || '').trim()
+        );
+        const out = lines.join('\n');
+        const ta = document.createElement('textarea');
+        ta.value = out;
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); } catch (_) {}
+        ta.remove();
+        showToast(`📋 나이스 일괄 복사용 문장 ${lines.length}줄을 클립보드에 복사했습니다.`, 'success');
+      }
+
+      function exportExcel() {
+        if (!window.XLSX) {
+          return showToast('엑셀 내보내기 라이브러리를 불러오지 못했습니다.', 'error');
+        }
+        syncTab2RowsFromTab1();
+        const m = state.ws.meta || {};
+        const sheetRows = (state.ws.tab2Rows || []).map((r) => ({
+          '번호': r['번호'],
+          '이름': r['이름'],
+          '입력요약': r['입력요약'],
+          'AI 중간 결과값': r['AI 중간 결과값'],
+          '최종 출력본(교사 수정)': r['최종 출력본(교사 수정)'] || r['AI 중간 결과값'],
+          '글자수': r['글자수'],
+          '나이스 바이트': r['나이스 바이트'],
+          '검증상태': (r._guardDetail && r._guardDetail.statusLabel) || ''
+        }));
+        const wb = window.XLSX.utils.book_new();
+        const wsSheet = window.XLSX.utils.json_to_sheet(sheetRows);
+        window.XLSX.utils.book_append_sheet(wb, wsSheet, '평가결과');
+        const fname = `${m.grade || ''}학년_${m.subject || m.mode || '평가'}_결과.xlsx`.replace(/[\\/?*:"<>|]/g, '_');
+        window.XLSX.writeFile(wb, fname);
+        showToast(`📊 '${fname}' 엑셀 파일을 다운로드했습니다.`, 'success');
       }
 
       function bindEvents() {
@@ -1222,444 +1168,464 @@
         $('switchBackupBtn').addEventListener('click', () => switchView('backup'));
         $('goTab2QuickBtn').addEventListener('click', () => switchView('tab2'));
 
-        if (window.SheetsSync && typeof window.SheetsSync.bindModalEvents === 'function') {
-          window.SheetsSync.bindModalEvents(() => getSyncContext());
-        }
-
-        // frame.js: 평가 설정 마법사 모달·행 높이 조절 및 확장 UI 이벤트 연결
-        if (window.AppFrame && typeof window.AppFrame.bindEvents === 'function') {
-          window.AppFrame.bindEvents(() => getFrameContext());
-        }
-
-        function syncConnApiKeyVisibility() {
-          const eng = $('connAiEngineSelect').value;
-          $('connApiKeyWrap').classList.toggle('hidden', eng === 'gemini_neon_bridge');
-        }
-
-        $('openConnModalBtn').addEventListener('click', () => {
-          $('connGasUrlInput').value = state.conn.gasUrl || '';
-          $('connTokenInput').value = state.conn.token || '';
-          $('connAiEngineSelect').value = state.conn.aiEngine || 'gemini_gas';
-          $('connApiKeyInput').value = state.conn.apiKey || '';
-          syncConnApiKeyVisibility();
-          $('connModal').classList.remove('hidden');
-        });
-        $('connAiEngineSelect').addEventListener('change', syncConnApiKeyVisibility);
-        $('closeConnModalBtn').addEventListener('click', () => $('connModal').classList.add('hidden'));
-        $('testConnBtn').addEventListener('click', async () => {
-          state.conn.gasUrl = $('connGasUrlInput').value.trim();
-          state.conn.token = $('connTokenInput').value.trim();
-          state.conn.aiEngine = $('connAiEngineSelect').value;
-          state.conn.apiKey = $('connApiKeyInput').value.trim();
-          saveLocal();
-          if (window.SheetsSync && state.conn.gasUrl) {
-            await window.SheetsSync.ping(getSyncContext(), { silent: false });
-          } else if (state.conn.apiKey) {
-            showToast('🔑 직접 입력 Gemini API Key가 저장되었습니다. (로컬 AI 모드 준비 완료)', 'success');
-          } else {
-            showToast('GAS URL 또는 Gemini API Key를 입력해 주세요.', 'warn');
-          }
-        });
-        $('saveConnBtn').addEventListener('click', async () => {
-          state.conn.gasUrl = $('connGasUrlInput').value.trim();
-          state.conn.token = $('connTokenInput').value.trim();
-          state.conn.aiEngine = $('connAiEngineSelect').value;
-          state.conn.apiKey = $('connApiKeyInput').value.trim();
-          saveLocal();
-          $('connModal').classList.add('hidden');
-          if (window.SheetsSync && state.conn.gasUrl) {
-            await window.SheetsSync.ping(getSyncContext(), { silent: false });
-          } else {
-            showToast('GAS · AI 연결 설정을 저장했습니다.', 'success');
-          }
-        });
-
         document.querySelectorAll('.mode-btn').forEach((btn) => {
           btn.addEventListener('click', () => {
-            if (guardLocked('모드 전환')) return;
-            state.ws.meta.mode = btn.dataset.mode;
+            if (guardLocked('모드 변경')) return;
+            state.ws.meta.mode = btn.dataset.mode || 'subject';
             renderHeaderAndMeta();
             renderTab1();
             markDirtyAndScheduleSync(false);
           });
         });
 
+        $('lockToggleBtn').addEventListener('click', () => {
+          state.ws.locked = !state.ws.locked;
+          renderHeaderAndMeta();
+          markDirtyAndScheduleSync(false);
+          showToast(state.ws.locked ? '🔒 평가를 잠갔습니다.' : '🔓 평가 잠금을 해제했습니다.', 'info');
+        });
+
         $('gradeSelect').addEventListener('change', (e) => {
-          if (guardLocked('학년 변경')) return renderHeaderAndMeta();
+          if (guardLocked('학년 변경')) { e.target.value = String(state.ws.meta.grade || 3); return; }
           state.ws.meta.grade = Number(e.target.value) || 3;
           renderHeaderAndMeta();
           markDirtyAndScheduleSync(false);
         });
 
         $('subjectSelect').addEventListener('change', (e) => {
-          if (guardLocked('과목 변경')) return renderHeaderAndMeta();
+          if (guardLocked('과목 변경')) { e.target.value = String(state.ws.meta.subject || '국어'); return; }
           state.ws.meta.subject = e.target.value;
-          renderHeaderSheetBadge();
+          renderHeaderAndMeta();
           markDirtyAndScheduleSync(false);
         });
 
         $('densitySelect').addEventListener('change', (e) => {
-          state.ws.meta.narrativeDensity = e.target.value;
-          revalidateAllTab2Rows(true);
-          if (state.activeTab === 'tab2') renderTab2();
+          if (guardLocked('서술 밀도 변경')) { e.target.value = String(state.ws.meta.narrativeDensity || 'standard'); return; }
+          state.ws.meta.narrativeDensity = e.target.value || 'standard';
           markDirtyAndScheduleSync(false);
         });
 
-        $('addSampleRowsBtn').addEventListener('click', addSampleRows);
-        $('lockToggleBtn').addEventListener('click', () => {
-          state.ws.locked = !state.ws.locked;
-          renderHeaderAndMeta();
-          markDirtyAndScheduleSync(true);
-          showToast(state.ws.locked ? '🔒 평가를 잠금 상태로 전환했습니다.' : '🔓 평가 잠금을 해제했습니다.', 'info');
-        });
-        $('addStudentRowBtn').addEventListener('click', () => {
-          if (guardLocked('학생 추가')) return;
-          const nextNo = (state.ws.tab1Rows || []).length + 1;
-          state.ws.tab1Rows.push({
-            _id: `stu_${Date.now()}_${nextNo}`,
-            _checked: true,
-            '번호': nextNo,
-            '이름': '',
-            '개별고정활동': '',
-            '자율·자치 참여도': CREATIVE_DEFAULTS.autonomyLevels[0] || '적극 참여',
-            '동아리명': state.ws.meta.clubName || CREATIVE_DEFAULTS.clubName,
-            '성장·변화 유형': CREATIVE_DEFAULTS.growthTypes[0] || '없음',
-            '종합관찰메모': ''
+        $('addItemBtn').addEventListener('click', () => {
+          if (guardLocked('평가항목 추가')) return;
+          const inp = $('newItemInput');
+          const name = inp ? inp.value.trim() : '';
+          if (!name) return showToast('추가할 평가항목명을 입력해 주세요.', 'warn');
+          if (!isValidEvalItemName(name)) return showToast('메타·제어 열 이름은 평가항목으로 추가할 수 없습니다.', 'warn');
+          if ((state.ws.meta.items || []).some((it) => it.name === name)) {
+            return showToast('이미 같은 이름의 평가항목이 있습니다.', 'warn');
+          }
+          const cats = ['지식·이해', '과정·기능', '가치·태도'];
+          state.ws.meta.items.push({
+            id: `it_${Date.now()}`,
+            name,
+            category: cats[state.ws.meta.items.length % cats.length]
           });
+          if (inp) inp.value = '';
+          renderHeaderAndMeta();
           renderTab1();
           markDirtyAndScheduleSync(false);
         });
+
+        $('newItemInput').addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            $('addItemBtn').click();
+          }
+        });
+
+        $('itemsChipList').addEventListener('click', (e) => {
+          const btn = e.target.closest('.del-item-chip-btn');
+          if (!btn) return;
+          if (guardLocked('평가항목 삭제')) return;
+          if ((state.ws.meta.items || []).length <= 1) {
+            return showToast('평가항목은 최소 1개 이상 필요합니다.', 'warn');
+          }
+          state.ws.meta.items.splice(Number(btn.dataset.delItemIdx), 1);
+          renderHeaderAndMeta();
+          renderTab1();
+          markDirtyAndScheduleSync(false);
+        });
+
         $('toggleGeneralMemoColChk').addEventListener('change', (e) => {
           state.showGeneralMemoCol = e.target.checked;
           renderTab1();
+          saveLocal();
         });
+
+        $('addStudentRowBtn').addEventListener('click', addStudentRow);
+        $('addSampleRowsBtn').addEventListener('click', () => {
+          if (window.AppFrame && typeof window.AppFrame.openDetailMemoModal === 'function') {
+            const btn = $('fillFiveSampleBtn');
+            if (btn) btn.click();
+            else addStudentRow();
+          }
+        });
+
+        $('selectAllTab1Chk').addEventListener('change', (e) => {
+          const checked = e.target.checked;
+          (state.ws.tab1Rows || []).forEach((r) => { r._checked = checked; });
+          renderTab1();
+        });
+
+        // 탭 1 이벤트 위임 (4색 칩, 메모·필드 입력, 장문 상세 ⤢, 행 삭제 ×, Tab/Enter 이동)
+        $('tab1Tbody').addEventListener('click', (e) => {
+          const chip = e.target.closest('.t1-lvl-chip');
+          if (chip) {
+            if (guardLocked('성취 수준 선택')) return;
+            const tr = chip.closest('tr');
+            const row = (state.ws.tab1Rows || []).find((x) => x._id === tr.dataset.rowId);
+            if (!row) return;
+            const itemName = chip.dataset.itemName;
+            const lvl = chip.dataset.lvl;
+            row[itemName] = String(row[itemName] || '') === lvl ? '' : lvl;
+            renderTab1();
+            markDirtyAndScheduleSync(false);
+            return;
+          }
+
+          const detailBtn = e.target.closest('.t1-detail-btn');
+          if (detailBtn && window.AppFrame && typeof window.AppFrame.openDetailMemoModal === 'function') {
+            window.AppFrame.openDetailMemoModal(getFrameContext(), detailBtn.dataset.detailRowId);
+            return;
+          }
+
+          const delBtn = e.target.closest('.t1-del-row-btn');
+          if (delBtn && window.AppFrame && typeof window.AppFrame.deleteStudentRow === 'function') {
+            window.AppFrame.deleteStudentRow(getFrameContext(), delBtn.dataset.delRowId);
+          }
+        });
+
+        $('tab1Tbody').addEventListener('input', (e) => {
+          if (state.ws.locked) return;
+          const tr = e.target.closest('tr');
+          if (!tr) return;
+          const row = (state.ws.tab1Rows || []).find((x) => x._id === tr.dataset.rowId);
+          if (!row) return;
+
+          const memoItem = e.target.dataset.memoItem;
+          if (memoItem) {
+            setItemMemo(row, memoItem, e.target.value);
+            autoResizeTa(e.target);
+            markDirtyAndScheduleSync(false);
+            return;
+          }
+
+          const field = e.target.dataset.field;
+          if (field) {
+            row[field] = e.target.value;
+            if (e.target.classList.contains('auto-ta')) autoResizeTa(e.target);
+            markDirtyAndScheduleSync(false);
+          }
+        });
+
+        $('tab1Tbody').addEventListener('change', (e) => {
+          if (state.ws.locked) return;
+          const tr = e.target.closest('tr');
+          if (!tr) return;
+          const row = (state.ws.tab1Rows || []).find((x) => x._id === tr.dataset.rowId);
+          if (!row) return;
+          const field = e.target.dataset.field;
+          if (field) {
+            row[field] = e.target.value;
+            markDirtyAndScheduleSync(false);
+          }
+        });
+
+        $('tab1Tbody').addEventListener('keydown', (e) => {
+          const ctrl = e.target.closest('.t1-nav-input');
+          if (!ctrl) return;
+          if (e.key === 'Tab') {
+            e.preventDefault();
+            moveGridFocus('#tab1Tbody', '.t1-nav-input', ctrl, e.shiftKey ? 'prevCol' : 'nextCol');
+          } else if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            moveGridFocus('#tab1Tbody', '.t1-nav-input', ctrl, 'downRow');
+          }
+        });
+
+        // 탭 2 액션 및 인라인 편집(Tab/Enter/Esc/외부 더블클릭) + 상시 4종 AI 다듬기
+        $('genSelectedAiBtn').addEventListener('click', () => {
+          if (!window.AiEngine || typeof window.AiEngine.runBatchGeneration !== 'function') return;
+          window.AiEngine.runBatchGeneration({
+            state,
+            guardLocked,
+            showToast,
+            setProgress,
+            collectStudentMemos,
+            buildRowInputSummary,
+            callGasApi,
+            nowKst,
+            renderTab2,
+            markDirtyAndScheduleSync
+          }, true);
+        });
+
+        $('abortAiGenBtn').addEventListener('click', () => {
+          state.abortAiRequested = true;
+          showToast('⏹️ AI 작업 중단을 요청했습니다...', 'warn');
+        });
+
+        $('revalidateAllBtn').addEventListener('click', () => {
+          revalidateAllTab2Rows(false);
+          showToast('🛡️ 6중 재검증을 완료했습니다.', 'success');
+        });
+
+        $('autoRepairAllBtn').addEventListener('click', () => {
+          if (!window.PhaseH || typeof window.PhaseH.runAutoRepairAll !== 'function') return;
+          window.PhaseH.runAutoRepairAll({
+            state,
+            guardLocked,
+            showToast,
+            setProgress,
+            collectStudentMemos,
+            computeSentenceBlueprint: window.AiEngine && window.AiEngine.computeSentenceBlueprint,
+            assignActivitiesForStudent: window.AiEngine && window.AiEngine.assignActivitiesForStudent,
+            buildRowInputSummary,
+            calcNeisBytes,
+            nowKst,
+            callGasApi,
+            revalidateAllTab2Rows,
+            renderTab2,
+            markDirtyAndScheduleSync
+          });
+        });
+
+        $('clearSelectedResultsBtn').addEventListener('click', () => {
+          if (guardLocked('결과 지우기')) return;
+          let cleared = 0;
+          (state.ws.tab1Rows || []).forEach((r1, idx) => {
+            if (r1._checked && state.ws.tab2Rows[idx]) {
+              state.ws.tab2Rows[idx]['AI 중간 결과값'] = '';
+              state.ws.tab2Rows[idx]['최종 출력본(교사 수정)'] = '';
+              state.ws.tab2Rows[idx]['글자수'] = 0;
+              state.ws.tab2Rows[idx]['나이스 바이트'] = 0;
+              state.ws.tab2Rows[idx]['최종 수정일시'] = '';
+              cleared++;
+            }
+          });
+          revalidateAllTab2Rows(true);
+          renderTab2();
+          markDirtyAndScheduleSync(false);
+          showToast(`🗑️ 선택 학생 ${cleared}명의 결과를 지웠습니다.`, 'info');
+        });
+
+        $('copyNeisAllBtn').addEventListener('click', copyNeisAll);
+        $('exportExcelBtn').addEventListener('click', exportExcel);
+
         $('selectAllTab2Chk').addEventListener('change', (e) => {
           const checked = e.target.checked;
           (state.ws.tab1Rows || []).forEach((r) => { r._checked = checked; });
           renderTab2();
         });
 
-        $('addItemBtn').addEventListener('click', () => {
-          if (guardLocked('항목 추가')) return;
-          const name = $('newItemInput').value.trim();
-          if (!name) return;
-          if (!isValidEvalItemName(name)) {
-            showToast(`'${name}'은(는) 메타·제어 열 이름이므로 평가항목으로 추가할 수 없습니다.`, 'warn');
-            return;
-          }
-          if ((state.ws.meta.items || []).some((it) => it.name === name)) {
-            showToast(`이미 등록된 평가항목 '${name}'입니다.`, 'warn');
-            return;
-          }
-          const cats = ['지식·이해', '과정·기능', '가치·태도'];
-          state.ws.meta.items.push({ id: `it_${Date.now()}`, name, category: cats[state.ws.meta.items.length % cats.length] });
-          $('newItemInput').value = '';
-          renderHeaderAndMeta();
-          renderTab1();
-          markDirtyAndScheduleSync(false);
-        });
-
-        $('itemsChipList').addEventListener('click', (e) => {
-          const delBtn = e.target.closest('[data-del-item]');
-          if (!delBtn) return;
-          if (guardLocked('항목 삭제')) return;
-          if ((state.ws.meta.items || []).length <= 1) {
-            showToast('평가항목은 최소 1개 이상 필요합니다.', 'warn');
-            return;
-          }
-          const delId = delBtn.dataset.delItem;
-          state.ws.meta.items = (state.ws.meta.items || []).filter((it) => it.id !== delId);
-          renderHeaderAndMeta();
-          renderTab1();
-          markDirtyAndScheduleSync(false);
-        });
-
-        // 3단계 + 4-6단계: 4색 성취도 칩 1클릭 토글 · 상세 메모장(⤢) · 행 삭제(×)
-        $('tab1Tbody').addEventListener('click', (e) => {
-          const detailBtn = e.target.closest('.btn-open-detail-memo');
-          if (detailBtn) {
-            if (window.AppFrame && typeof window.AppFrame.openDetailMemoModal === 'function') {
-              window.AppFrame.openDetailMemoModal(getFrameContext(), detailBtn.dataset.rowId);
+        $('tab2Tbody').addEventListener('change', (e) => {
+          const chk = e.target.closest('.t2-row-chk');
+          if (!chk) return;
+          const r1 = (state.ws.tab1Rows || []).find((x) => x._id === chk.dataset.t2ChkId);
+          if (r1) {
+            r1._checked = chk.checked;
+            if (window.AppFrame && typeof window.AppFrame.refreshBatchBar === 'function') {
+              window.AppFrame.refreshBatchBar(getFrameContext());
             }
-            return;
           }
-
-          const delRowBtn = e.target.closest('.btn-del-student-row');
-          if (delRowBtn) {
-            if (window.AppFrame && typeof window.AppFrame.deleteStudentRow === 'function') {
-              window.AppFrame.deleteStudentRow(getFrameContext(), delRowBtn.dataset.rowId);
-            }
-            return;
-          }
-
-          const chipBtn = e.target.closest('.lvl-chip-btn');
-          if (!chipBtn) return;
-          if (guardLocked('성취 수준 변경')) return;
-          const rowId = chipBtn.dataset.rowId;
-          const itemName = chipBtn.dataset.itemName;
-          const clickedLvl = chipBtn.dataset.level;
-          const row = state.ws.tab1Rows.find((r) => r._id === rowId);
-          if (!row) return;
-
-          const prev = normalizeLevelVal(row[itemName]);
-          const nextVal = prev === clickedLvl ? '' : clickedLvl;
-          row[itemName] = nextVal;
-
-          // 해당 셀의 칩 그룹 클래스만 즉시 갱신 (스크롤·포커스 튕김 0)
-          const group = chipBtn.parentElement;
-          if (group) {
-            group.querySelectorAll('.lvl-chip-btn').forEach((btn) => {
-              const cfg = LEVEL_CHIPS.find((c) => c.value === btn.dataset.level);
-              if (!cfg) return;
-              const isAct = nextVal === cfg.value;
-              btn.className = `lvl-chip-btn px-2 py-0.5 rounded-lg border text-[11px] font-extrabold transition ${isAct ? cfg.activeCls : cfg.idleCls}`;
-            });
-          }
-
-          renderDistribution();
-          markDirtyAndScheduleSync(false);
-        });
-
-        $('tab1Tbody').addEventListener('keydown', (e) => {
-          const cell = e.target.closest('[data-nav-cell="1"]');
-          if (!cell) return;
-          if (e.isComposing) return;
-
-          // Alt + 방향키 이동 유지
-          if (e.altKey && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
-            e.preventDefault();
-            moveTab1NavCell(cell, e.key);
-            return;
-          }
-
-          // 5-3단계: Tab / Shift+Tab → 옆칸(오른쪽/왼쪽) 이동
-          if (e.key === 'Tab') {
-            e.preventDefault();
-            moveTab1NavCell(cell, e.shiftKey ? 'ArrowLeft' : 'ArrowRight');
-            return;
-          }
-
-          // 5-3단계: Enter → 아래칸 이동 (textarea 줄바꿈은 Shift+Enter)
-          if (e.key === 'Enter' && !e.shiftKey) {
-            e.preventDefault();
-            cell.dispatchEvent(new Event('change', { bubbles: true }));
-            moveTab1NavCell(cell, 'ArrowDown');
-          }
-        });
-
-        $('tab1Tbody').addEventListener('input', (e) => {
-          if (state.ws.locked) return;
-          const ta = e.target.closest('textarea.auto-ta');
-          if (ta) autoResizeTa(ta);
-
-          const inp = e.target.closest('.t1-inp');
-          if (inp) {
-            const row = state.ws.tab1Rows.find((r) => r._id === inp.dataset.rowId);
-            if (row) { row[inp.dataset.field] = inp.value; markDirtyAndScheduleSync(false); }
-            return;
-          }
-          const memoInp = e.target.closest('.t1-memo');
-          if (memoInp) {
-            const row = state.ws.tab1Rows.find((r) => r._id === memoInp.dataset.rowId);
-            if (row) { setItemMemo(row, memoInp.dataset.memoItem, memoInp.value); markDirtyAndScheduleSync(false); }
-          }
-        });
-
-        $('tab1Tbody').addEventListener('change', (e) => {
-          const chk = e.target.closest('.t1-chk');
-          if (chk) {
-            const tr = chk.closest('tr');
-            const idx = Array.from($('tab1Tbody').children).indexOf(tr);
-            if (state.ws.tab1Rows[idx]) state.ws.tab1Rows[idx]._checked = chk.checked;
-            saveLocal();
-            return;
-          }
-          if (guardLocked('입력 수정')) return renderTab1();
-          const inp = e.target.closest('.t1-inp');
-          if (inp) {
-            const row = state.ws.tab1Rows.find((r) => r._id === inp.dataset.rowId);
-            if (row) { row[inp.dataset.field] = inp.value; markDirtyAndScheduleSync(false); }
-            return;
-          }
-          const memoInp = e.target.closest('.t1-memo');
-          if (memoInp) {
-            const row = state.ws.tab1Rows.find((r) => r._id === memoInp.dataset.rowId);
-            if (row) { setItemMemo(row, memoInp.dataset.memoItem, memoInp.value); markDirtyAndScheduleSync(false); }
-          }
-        });
-
-        $('genSelectedAiBtn').addEventListener('click', () => runBatchGeneration(true));
-        $('abortAiGenBtn').addEventListener('click', () => {
-          state.abortAiRequested = true;
-          showToast('⏹️ 현재 학생 처리 후 AI 작업을 중단합니다...', 'warn');
-        });
-        $('revalidateAllBtn').addEventListener('click', () => { revalidateAllTab2Rows(false); showToast('6중 재검증을 완료했습니다.', 'info'); });
-        $('autoRepairAllBtn').addEventListener('click', () => {
-          if (!window.PhaseH) return showToast('repair-engine.js 연결을 확인해 주세요.', 'error');
-          window.PhaseH.runAutoRepairAll(getPhaseHContext());
-        });
-
-        $('clearSelectedResultsBtn').addEventListener('click', () => {
-          if (guardLocked('결과 지우기')) return;
-          state.ws.tab2Rows.forEach((r2, idx) => {
-            if (state.ws.tab1Rows[idx] && state.ws.tab1Rows[idx]._checked) {
-              r2['AI 중간 결과값'] = '';
-              r2['최종 출력본(교사 수정)'] = '';
-              r2._guardDetail = null;
-            }
-          });
-          renderTab2();
-          markDirtyAndScheduleSync(false);
         });
 
         $('tab2Tbody').addEventListener('dblclick', (e) => {
-          const box = e.target.closest('[data-edit-row]');
-          if (!box || guardLocked('직접 수정')) return;
-          const targetId = box.dataset.editRow;
-          if (state.inlineEditId && state.inlineEditId !== targetId) {
-            commitInlineEdit(targetId);
-          } else {
-            state.inlineEditId = targetId;
-            renderTab2();
-          }
+          const cell = e.target.closest('.t2-final-cell');
+          if (!cell) return;
+          if (guardLocked('최종 출력본 수정')) return;
+          state.inlineEditId = cell.dataset.t2FinalId;
+          renderTab2();
+          setTimeout(() => {
+            const ta = $('tab2Tbody') && $('tab2Tbody').querySelector(`[data-t2-edit-id="${state.inlineEditId}"]`);
+            if (ta) { ta.focus(); const len = ta.value.length; ta.setSelectionRange(len, len); }
+          }, 0);
         });
 
-        // 5-3단계: 탭 2 편집 중 키보드 제어 (Esc 이탈 · Enter 아래칸 · Tab 옆/다음칸)
         $('tab2Tbody').addEventListener('keydown', (e) => {
-          const ta = e.target.closest('[data-inline-ta]');
-          if (!ta || e.isComposing) return;
+          const finalCell = e.target.closest('.t2-final-cell');
+          if (finalCell) {
+            if (e.key === 'Tab') {
+              e.preventDefault();
+              moveGridFocus('#tab2Tbody', '.t2-final-cell', finalCell, e.shiftKey ? 'prevCol' : 'nextCol');
+            } else if (e.key === 'Enter') {
+              e.preventDefault();
+              moveGridFocus('#tab2Tbody', '.t2-final-cell', finalCell, 'downRow');
+            }
+            return;
+          }
 
+          const editTa = e.target.closest('.t2-inline-ta');
+          if (!editTa) return;
+          const rowId = editTa.dataset.t2EditId;
           if (e.key === 'Escape') {
             e.preventDefault();
-            commitInlineEdit(null);
-            return;
-          }
-
-          if (e.key === 'Enter' && !e.shiftKey) {
+            commitInlineEdit(rowId, editTa.value, null);
+          } else if (e.key === 'Tab') {
             e.preventDefault();
-            const rows = state.ws.tab2Rows || [];
-            const curIdx = rows.findIndex((r) => r._id === state.inlineEditId);
-            const nextId = (curIdx >= 0 && curIdx + 1 < rows.length) ? rows[curIdx + 1]._id : null;
-            commitInlineEdit(nextId);
-            return;
-          }
-
-          if (e.key === 'Tab') {
+            commitInlineEdit(rowId, editTa.value, e.shiftKey ? 'prev' : 'next');
+          } else if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
-            const rows = state.ws.tab2Rows || [];
-            const curIdx = rows.findIndex((r) => r._id === state.inlineEditId);
-            const nextIdx = e.shiftKey ? curIdx - 1 : curIdx + 1;
-            const nextId = (nextIdx >= 0 && nextIdx < rows.length) ? rows[nextIdx]._id : null;
-            commitInlineEdit(nextId);
+            commitInlineEdit(rowId, editTa.value, 'down');
           }
-        });
-
-        // 5-3단계: 탭 2 입력칸 외의 빈 영역 더블클릭 시 저장 후 편집 모드 이탈
-        document.addEventListener('dblclick', (e) => {
-          if (state.activeTab !== 'tab2' || !state.inlineEditId) return;
-          if (e.target.closest('[data-inline-ta]') || e.target.closest('[data-edit-row]') || e.target.closest('.btn-inline-save') || e.target.closest('.btn-inline-cancel')) {
-            return;
-          }
-          commitInlineEdit(null);
         });
 
         $('tab2Tbody').addEventListener('click', (e) => {
-          const t2Chk = e.target.closest('.t2-chk');
-          if (t2Chk) {
-            const row1 = state.ws.tab1Rows.find((r) => r._id === t2Chk.dataset.rowId);
-            if (row1) { row1._checked = t2Chk.checked; saveLocal(); }
+          const saveBtn = e.target.closest('.t2-inline-save');
+          if (saveBtn) {
+            const rowId = saveBtn.dataset.t2SaveId;
+            const ta = $('tab2Tbody') && $('tab2Tbody').querySelector(`[data-t2-edit-id="${rowId}"]`);
+            commitInlineEdit(rowId, ta ? ta.value : '', null);
             return;
           }
-          if (e.target.closest('.btn-inline-cancel')) {
-            state.inlineEditId = null;
-            renderTab2();
+
+          const promoteBtn = e.target.closest('.t2-promote-btn');
+          if (promoteBtn) {
+            if (guardLocked('최종본 반영')) return;
+            const rowId = promoteBtn.dataset.t2PromoteId;
+            const r2 = (state.ws.tab2Rows || []).find((x) => x._id === rowId);
+            if (!r2) return;
+            const aiTxt = String(r2['AI 중간 결과값'] || '').trim();
+            if (!aiTxt) return;
+            commitInlineEdit(rowId, aiTxt, null);
+            showToast('↩ AI 중간 결과값을 최종 출력본으로 옮겼습니다.', 'info');
             return;
           }
-          if (e.target.closest('.btn-inline-save')) {
-            commitInlineEdit(null);
+
+          const PH = window.PhaseH;
+          if (!PH) return;
+
+          const repairCtx = {
+            state,
+            guardLocked,
+            showToast,
+            setProgress,
+            collectStudentMemos,
+            computeSentenceBlueprint: window.AiEngine && window.AiEngine.computeSentenceBlueprint,
+            assignActivitiesForStudent: window.AiEngine && window.AiEngine.assignActivitiesForStudent,
+            buildRowInputSummary,
+            calcNeisBytes,
+            nowKst,
+            callGasApi,
+            revalidateAllTab2Rows,
+            renderTab2,
+            markDirtyAndScheduleSync
+          };
+
+          const polishBtn = e.target.closest('.btn-h-polish');
+          if (polishBtn && typeof PH.runAiPolishMode === 'function') {
+            PH.runAiPolishMode(repairCtx, polishBtn.dataset.rowId, polishBtn.dataset.polishMode || 'refine');
             return;
           }
-          if (window.PhaseH) {
-            const pol = e.target.closest('.btn-h-polish');
-            if (pol && typeof window.PhaseH.runAiPolishMode === 'function') {
-              window.PhaseH.runAiPolishMode(getPhaseHContext(), pol.dataset.rowId, pol.dataset.polishMode);
-              return;
-            }
-            const qf = e.target.closest('.btn-h-quickfix');
-            if (qf) { window.PhaseH.runRuleQuickFix(getPhaseHContext(), qf.dataset.rowId, qf.dataset.issueId); return; }
-            const ar = e.target.closest('.btn-h-airepair');
-            if (ar) { window.PhaseH.runAiTargetedRepair(getPhaseHContext(), ar.dataset.rowId, ar.dataset.issueId, false); return; }
-            const rr = e.target.closest('.btn-h-rowrepair');
-            if (rr) { window.PhaseH.runRowHybridRepair(getPhaseHContext(), rr.dataset.rowId, false); return; }
-            const ad = e.target.closest('.btn-h-apply-diff');
-            if (ad) { window.PhaseH.applyPendingDiff(getPhaseHContext(), ad.dataset.rowId); return; }
-            const cd = e.target.closest('.btn-h-cancel-diff');
-            if (cd) { window.PhaseH.cancelPendingDiff(getPhaseHContext(), cd.dataset.rowId); return; }
-            const ud = e.target.closest('.btn-h-undo-repair');
-            if (ud) { window.PhaseH.undoLastRepair(getPhaseHContext(), ud.dataset.rowId); return; }
-          }
-          const copyAi = e.target.closest('.btn-copy-ai');
-          if (copyAi && !guardLocked('최종본 반영')) {
-            const r2 = state.ws.tab2Rows.find((r) => r._id === copyAi.dataset.copyAiId);
-            if (r2) {
-              r2['최종 출력본(교사 수정)'] = r2['AI 중간 결과값'];
-              r2['최종 수정일시'] = nowKst();
-              revalidateAllTab2Rows(true);
-              renderTab2();
-              markDirtyAndScheduleSync(false);
-            }
+
+          const quickBtn = e.target.closest('.btn-h-quickfix');
+          if (quickBtn && typeof PH.runRuleQuickFix === 'function') {
+            PH.runRuleQuickFix(repairCtx, quickBtn.dataset.rowId, quickBtn.dataset.issueId);
             return;
           }
-          const clr = e.target.closest('.btn-clear-t2');
-          if (clr && !guardLocked('지우기')) {
-            const r2 = state.ws.tab2Rows.find((r) => r._id === clr.dataset.clearId);
-            if (r2) {
-              r2['AI 중간 결과값'] = '';
-              r2['최종 출력본(교사 수정)'] = '';
-              r2._guardDetail = null;
-              renderTab2();
-              markDirtyAndScheduleSync(false);
-            }
+
+          const aiBtn = e.target.closest('.btn-h-airepair');
+          if (aiBtn && typeof PH.runAiTargetedRepair === 'function') {
+            PH.runAiTargetedRepair(repairCtx, aiBtn.dataset.rowId, aiBtn.dataset.issueId, false);
+            return;
+          }
+
+          const rowBtn = e.target.closest('.btn-h-rowrepair');
+          if (rowBtn && typeof PH.runRowHybridRepair === 'function') {
+            PH.runRowHybridRepair(repairCtx, rowBtn.dataset.rowId, false);
+            return;
+          }
+
+          const applyDiffBtn = e.target.closest('.btn-h-apply-diff');
+          if (applyDiffBtn && typeof PH.applyPendingDiff === 'function') {
+            PH.applyPendingDiff(repairCtx, applyDiffBtn.dataset.rowId);
+            return;
+          }
+
+          const cancelDiffBtn = e.target.closest('.btn-h-cancel-diff');
+          if (cancelDiffBtn && typeof PH.cancelPendingDiff === 'function') {
+            PH.cancelPendingDiff(repairCtx, cancelDiffBtn.dataset.rowId);
+            return;
+          }
+
+          const undoBtn = e.target.closest('.btn-h-undo-repair');
+          if (undoBtn && typeof PH.undoLastRepair === 'function') {
+            PH.undoLastRepair(repairCtx, undoBtn.dataset.rowId);
           }
         });
 
-        $('copyNeisAllBtn').addEventListener('click', () => {
-          const lines = (state.ws.tab2Rows || []).map((r) => `${r['번호']} ${r['이름']}: ${r['최종 출력본(교사 수정)'] || r['AI 중간 결과값'] || ''}`);
-          navigator.clipboard && navigator.clipboard.writeText(lines.join('\n')).then(() => showToast('나이스 일괄 복사를 완료했습니다.', 'success'));
+        // 탭 2 인라인 편집 중 입력칸 바깥 빈 영역 더블클릭 시 자동 저장 후 종료
+        document.addEventListener('dblclick', (e) => {
+          if (!state.inlineEditId) return;
+          if (e.target.closest('.t2-inline-ta') || e.target.closest('.t2-final-cell') || e.target.closest('.t2-inline-save')) {
+            return;
+          }
+          const activeId = state.inlineEditId;
+          const ta = $('tab2Tbody') && $('tab2Tbody').querySelector(`[data-t2-edit-id="${activeId}"]`);
+          commitInlineEdit(activeId, ta ? ta.value : '', null);
         });
 
-        $('exportExcelBtn').addEventListener('click', () => {
-          if (!window.XLSX) return showToast('엑셀 라이브러리를 불러오지 못했습니다.', 'error');
-          const data = (state.ws.tab2Rows || []).map((r) => ({
-            '번호': r['번호'],
-            '이름': r['이름'],
-            '입력요약': r['입력요약'],
-            '최종출력본': r['최종 출력본(교사 수정)'] || r['AI 중간 결과값'] || '',
-            '검증상태': r._guardDetail ? r._guardDetail.statusLabel : '대기'
-          }));
-          const wsSheet = window.XLSX.utils.json_to_sheet(data);
-          const wb = window.XLSX.utils.book_new();
-          window.XLSX.utils.book_append_sheet(wb, wsSheet, '결과');
-          window.XLSX.writeFile(wb, `수행평가_${state.ws.meta.subject || '결과'}.xlsx`);
+        // GAS · AI 연결 모달
+        $('openConnModalBtn').addEventListener('click', () => {
+          $('connGasUrlInput').value = state.conn.gasUrl || '';
+          $('connTokenInput').value = state.conn.token || '';
+          $('connAiEngineSelect').value = state.conn.aiEngine || 'gemini_gas';
+          $('connApiKeyInput').value = state.conn.apiKey || '';
+          $('connModal').classList.remove('hidden');
+        });
+        $('closeConnModalBtn').addEventListener('click', () => $('connModal').classList.add('hidden'));
+        $('saveConnBtn').addEventListener('click', async () => {
+          state.conn.gasUrl = $('connGasUrlInput').value.trim();
+          state.conn.token = $('connTokenInput').value.trim();
+          state.conn.aiEngine = $('connAiEngineSelect').value || 'gemini_gas';
+          state.conn.apiKey = $('connApiKeyInput').value.trim();
+          saveLocal();
+          $('connModal').classList.add('hidden');
+          if (window.SheetsSync && state.conn.gasUrl) {
+            await window.SheetsSync.ping(getSyncContext(), { silent: false });
+          } else {
+            showToast('🔑 연결 설정을 로컬에 저장했습니다.', 'success');
+          }
+        });
+        $('testConnBtn').addEventListener('click', async () => {
+          state.conn.gasUrl = $('connGasUrlInput').value.trim();
+          state.conn.token = $('connTokenInput').value.trim();
+          state.conn.aiEngine = $('connAiEngineSelect').value || 'gemini_gas';
+          state.conn.apiKey = $('connApiKeyInput').value.trim();
+          saveLocal();
+          if (window.SheetsSync) {
+            await window.SheetsSync.ping(getSyncContext(), { silent: false });
+          }
         });
       }
 
-      loadLocal();
-      bindEvents();
-      renderHeaderAndMeta();
-      switchView('tab1');
-      if (window.SheetsSync) {
-        window.SheetsSync.refreshBadgeFromState();
-        if (state.conn.gasUrl) {
-          window.SheetsSync.ping(getSyncContext(), { silent: true });
+      function init() {
+        loadLocal();
+        if (window.AppFrame && typeof window.AppFrame.mount === 'function') {
+          window.AppFrame.mount(getFrameContext);
+        }
+        renderHeaderAndMeta();
+        renderTab1();
+        bindEvents();
+        if (window.AppFrame && typeof window.AppFrame.bindEvents === 'function') {
+          window.AppFrame.bindEvents(getFrameContext);
+        }
+        if (window.SheetsSync) {
+          if (typeof window.SheetsSync.bindModalEvents === 'function') {
+            window.SheetsSync.bindModalEvents(getSyncContext);
+          }
+          window.SheetsSync.refreshBadgeFromState();
+          if (state.conn.gasUrl) {
+            window.SheetsSync.ping(getSyncContext(), { silent: true });
+          }
         }
       }
-      window.addEventListener('beforeunload', (e) => {
-        if (window.SheetsSync && window.SheetsSync.hasUnsavedChanges()) {
-          e.preventDefault();
-          e.returnValue = '';
-        }
-      });
+
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', init);
+      } else {
+        init();
+      }
     })();
   </script>
 </body>
