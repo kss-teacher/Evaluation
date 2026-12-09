@@ -527,16 +527,24 @@
             const canScrollX = box.scrollWidth > box.clientWidth + 1;
             if (!canScrollY && !canScrollX) return;
 
+            // 내부 스크롤이 이미 끝에 닿았을 때만 페이지 스크롤로 자연스럽게 넘김
             if (canScrollY && Math.abs(e.deltaY) >= Math.abs(e.deltaX)) {
               const prevTop = box.scrollTop;
-              box.scrollTop += e.deltaY;
-              if (box.scrollTop !== prevTop || (box.scrollTop === 0 && e.deltaY < 0) || (box.scrollTop + box.clientHeight >= box.scrollHeight - 1 && e.deltaY > 0)) {
+              const atTop = prevTop <= 0 && e.deltaY < 0;
+              const atBottom = prevTop + box.clientHeight >= box.scrollHeight - 1 && e.deltaY > 0;
+              if (!atTop && !atBottom) {
+                box.scrollTop = Math.max(0, Math.min(box.scrollHeight - box.clientHeight, prevTop + e.deltaY));
                 e.preventDefault();
               }
             } else if (canScrollX && (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY))) {
               const delta = Math.abs(e.deltaX) > 0 ? e.deltaX : e.deltaY;
-              box.scrollLeft += delta;
-              e.preventDefault();
+              const prevLeft = box.scrollLeft;
+              const atLeft = prevLeft <= 0 && delta < 0;
+              const atRight = prevLeft + box.clientWidth >= box.scrollWidth - 1 && delta > 0;
+              if (!atLeft && !atRight) {
+                box.scrollLeft = Math.max(0, Math.min(box.scrollWidth - box.clientWidth, prevLeft + delta));
+                e.preventDefault();
+              }
             }
           } catch (_) {}
         }, { passive: false });
