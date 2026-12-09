@@ -15,77 +15,111 @@
     * { font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, system-ui, sans-serif; }
     .sticky-col-shadow { box-shadow: 2px 0 6px -2px rgba(15, 23, 42, 0.12); }
     .masked-token { -webkit-text-security: disc; }
+    .auto-ta { overflow-y: hidden; resize: none; }
   </style>
 </head>
 <body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col">
   <header class="bg-white border-b border-slate-200 px-4 py-3 sticky top-0 z-30">
     <div class="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-3">
-      <div>
-        <h1 class="text-base sm:text-lg font-extrabold text-slate-900">초등 수행평가·창체·행발 올인원 AI 워크스페이스</h1>
-        <p class="text-[11px] text-slate-500">2022 개정 교육과정 · 규칙(writing-rules.js) · AI(ai-engine.js) · 교정(repair-engine.js) · 시트(sheets-sync.js)</p>
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-9 h-9 rounded-2xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white font-black flex items-center justify-center shadow-sm shrink-0">초</div>
+        <div class="min-w-0">
+          <div class="flex flex-wrap items-center gap-2">
+            <h1 class="text-base sm:text-lg font-extrabold text-slate-900 truncate">초등 수행평가·창체·행발 올인원 AI</h1>
+            <span id="headerSheetTitleBadge" class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-700 text-[11px] font-extrabold max-w-[320px] truncate">로컬 워크스페이스</span>
+          </div>
+          <p class="text-[11px] text-slate-500">2022 개정 교육과정 · 2026 생기부 기재요령 · Phase H 6중 검증 &amp; 교정 엔진</p>
+        </div>
       </div>
       <div class="flex flex-wrap items-center gap-2 text-xs">
         <span id="syncStatusBadge" class="px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 font-bold">로컬 준비</span>
-        <button type="button" id="openLoadSheetModalBtn" class="px-2.5 py-1.5 rounded-xl font-bold border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100">📂 시트 불러오기</button>
-        <button type="button" id="openCreatePairModalBtn" class="px-2.5 py-1.5 rounded-xl font-bold border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100">➕ 새 평가 시트</button>
-        <button type="button" id="saveSheetNowBtn" class="px-2.5 py-1.5 rounded-xl font-bold border border-slate-300 bg-white hover:bg-slate-50 text-slate-700">☁️ 저장</button>
-        <button type="button" id="switchTab1Btn" class="px-3 py-1.5 rounded-xl font-extrabold bg-indigo-600 text-white">탭 1 · 입력 표</button>
-        <button type="button" id="switchTab2Btn" class="px-3 py-1.5 rounded-xl font-extrabold bg-slate-100 text-slate-700 hover:bg-slate-200">탭 2 · AI 생성·검증</button>
-        <button type="button" id="openConnModalBtn" class="px-3 py-1.5 rounded-xl font-bold border border-slate-300 bg-white hover:bg-slate-50">🔑 GAS·AI 설정</button>
+        <button type="button" id="openLoadSheetModalBtn" class="px-2.5 py-1.5 rounded-xl font-bold border border-slate-800 bg-slate-900 text-white hover:bg-slate-800">📂 시트 불러오기</button>
+        <button type="button" id="openEvalSetupModalBtn" class="px-3 py-1.5 rounded-xl font-extrabold bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white shadow-sm">⚙️ 평가 설정·새 시트</button>
+        <button type="button" id="openCreatePairModalBtn" class="hidden" aria-hidden="true"></button>
+        <button type="button" id="saveSheetNowBtn" class="px-2.5 py-1.5 rounded-xl font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm">☁️ 시트 즉시 저장</button>
+        <button type="button" id="openConnModalBtn" class="px-3 py-1.5 rounded-xl font-bold border border-slate-300 bg-white hover:bg-slate-50">🔑 GAS·AI</button>
       </div>
     </div>
   </header>
 
   <main class="max-w-[1600px] w-full mx-auto px-4 py-4 flex-1 space-y-4">
-    <section class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
+    <!-- 모드 전환 + 탭 전환 + 빠른 설정 바 -->
+    <section class="bg-white border border-slate-200 rounded-2xl p-3.5 shadow-sm space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex flex-wrap items-center gap-1.5">
-          <button type="button" data-mode="subject" class="mode-btn px-3 py-1.5 rounded-xl text-xs font-extrabold bg-indigo-600 text-white">교과 수행평가</button>
-          <button type="button" data-mode="creative_auto_club" class="mode-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-700">창체(자율·동아리)</button>
-          <button type="button" data-mode="creative_career" class="mode-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-700">창체(진로)</button>
-          <button type="button" data-mode="behavior" class="mode-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-700">행동특성·종합의견</button>
+          <button type="button" data-mode="subject" class="mode-btn px-3 py-1.5 rounded-xl text-xs font-extrabold bg-indigo-600 text-white">📘 교과 수행평가</button>
+          <button type="button" data-mode="creative_auto_club" class="mode-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-700">🌱 창체(자율·동아리)</button>
+          <button type="button" data-mode="creative_career" class="mode-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-700">🧭 창체(진로)</button>
+          <button type="button" data-mode="behavior" class="mode-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-700">💛 행동특성·종합의견</button>
         </div>
-        <div class="flex flex-wrap items-center gap-2 text-xs">
-          <label class="font-bold text-slate-600">학년</label>
-          <select id="gradeSelect" class="border border-slate-300 rounded-lg px-2 py-1 font-bold">
-            <option value="1">1학년</option><option value="2">2학년</option><option value="3">3학년</option>
-            <option value="4">4학년</option><option value="5">5학년</option><option value="6">6학년</option>
-          </select>
+        <div class="flex flex-wrap items-center gap-1.5 text-xs">
+          <button type="button" id="switchTab1Btn" class="px-3 py-1.5 rounded-xl font-extrabold bg-indigo-600 text-white">📋 탭 1 · 고속 입력 표</button>
+          <button type="button" id="switchTab2Btn" class="px-3 py-1.5 rounded-xl font-extrabold bg-slate-100 text-slate-700 hover:bg-slate-200">✨ 탭 2 · AI 생성·검수·출력</button>
+          <button type="button" id="lockToggleBtn" class="px-2.5 py-1.5 rounded-xl font-bold bg-amber-50 text-amber-800 border border-amber-200">🔓 평가 잠금</button>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-xs">
+        <div id="subjectConfigBar" class="flex flex-wrap items-center gap-2">
+          <span class="font-extrabold text-slate-700">평가항목:</span>
+          <div id="itemsChipList" class="flex flex-wrap items-center gap-1.5"></div>
+          <input id="newItemInput" type="text" placeholder="새 평가항목명 입력" class="border border-slate-300 rounded-lg px-2.5 py-1 text-xs" />
+          <button type="button" id="addItemBtn" class="px-2.5 py-1 rounded-lg bg-slate-800 text-white font-bold">+ 항목 추가</button>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <label class="flex items-center gap-1 font-bold text-slate-600">
+            <span>학년</span>
+            <select id="gradeSelect" class="border border-slate-300 rounded-lg px-2 py-1 font-bold bg-white">
+              <option value="1">1학년</option><option value="2">2학년</option><option value="3">3학년</option>
+              <option value="4">4학년</option><option value="5">5학년</option><option value="6">6학년</option>
+            </select>
+          </label>
           <label id="subjectWrap" class="flex items-center gap-1 font-bold text-slate-600">
             <span>과목</span>
-            <select id="subjectSelect" class="border border-slate-300 rounded-lg px-2 py-1 font-bold"></select>
+            <select id="subjectSelect" class="border border-slate-300 rounded-lg px-2 py-1 font-bold bg-white"></select>
           </label>
           <label class="flex items-center gap-1 font-bold text-slate-600">
             <span>서술 밀도</span>
-            <select id="densitySelect" class="border border-slate-300 rounded-lg px-2 py-1 font-bold">
+            <select id="densitySelect" class="border border-slate-300 rounded-lg px-2 py-1 font-bold bg-white">
               <option value="compact">간결</option>
               <option value="standard" selected>표준</option>
               <option value="detailed">상세</option>
             </select>
           </label>
-          <button type="button" id="addSampleRowsBtn" class="px-2.5 py-1.5 rounded-xl font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100">샘플 학급 채우기</button>
-          <button type="button" id="lockToggleBtn" class="px-2.5 py-1.5 rounded-xl font-bold bg-amber-50 text-amber-800 border border-amber-200">🔓 평가 잠금</button>
         </div>
-      </div>
-
-      <div id="subjectConfigBar" class="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 text-xs">
-        <span class="font-extrabold text-slate-700">평가항목:</span>
-        <div id="itemsChipList" class="flex flex-wrap items-center gap-1.5"></div>
-        <input id="newItemInput" type="text" placeholder="새 평가항목명 입력" class="border border-slate-300 rounded-lg px-2.5 py-1 text-xs" />
-        <button type="button" id="addItemBtn" class="px-2.5 py-1 rounded-lg bg-slate-800 text-white font-bold">+ 항목 추가</button>
       </div>
     </section>
 
+    <!-- 탭 1: 고속 입력 표 -->
     <section id="tab1Section" class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="flex items-center gap-2 text-xs">
-          <button type="button" id="addStudentRowBtn" class="px-3 py-1.5 rounded-xl font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">+ 학생 추가</button>
-          <label class="flex items-center gap-1 font-bold text-slate-600 cursor-pointer">
-            <input type="checkbox" id="toggleGeneralMemoColChk" checked class="accent-indigo-600" />
+      <!-- 상단 제어 툴바 + 행 높이 + 성취도 분포 요약 -->
+      <div class="flex flex-wrap items-center justify-between gap-2.5">
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <button type="button" id="addStudentRowBtn" class="px-3 py-1.5 rounded-xl font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100">+ 1명 추가</button>
+          <button type="button" id="addSampleRowsBtn" class="px-3 py-1.5 rounded-xl font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100">🪄 샘플 학급 채우기</button>
+          <button type="button" id="goTab2QuickBtn" class="px-3 py-1.5 rounded-xl font-extrabold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm">✨ 탭 2 AI 생성으로 이동 →</button>
+        </div>
+        <div class="flex flex-wrap items-center gap-2.5 text-xs">
+          <label class="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-violet-50 border border-violet-200 font-bold text-violet-800 cursor-pointer">
+            <input type="checkbox" id="toggleGeneralMemoColChk" checked class="accent-violet-600" />
             <span>종합 관찰 메모 열</span>
           </label>
+          <div class="inline-flex items-center rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-bold">
+            <span class="px-2 text-slate-500">행 높이:</span>
+            <button type="button" data-density="compact" class="row-density-btn px-2 py-0.5 rounded-lg text-slate-600">좁게</button>
+            <button type="button" data-density="normal" class="row-density-btn px-2 py-0.5 rounded-lg bg-white text-indigo-700 shadow-sm">보통</button>
+            <button type="button" data-density="wide" class="row-density-btn px-2 py-0.5 rounded-lg text-slate-600">넓게</button>
+          </div>
+          <div id="distributionSummary" class="flex flex-wrap items-center gap-1.5 text-xs font-extrabold"></div>
         </div>
-        <div id="distributionSummary" class="text-xs text-slate-500 font-semibold"></div>
+      </div>
+
+      <!-- 3단계: 상단 3색 성취도 분포 바 (교과 모드 전용) -->
+      <div id="distributionBarWrap" class="w-full h-2.5 rounded-full bg-slate-100 overflow-hidden flex shadow-inner">
+        <div id="distBarHigh" class="h-full bg-indigo-500 transition-all duration-300" style="width:0%"></div>
+        <div id="distBarMid" class="h-full bg-emerald-500 transition-all duration-300" style="width:0%"></div>
+        <div id="distBarGrowth" class="h-full bg-amber-400 transition-all duration-300" style="width:0%"></div>
+        <div id="distBarSupport" class="h-full bg-rose-500 transition-all duration-300" style="width:0%"></div>
       </div>
 
       <div class="overflow-x-auto border border-slate-200 rounded-xl">
@@ -96,6 +130,7 @@
       </div>
     </section>
 
+    <!-- 탭 2: AI 생성·검수·출력 -->
     <section id="tab2Section" class="hidden bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex flex-wrap items-center gap-2 text-xs">
@@ -131,7 +166,7 @@
               <th class="px-2.5 py-2.5 text-left border-r border-slate-200">입력 요약</th>
               <th class="px-2.5 py-2.5 text-left border-r border-slate-200">AI 결과</th>
               <th class="px-2.5 py-2.5 text-left border-r border-slate-200">최종 출력본 (더블클릭 수정)</th>
-              <th class="px-2.5 py-2.5 w-64 text-left">6중 검증 & 교정</th>
+              <th class="px-2.5 py-2.5 w-64 text-left">6중 검증 &amp; 교정</th>
             </tr>
           </thead>
           <tbody id="tab2Tbody" class="divide-y divide-slate-100"></tbody>
@@ -140,6 +175,7 @@
     </section>
   </main>
 
+  <!-- GAS · AI 연결 설정 모달 -->
   <div id="connModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-3 shadow-xl border border-slate-200">
       <div class="flex items-center justify-between">
@@ -178,7 +214,7 @@
     </div>
   </div>
 
-  <!-- 3단계: 구글시트 불러오기 모달 (탭 이름 무관 · 양식 기반 양방향 연동) -->
+  <!-- 구글시트 불러오기 모달 -->
   <div id="loadSheetModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl max-w-2xl w-full max-h-[88vh] flex flex-col shadow-xl border border-slate-200 overflow-hidden">
       <div class="flex items-center justify-between px-5 py-3.5 border-b border-slate-200">
@@ -203,7 +239,6 @@
 
         <div id="loadSheetStatusMsg" class="hidden p-3 rounded-xl bg-slate-50 border border-slate-200 text-slate-600 font-semibold"></div>
 
-        <!-- 섹션 1: 자동 매칭된 평가 페어 -->
         <div class="space-y-2">
           <div class="flex items-center justify-between">
             <h3 class="font-extrabold text-slate-800">1. 평가 페어 바로 불러오기 (1클릭)</h3>
@@ -212,7 +247,6 @@
           <div id="matchedPairsList" class="space-y-2"></div>
         </div>
 
-        <!-- 섹션 2: 탭 이름 무관 자유 시트 매칭 -->
         <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
           <div>
             <h3 class="font-extrabold text-slate-800">2. 자유 시트 연결 (기존 임의 이름 시트)</h3>
@@ -233,7 +267,6 @@
           </div>
         </div>
 
-        <!-- 섹션 3: 전체 시트 양식 판별 현황 -->
         <div class="space-y-1.5">
           <h3 class="font-extrabold text-slate-700">3. 스프레드시트 전체 탭 양식 판별 결과</h3>
           <div id="allSheetsSchemaList" class="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden bg-white"></div>
@@ -242,7 +275,7 @@
     </div>
   </div>
 
-  <!-- 3단계: 새 평가 시트 생성 모달 (N-A / N-B 단축 탭명 자동 채번) -->
+  <!-- 새 평가 시트 단축 생성 모달 (호환 유지) -->
   <div id="createPairModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-3.5 shadow-xl border border-slate-200 text-xs">
       <div class="flex items-center justify-between">
@@ -272,6 +305,147 @@
     </div>
   </div>
 
+  <!-- 2단계: 평가 설정 · 2022 개정 영역 · 가변 항목 · 활동 풀 마법사 모달 -->
+  <div id="evalSetupModal" class="hidden fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-[1px] flex items-center justify-center p-3 sm:p-5">
+    <div class="bg-white rounded-3xl max-w-4xl w-full max-h-[92vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden">
+      <div class="px-6 py-4 border-b border-slate-200 flex items-start justify-between gap-3 bg-white">
+        <div class="space-y-1.5">
+          <div class="flex flex-wrap items-center gap-2">
+            <span id="setupModeBadge" class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[11px] font-extrabold">📘 교과 수행평가</span>
+            <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-bold">🛡️ 바깥 클릭·ESC 닫힘 방지</span>
+          </div>
+          <h2 class="text-base sm:text-lg font-extrabold text-slate-900">평가 설정 · 2022 개정 영역 · 가변 항목 · 활동 풀</h2>
+        </div>
+        <button type="button" id="closeEvalSetupModalBtn" class="px-2.5 py-1.5 rounded-xl text-xs font-bold text-slate-500 hover:bg-slate-100 hover:text-slate-800">✕ 닫기</button>
+      </div>
+
+      <div class="p-6 overflow-y-auto space-y-6 text-xs flex-1">
+        <section class="space-y-3">
+          <h3 class="text-sm font-extrabold text-slate-800">1. 기본 학급 정보</h3>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div class="flex items-center border border-slate-300 rounded-xl overflow-hidden bg-white">
+              <select id="setupYearSelect" class="flex-1 px-3 py-2.5 font-extrabold text-slate-800 bg-white focus:outline-none">
+                <option value="2025">2025</option>
+                <option value="2026">2026</option>
+                <option value="2027">2027</option>
+                <option value="2028">2028</option>
+              </select>
+              <span class="px-2.5 py-2.5 bg-slate-50 border-l border-slate-200 text-[11px] font-bold text-slate-500">학년도</span>
+            </div>
+            <div class="flex items-center border border-slate-300 rounded-xl overflow-hidden bg-white">
+              <select id="setupSemesterSelect" class="flex-1 px-3 py-2.5 font-extrabold text-slate-800 bg-white focus:outline-none">
+                <option value="1">1</option>
+                <option value="2">2</option>
+              </select>
+              <span class="px-2.5 py-2.5 bg-slate-50 border-l border-slate-200 text-[11px] font-bold text-slate-500">학기</span>
+            </div>
+            <div class="flex items-center border border-slate-300 rounded-xl overflow-hidden bg-white">
+              <select id="setupGradeSelect" class="flex-1 px-3 py-2.5 font-extrabold text-slate-800 bg-white focus:outline-none">
+                <option value="1">1</option><option value="2">2</option><option value="3">3</option>
+                <option value="4">4</option><option value="5">5</option><option value="6">6</option>
+              </select>
+              <span class="px-2.5 py-2.5 bg-slate-50 border-l border-slate-200 text-[11px] font-bold text-slate-500">학년</span>
+            </div>
+            <div class="flex items-center border border-slate-300 rounded-xl overflow-hidden bg-white">
+              <input id="setupClassInput" type="number" min="1" max="30" value="1" class="w-full px-3 py-2.5 font-extrabold text-slate-800 bg-white focus:outline-none" />
+              <span class="px-2.5 py-2.5 bg-slate-50 border-l border-slate-200 text-[11px] font-bold text-slate-500">반</span>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
+            <div class="sm:col-span-5">
+              <label class="block text-[11px] font-bold text-slate-600 mb-1">단축 시트 제목 (비우면 자동 생성)</label>
+              <input id="setupShortTitleInput" type="text" placeholder="예: 문법 문항, 분수의 나눗셈, 1학기 행발" class="w-full border border-slate-300 rounded-xl px-3 py-2 font-bold text-slate-800" />
+            </div>
+            <div class="sm:col-span-7 p-3 rounded-2xl bg-indigo-50/80 border border-indigo-100 space-y-1">
+              <div class="flex flex-wrap items-center gap-2 text-[11px]">
+                <span class="font-bold text-indigo-700">📄 탭 1:</span>
+                <span id="setupTabPreviewA" class="font-extrabold text-indigo-950">1-A. 평가</span>
+                <span class="text-slate-300">|</span>
+                <span class="font-bold text-violet-700">✨ 탭 2:</span>
+                <span id="setupTabPreviewB" class="font-extrabold text-violet-950">1-B. 평가</span>
+              </div>
+              <p id="setupMetaSummaryHint" class="text-[10px] text-slate-500">학년도·학기·학년·반·성취기준·활동 풀은 숨김 시트(_APP_META)에 안전하게 함께 보관됩니다.</p>
+            </div>
+          </div>
+        </section>
+
+        <section id="setupSubjectSection" class="space-y-3 pt-2 border-t border-slate-100">
+          <h3 class="text-sm font-extrabold text-slate-800">2. 과목 · 2022 개정 공식 영역 · 성취기준</h3>
+          <div class="grid grid-cols-1 sm:grid-cols-12 gap-3">
+            <div class="sm:col-span-4">
+              <label class="block text-[11px] font-bold text-slate-600 mb-1">과목 (학년군 자동 필터)</label>
+              <select id="setupSubjectSelect" class="w-full border border-slate-300 rounded-xl px-3 py-2.5 font-extrabold text-slate-800 bg-white"></select>
+            </div>
+            <div class="sm:col-span-8">
+              <label class="block text-[11px] font-bold text-slate-600 mb-1">평가영역 (아래 칩 클릭 또는 직접 입력)</label>
+              <input id="setupDomainInput" type="text" placeholder="예: 문법 문학" class="w-full border border-slate-300 rounded-xl px-3 py-2.5 font-bold text-slate-800" />
+            </div>
+          </div>
+
+          <div id="setupDomainChips" class="p-3 rounded-2xl border border-slate-200 bg-slate-50/70 flex flex-wrap gap-1.5"></div>
+
+          <div class="space-y-2">
+            <div>
+              <label class="block text-[11px] font-bold text-slate-600 mb-1">성취기준 (선택 · AI 생성 프롬프트에 자동 반영)</label>
+              <textarea id="setupAchievementTa" rows="2" placeholder="예: [2국04-02] 소리와 표기가 다를 수 있음을 알고 단어를 바르게 읽고 쓴다." class="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs leading-relaxed"></textarea>
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-slate-600 mb-1">평가기준 핵심 요약 (선택)</label>
+              <input id="setupEvalCriteriaInput" type="text" placeholder="예: 겹받침이 있는 낱말을 바르게 읽고 쓰기" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs" />
+            </div>
+          </div>
+        </section>
+
+        <section id="setupCreativeSection" class="hidden space-y-3 pt-2 border-t border-slate-100">
+          <h3 class="text-sm font-extrabold text-slate-800">2. 창체 · 행발 기본 설정</h3>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-[11px] font-bold text-slate-600 mb-1">기본 동아리명 (자율·동아리 모드용)</label>
+              <input id="setupClubNameInput" type="text" placeholder="예: 창의탐구동아리" class="w-full border border-slate-300 rounded-xl px-3 py-2 font-bold" />
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-slate-600 mb-1">동아리 기본 활동 설명</label>
+              <input id="setupClubDescInput" type="text" placeholder="예: 주제 탐구 및 협력 활동 참여" class="w-full border border-slate-300 rounded-xl px-3 py-2" />
+            </div>
+          </div>
+        </section>
+
+        <section id="setupItemsSection" class="space-y-2.5 pt-2 border-t border-slate-100">
+          <div class="flex items-center justify-between gap-2">
+            <h3 class="text-sm font-extrabold text-slate-800">3. 가변 평가항목 (1~N개 · 긴 계획서 문장도 AI가 자동 압축)</h3>
+            <button type="button" id="setupAddItemBtn" class="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-extrabold">+ 항목 추가</button>
+          </div>
+          <div id="setupItemsList" class="space-y-2"></div>
+        </section>
+
+        <section id="setupActivitiesSection" class="space-y-2.5 pt-2 border-t border-slate-100">
+          <div>
+            <h3 class="text-sm font-extrabold text-slate-800">4. 수업 활동 풀 (AI 생성 시 학생별 자동 분산 배정)</h3>
+            <p class="text-[11px] text-slate-500">쉼표(,)로 여러 활동을 한 번에 추가할 수 있습니다. (예: 동화책 읽기, 낱말 카드 놀이, 짝 받아쓰기)</p>
+          </div>
+          <div class="flex gap-2">
+            <input id="setupNewActivityInput" type="text" placeholder="수업 활동명 입력 (쉼표로 여러 개 구분 가능)" class="flex-1 border border-slate-300 rounded-xl px-3 py-2 text-xs" />
+            <button type="button" id="setupAddActivityBtn" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white font-bold whitespace-nowrap">+ 활동 추가</button>
+          </div>
+          <div id="setupActivitiesChips" class="flex flex-wrap gap-1.5 min-h-[28px]"></div>
+        </section>
+      </div>
+
+      <div class="px-6 py-4 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
+        <label class="flex items-center gap-2 text-xs font-bold text-slate-600 cursor-pointer">
+          <input type="checkbox" id="setupSeedRowsChk" checked class="accent-indigo-600" />
+          <span>새 시트 준비 시 현재 학생 데이터 함께 담기</span>
+        </label>
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" id="cancelEvalSetupBtn" class="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold">취소</button>
+          <button type="button" id="applyEvalSetupLocalBtn" class="px-4 py-2 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-extrabold">설정만 적용</button>
+          <button type="button" id="confirmEvalSetupCreateBtn" class="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm">✅ 확인 및 단축 시트 준비</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="toastBox" class="fixed bottom-4 right-4 z-50 space-y-2 pointer-events-none"></div>
 
   <script>
@@ -288,6 +462,34 @@
         growthTypes: ['없음', '태도 변화', '관계 개선', '자기주도 성장']
       };
 
+      // 3단계: 4색 성취도 칩 정의 (상/중/성장/지원)
+      const LEVEL_CHIPS = [
+        {
+          value: '상',
+          label: '상',
+          activeCls: 'bg-indigo-600 text-white border-indigo-600 shadow-sm',
+          idleCls: 'bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-50'
+        },
+        {
+          value: '중',
+          label: '중',
+          activeCls: 'bg-emerald-600 text-white border-emerald-600 shadow-sm',
+          idleCls: 'bg-white text-emerald-700 border-emerald-200 hover:bg-emerald-50'
+        },
+        {
+          value: '성장',
+          label: '🌱 성장',
+          activeCls: 'bg-amber-500 text-white border-amber-500 shadow-sm',
+          idleCls: 'bg-white text-amber-700 border-amber-200 hover:bg-amber-50'
+        },
+        {
+          value: '지원',
+          label: '💛 지원',
+          activeCls: 'bg-rose-500 text-white border-rose-500 shadow-sm',
+          idleCls: 'bg-white text-rose-700 border-rose-200 hover:bg-rose-50'
+        }
+      ];
+
       const STORAGE_KEY = 'ELEM_ASSESS_RULES_SPLIT_V1';
       const $ = (id) => document.getElementById(id);
 
@@ -300,18 +502,27 @@
         pendingRepairDiffs: {},
         repairUndoMap: {},
         showGeneralMemoCol: true,
+        rowDensity: 'normal', // 'compact' | 'normal' | 'wide'
         conn: { gasUrl: '', token: '', aiEngine: 'gemini_gas', apiKey: '' },
         ws: {
           locked: false,
           meta: {
             mode: 'subject',
+            year: new Date().getFullYear(),
+            semester: 2,
             grade: 3,
+            classNo: 1,
             subject: '국어',
+            domain: '',
+            shortTitle: '',
+            achievementStandard: '',
+            evalCriteria: '',
             narrativeDensity: 'standard',
             items: [
-              { id: 'it_1', name: '듣기·말하기' },
-              { id: 'it_2', name: '읽기·쓰기' }
+              { id: 'it_1', name: '듣기·말하기', category: '과정·기능' },
+              { id: 'it_2', name: '읽기·쓰기', category: '지식·이해' }
             ],
+            activities: [],
             clubName: CREATIVE_DEFAULTS.clubName,
             clubActivityDesc: CREATIVE_DEFAULTS.clubActivityDesc
           },
@@ -362,6 +573,19 @@
         return false;
       }
 
+      function autoResizeTa(el) {
+        if (!el) return;
+        const minH = state.rowDensity === 'compact' ? 28 : state.rowDensity === 'wide' ? 60 : 38;
+        el.style.height = 'auto';
+        el.style.height = `${Math.max(minH, el.scrollHeight)}px`;
+      }
+
+      function resizeAllTab1Textareas() {
+        const tbody = $('tab1Tbody');
+        if (!tbody) return;
+        tbody.querySelectorAll('textarea.auto-ta').forEach(autoResizeTa);
+      }
+
       function saveLocal() {
         try {
           const sheetLink = window.SheetsSync ? window.SheetsSync.exportLinkState() : null;
@@ -369,6 +593,7 @@
             conn: state.conn,
             ws: state.ws,
             showGeneralMemoCol: state.showGeneralMemoCol,
+            rowDensity: state.rowDensity,
             sheetLink
           }));
         } catch (_) {}
@@ -382,6 +607,7 @@
           if (parsed.conn) state.conn = { ...state.conn, ...parsed.conn };
           if (parsed.ws) state.ws = { ...state.ws, ...parsed.ws, meta: { ...state.ws.meta, ...(parsed.ws.meta || {}) } };
           if (typeof parsed.showGeneralMemoCol === 'boolean') state.showGeneralMemoCol = parsed.showGeneralMemoCol;
+          if (['compact', 'normal', 'wide'].includes(parsed.rowDensity)) state.rowDensity = parsed.rowDensity;
           if (parsed.sheetLink && window.SheetsSync) {
             window.SheetsSync.restoreLinkState(parsed.sheetLink);
           }
@@ -464,17 +690,14 @@
         const clientApiKey = String((state.conn && state.conn.apiKey) || '').trim();
         const finalPayload = { ...(payload || {}) };
 
-        // 직접 입력한 Gemini API Key가 있으면 callGemini / ping 요청에 자동 첨부 (GAS 속성 미설정 폴백 해결)
         if ((action === 'callGemini' || action === 'ping') && clientApiKey && !finalPayload.apiKey) {
           finalPayload.apiKey = clientApiKey;
         }
-
-        // GAS URL이 없더라도 직접 API 키가 있으면 브라우저에서 Gemini 직접 호출 허용
         if (action === 'callGemini' && !url && clientApiKey) {
           return await callGeminiDirect(clientApiKey, finalPayload);
         }
-
         if (!url) return { ok: false, error: 'GAS 웹앱 URL이 설정되지 않았습니다.' };
+
         try {
           const res = await fetch(url, {
             method: 'POST',
@@ -517,6 +740,12 @@
         }
       }
 
+      function normalizeLevelVal(v) {
+        const s = String(v || '').trim();
+        if (s === '하') return '성장';
+        return s;
+      }
+
       function buildRowInputSummary(ws, r1) {
         const m = (ws && ws.meta) || {};
         if (!r1) return '';
@@ -525,6 +754,9 @@
             const memo = getItemMemo(r1, it.name).trim();
             return `${it.name}:${r1[it.name] || '미입력'}${memo ? `(${memo})` : ''}`;
           });
+          if (String(r1['개별고정활동'] || '').trim() && r1['개별고정활동'] !== '(자동 배정)') {
+            parts.push(`활동:${String(r1['개별고정활동']).trim()}`);
+          }
           if (String(r1['종합관찰메모'] || '').trim()) {
             parts.push(`종합:${String(r1['종합관찰메모']).trim()}`);
           }
@@ -616,6 +848,82 @@
         }
       }
 
+      // =====================================================================
+      // 3단계: 상단 헤더 시트명 배지 & 3색 성취도 분포 바 실시간 렌더러
+      // =====================================================================
+      function renderHeaderSheetBadge() {
+        const el = $('headerSheetTitleBadge');
+        if (!el) return;
+        const m = state.ws.meta || {};
+        const link = window.SheetsSync && window.SheetsSync.getState ? window.SheetsSync.getState() : null;
+        if (link && link.sheetIdA) {
+          const titlePart = link.nameA || `${link.pairNo || ''}-A. ${link.title || ''}`;
+          el.textContent = `${m.year || ''} ${m.semester || ''}학기 ${m.grade || ''}학년 ${m.classNo || 1}반 · [${titlePart}]`;
+          el.className = 'inline-flex items-center px-2.5 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-700 text-[11px] font-extrabold max-w-[360px] truncate';
+        } else {
+          const subjLabel = m.mode === 'subject'
+            ? `${m.subject || '교과'}${m.domain ? ' ' + m.domain : ''}`
+            : getModeLabelInfo(m.mode).label;
+          el.textContent = `${m.year || ''} ${m.semester || ''}학기 ${m.grade || ''}학년 ${m.classNo || 1}반 · ${subjLabel}`;
+          el.className = 'inline-flex items-center px-2.5 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-slate-600 text-[11px] font-bold max-w-[360px] truncate';
+        }
+      }
+
+      function renderDistribution() {
+        const rows = state.ws.tab1Rows || [];
+        const m = state.ws.meta || {};
+        const sumEl = $('distributionSummary');
+        const barWrap = $('distributionBarWrap');
+        if (!sumEl || !barWrap) return;
+
+        if (m.mode !== 'subject') {
+          barWrap.classList.add('hidden');
+          const info = getModeLabelInfo(m.mode);
+          sumEl.innerHTML = `<span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">총 ${rows.length}명</span><span class="px-2 py-0.5 rounded-full ${info.cls}">${info.icon} ${info.label}</span>`;
+          return;
+        }
+
+        barWrap.classList.remove('hidden');
+        const items = m.items || [];
+        let cHigh = 0;
+        let cMid = 0;
+        let cGrowth = 0;
+        let cSupport = 0;
+
+        rows.forEach((r) => {
+          items.forEach((it) => {
+            const v = normalizeLevelVal(r[it.name]);
+            if (v === '상') cHigh++;
+            else if (v === '중') cMid++;
+            else if (v === '성장') cGrowth++;
+            else if (v === '지원') cSupport++;
+          });
+        });
+
+        const total = cHigh + cMid + cGrowth + cSupport;
+        const pct = (n) => (total ? Math.round((n / total) * 100) : 0);
+        const lowTotal = cGrowth + cSupport;
+
+        sumEl.innerHTML = `
+          <span class="text-slate-600">총 ${rows.length}명</span>
+          <span class="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700">상 ${cHigh}(${pct(cHigh)}%)</span>
+          <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">중 ${cMid}(${pct(cMid)}%)</span>
+          <span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800">성장·지원 ${lowTotal}(${pct(lowTotal)}%)</span>
+        `;
+
+        $('distBarHigh').style.width = total ? `${(cHigh / total) * 100}%` : '0%';
+        $('distBarMid').style.width = total ? `${(cMid / total) * 100}%` : '0%';
+        $('distBarGrowth').style.width = total ? `${(cGrowth / total) * 100}%` : '0%';
+        $('distBarSupport').style.width = total ? `${(cSupport / total) * 100}%` : '0%';
+      }
+
+      function renderRowDensityButtons() {
+        document.querySelectorAll('.row-density-btn').forEach((btn) => {
+          const active = btn.dataset.density === state.rowDensity;
+          btn.className = `row-density-btn px-2 py-0.5 rounded-lg transition ${active ? 'bg-white text-indigo-700 shadow-sm font-extrabold' : 'text-slate-600 hover:text-slate-900'}`;
+        });
+      }
+
       function renderHeaderAndMeta() {
         $('gradeSelect').value = String(state.ws.meta.grade || 3);
         $('densitySelect').value = state.ws.meta.narrativeDensity || 'standard';
@@ -627,72 +935,144 @@
         $('subjectWrap').classList.toggle('hidden', state.ws.meta.mode !== 'subject');
         $('subjectConfigBar').classList.toggle('hidden', state.ws.meta.mode !== 'subject');
         $('lockToggleBtn').textContent = state.ws.locked ? '🔒 평가 잠금됨' : '🔓 평가 잠금';
+        $('toggleGeneralMemoColChk').checked = Boolean(state.showGeneralMemoCol);
 
         document.querySelectorAll('.mode-btn').forEach((btn) => {
           const active = btn.dataset.mode === state.ws.meta.mode;
-          btn.className = `mode-btn px-3 py-1.5 rounded-xl text-xs font-extrabold ${active ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700'}`;
+          btn.className = `mode-btn px-3 py-1.5 rounded-xl text-xs font-extrabold transition ${active ? 'bg-indigo-600 text-white shadow-sm' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`;
         });
 
         $('itemsChipList').innerHTML = (state.ws.meta.items || []).map((it) => `
           <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-800 font-bold">
-            ${escapeHtml(it.name)}
+            ${escapeHtml(it.name)}${it.category ? `<span class="text-[10px] text-indigo-500 font-semibold">(${escapeHtml(it.category)})</span>` : ''}
             <button type="button" data-del-item="${escapeHtml(it.id)}" class="text-indigo-500 hover:text-rose-600 font-extrabold">×</button>
           </span>
         `).join('');
+
+        renderHeaderSheetBadge();
+        renderRowDensityButtons();
+      }
+
+      function buildLevelChipsHtml(rowId, itemName, curVal) {
+        const norm = normalizeLevelVal(curVal);
+        return `<div class="flex flex-wrap items-center gap-1" data-chip-group="${escapeHtml(rowId)}::${escapeHtml(itemName)}">
+          ${LEVEL_CHIPS.map((c) => {
+            const isActive = norm === c.value;
+            return `<button type="button" data-row-id="${escapeHtml(rowId)}" data-item-name="${escapeHtml(itemName)}" data-level="${c.value}" class="lvl-chip-btn px-2 py-0.5 rounded-lg border text-[11px] font-extrabold transition ${isActive ? c.activeCls : c.idleCls}">${c.label}</button>`;
+          }).join('')}
+        </div>`;
       }
 
       function renderTab1() {
         syncTab2RowsFromTab1();
         const m = state.ws.meta;
         const items = m.items || [];
-        const cols = ['선택', '번호', '이름'];
+        const activities = Array.isArray(m.activities) ? m.activities.filter(Boolean) : [];
+        const padCls = state.rowDensity === 'compact' ? 'py-1.5' : state.rowDensity === 'wide' ? 'py-3.5' : 'py-2.5';
+        const taRows = state.rowDensity === 'compact' ? 1 : state.rowDensity === 'wide' ? 3 : 2;
+
+        // 1) 테이블 헤더 구성
+        const thCells = [
+          `<th class="px-2 py-2.5 w-9 text-center border-r border-slate-200">선택</th>`,
+          `<th class="px-2 py-2.5 w-12 text-right border-r border-slate-200">번호</th>`,
+          `<th class="px-2.5 py-2.5 w-24 text-left border-r border-slate-200">이름</th>`
+        ];
+
         if (m.mode === 'subject') {
-          items.forEach((it) => { cols.push(it.name, `${it.name} 메모`); });
+          items.forEach((it) => {
+            const sub = `${it.category || '평가요소'} · 수준 + 자동확장 메모`;
+            thCells.push(`<th class="px-3 py-2.5 text-left border-r border-slate-200 min-w-[230px]">
+              <div class="font-extrabold text-slate-800 leading-snug">${escapeHtml(it.name)}</div>
+              <div class="text-[10px] font-semibold text-slate-400 mt-0.5">${escapeHtml(sub)}</div>
+            </th>`);
+          });
         } else if (m.mode === 'creative_auto_club') {
-          cols.push('자율·자치 활동', '자율·자치 참여도', '자율·자치 역할·메모', '동아리명');
+          ['자율·자치 활동', '자율·자치 참여도', '자율·자치 역할·메모', '동아리명'].forEach((c) => {
+            thCells.push(`<th class="px-2.5 py-2.5 text-left whitespace-nowrap border-r border-slate-200">${escapeHtml(c)}</th>`);
+          });
         } else if (m.mode === 'creative_career') {
-          cols.push('진로 흥미·특기', '진로 활동', '진로 역할·메모');
+          ['진로 흥미·특기', '진로 활동', '진로 역할·메모'].forEach((c) => {
+            thCells.push(`<th class="px-2.5 py-2.5 text-left whitespace-nowrap border-r border-slate-200">${escapeHtml(c)}</th>`);
+          });
         } else {
-          cols.push('구체적 행동 사례', '성장·변화 유형', '성장·변화 메모');
+          ['구체적 행동 사례', '성장·변화 유형', '성장·변화 메모'].forEach((c) => {
+            thCells.push(`<th class="px-2.5 py-2.5 text-left whitespace-nowrap border-r border-slate-200">${escapeHtml(c)}</th>`);
+          });
         }
-        if (state.showGeneralMemoCol) cols.push('종합관찰메모');
 
-        $('tab1Thead').innerHTML = `<tr>${cols.map((c) => `<th class="px-2.5 py-2 text-left whitespace-nowrap border-r border-slate-200 last:border-r-0">${escapeHtml(c)}</th>`).join('')}</tr>`;
+        if (state.showGeneralMemoCol) {
+          thCells.push(`<th class="px-3 py-2.5 text-left border-r border-slate-200 min-w-[200px]">
+            <div class="font-extrabold text-violet-700">종합 관찰 메모</div>
+            <div class="text-[10px] font-semibold text-violet-400 mt-0.5">전반적 태도·장문 자유 기록</div>
+          </th>`);
+        }
 
+        if (m.mode === 'subject') {
+          thCells.push(`<th class="px-2.5 py-2.5 text-left border-r border-slate-200 min-w-[130px] whitespace-nowrap">개별고정활동</th>`);
+        }
+
+        $('tab1Thead').innerHTML = `<tr>${thCells.join('')}</tr>`;
+
+        // 2) 테이블 본문 구성
         $('tab1Tbody').innerHTML = (state.ws.tab1Rows || []).map((r) => {
           const cells = [
-            `<td class="px-2 py-1.5 text-center"><input type="checkbox" class="t1-chk accent-indigo-600" ${r._checked ? 'checked' : ''} /></td>`,
-            `<td class="px-2 py-1.5 text-right tabular-nums font-bold">${escapeHtml(r['번호'])}</td>`,
-            `<td class="px-2 py-1.5"><input type="text" data-nav-cell="1" data-row-id="${r._id}" data-field="이름" value="${escapeHtml(r['이름'])}" class="t1-inp w-20 border border-slate-200 rounded px-1.5 py-1 font-bold" /></td>`
+            `<td class="px-2 ${padCls} text-center align-top border-r border-slate-100"><input type="checkbox" class="t1-chk accent-indigo-600 mt-1" ${r._checked ? 'checked' : ''} /></td>`,
+            `<td class="px-2 ${padCls} text-right align-top tabular-nums font-bold text-slate-600 border-r border-slate-100"><span class="inline-block mt-1">${escapeHtml(r['번호'])}</span></td>`,
+            `<td class="px-2 ${padCls} align-top border-r border-slate-100"><input type="text" data-nav-cell="1" data-row-id="${r._id}" data-field="이름" value="${escapeHtml(r['이름'])}" class="t1-inp w-20 border border-slate-200 rounded-lg px-2 py-1 font-extrabold text-slate-800 focus:border-indigo-400 focus:outline-none" /></td>`
           ];
+
           if (m.mode === 'subject') {
             items.forEach((it) => {
               const lvl = r[it.name] || '';
               const memo = getItemMemo(r, it.name);
-              cells.push(`<td class="px-2 py-1.5"><select data-nav-cell="1" data-row-id="${r._id}" data-field="${escapeHtml(it.name)}" class="t1-inp border border-slate-200 rounded px-1.5 py-1"><option value="">-</option><option value="상" ${lvl === '상' ? 'selected' : ''}>상</option><option value="중" ${lvl === '중' ? 'selected' : ''}>중</option><option value="하" ${lvl === '하' ? 'selected' : ''}>하</option></select></td>`);
-              cells.push(`<td class="px-2 py-1.5"><input type="text" data-nav-cell="1" data-row-id="${r._id}" data-memo-item="${escapeHtml(it.name)}" value="${escapeHtml(memo)}" placeholder="관찰 메모 (Alt+방향키 이동)" class="t1-memo w-44 border border-slate-200 rounded px-2 py-1" /></td>`);
+              cells.push(`<td class="px-3 ${padCls} align-top border-r border-slate-100 space-y-1.5">
+                ${buildLevelChipsHtml(r._id, it.name, lvl)}
+                <textarea data-nav-cell="1" data-row-id="${r._id}" data-memo-item="${escapeHtml(it.name)}" rows="${taRows}" placeholder="관찰 메모 (자동 확장 · Alt+방향키 이동)..." class="t1-memo auto-ta w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs leading-relaxed bg-slate-50/40 focus:bg-white focus:border-indigo-400 focus:outline-none">${escapeHtml(memo)}</textarea>
+              </td>`);
             });
           } else if (m.mode === 'creative_auto_club') {
-            cells.push(`<td class="px-2 py-1.5"><input type="text" data-nav-cell="1" data-row-id="${r._id}" data-field="자율·자치 활동" value="${escapeHtml(r['자율·자치 활동'] || '')}" class="t1-inp w-36 border border-slate-200 rounded px-2 py-1" /></td>`);
-            cells.push(`<td class="px-2 py-1.5"><select data-nav-cell="1" data-row-id="${r._id}" data-field="자율·자치 참여도" class="t1-inp border border-slate-200 rounded px-1.5 py-1">${CREATIVE_DEFAULTS.autonomyLevels.map((lv) => `<option value="${lv}" ${r['자율·자치 참여도'] === lv ? 'selected' : ''}>${lv}</option>`).join('')}</select></td>`);
-            cells.push(`<td class="px-2 py-1.5"><input type="text" data-nav-cell="1" data-row-id="${r._id}" data-field="자율·자치 역할·메모" value="${escapeHtml(r['자율·자치 역할·메모'] || '')}" class="t1-inp w-44 border border-slate-200 rounded px-2 py-1" /></td>`);
-            cells.push(`<td class="px-2 py-1.5"><input type="text" data-nav-cell="1" data-row-id="${r._id}" data-field="동아리명" value="${escapeHtml(r['동아리명'] || m.clubName || '')}" class="t1-inp w-28 border border-slate-200 rounded px-2 py-1" /></td>`);
+            cells.push(`<td class="px-2 ${padCls} align-top border-r border-slate-100"><input type="text" data-nav-cell="1" data-row-id="${r._id}" data-field="자율·자치 활동" value="${escapeHtml(r['자율·자치 활동'] || '')}" class="t1-inp w-36 border border-slate-200 rounded-lg px-2 py-1.5" /></td>`);
+            cells.push(`<td class="px-2 ${padCls} align-top border-r border-slate-100"><select data-nav-cell="1" data-row-id="${r._id}" data-field="자율·자치 참여도" class="t1-inp border border-slate-200 rounded-lg px-2 py-1.5 bg-white font-semibold">${CREATIVE_DEFAULTS.autonomyLevels.map((lv) => `<option value="${lv}" ${r['자율·자치 참여도'] === lv ? 'selected' : ''}>${lv}</option>`).join('')}</select></td>`);
+            cells.push(`<td class="px-2 ${padCls} align-top border-r border-slate-100"><textarea data-nav-cell="1" data-row-id="${r._id}" data-field="자율·자치 역할·메모" rows="${taRows}" class="t1-inp auto-ta w-52 border border-slate-200 rounded-lg px-2 py-1.5 leading-relaxed">${escapeHtml(r['자율·자치 역할·메모'] || '')}</textarea></td>`);
+            cells.push(`<td class="px-2 ${padCls} align-top border-r border-slate-100"><input type="text" data-nav-cell="1" data-row-id="${r._id}" data-field="동아리명" value="${escapeHtml(r['동아리명'] || m.clubName || '')}" class="t1-inp w-28 border border-slate-200 rounded-lg px-2 py-1.5" /></td>`);
           } else if (m.mode === 'creative_career') {
-            cells.push(`<td class="px-2 py-1.5"><input type="text" data-nav-cell="1" data-row-id="${r._id}" data-field="진로 흥미·특기" value="${escapeHtml(r['진로 흥미·특기'] || '')}" class="t1-inp w-32 border border-slate-200 rounded px-2 py-1" /></td>`);
-            cells.push(`<td class="px-2 py-1.5"><input type="text" data-nav-cell="1" data-row-id="${r._id}" data-field="진로 활동" value="${escapeHtml(r['진로 활동'] || '')}" class="t1-inp w-36 border border-slate-200 rounded px-2 py-1" /></td>`);
-            cells.push(`<td class="px-2 py-1.5"><input type="text" data-nav-cell="1" data-row-id="${r._id}" data-field="진로 역할·메모" value="${escapeHtml(r['진로 역할·메모'] || '')}" class="t1-inp w-44 border border-slate-200 rounded px-2 py-1" /></td>`);
+            cells.push(`<td class="px-2 ${padCls} align-top border-r border-slate-100"><input type="text" data-nav-cell="1" data-row-id="${r._id}" data-field="진로 흥미·특기" value="${escapeHtml(r['진로 흥미·특기'] || '')}" class="t1-inp w-32 border border-slate-200 rounded-lg px-2 py-1.5" /></td>`);
+            cells.push(`<td class="px-2 ${padCls} align-top border-r border-slate-100"><input type="text" data-nav-cell="1" data-row-id="${r._id}" data-field="진로 활동" value="${escapeHtml(r['진로 활동'] || '')}" class="t1-inp w-36 border border-slate-200 rounded-lg px-2 py-1.5" /></td>`);
+            cells.push(`<td class="px-2 ${padCls} align-top border-r border-slate-100"><textarea data-nav-cell="1" data-row-id="${r._id}" data-field="진로 역할·메모" rows="${taRows}" class="t1-inp auto-ta w-52 border border-slate-200 rounded-lg px-2 py-1.5 leading-relaxed">${escapeHtml(r['진로 역할·메모'] || '')}</textarea></td>`);
           } else {
-            cells.push(`<td class="px-2 py-1.5"><input type="text" data-nav-cell="1" data-row-id="${r._id}" data-field="구체적 행동 사례" value="${escapeHtml(r['구체적 행동 사례'] || '')}" class="t1-inp w-44 border border-slate-200 rounded px-2 py-1" /></td>`);
-            cells.push(`<td class="px-2 py-1.5"><select data-nav-cell="1" data-row-id="${r._id}" data-field="성장·변화 유형" class="t1-inp border border-slate-200 rounded px-1.5 py-1">${CREATIVE_DEFAULTS.growthTypes.map((gt) => `<option value="${gt}" ${r['성장·변화 유형'] === gt ? 'selected' : ''}>${gt}</option>`).join('')}</select></td>`);
-            cells.push(`<td class="px-2 py-1.5"><input type="text" data-nav-cell="1" data-row-id="${r._id}" data-field="성장·변화 메모" value="${escapeHtml(r['성장·변화 메모'] || '')}" class="t1-inp w-40 border border-slate-200 rounded px-2 py-1" /></td>`);
+            cells.push(`<td class="px-2 ${padCls} align-top border-r border-slate-100"><textarea data-nav-cell="1" data-row-id="${r._id}" data-field="구체적 행동 사례" rows="${taRows}" class="t1-inp auto-ta w-56 border border-slate-200 rounded-lg px-2 py-1.5 leading-relaxed">${escapeHtml(r['구체적 행동 사례'] || '')}</textarea></td>`);
+            cells.push(`<td class="px-2 ${padCls} align-top border-r border-slate-100"><select data-nav-cell="1" data-row-id="${r._id}" data-field="성장·변화 유형" class="t1-inp border border-slate-200 rounded-lg px-2 py-1.5 bg-white font-semibold">${CREATIVE_DEFAULTS.growthTypes.map((gt) => `<option value="${gt}" ${r['성장·변화 유형'] === gt ? 'selected' : ''}>${gt}</option>`).join('')}</select></td>`);
+            cells.push(`<td class="px-2 ${padCls} align-top border-r border-slate-100"><textarea data-nav-cell="1" data-row-id="${r._id}" data-field="성장·변화 메모" rows="${taRows}" class="t1-inp auto-ta w-48 border border-slate-200 rounded-lg px-2 py-1.5 leading-relaxed">${escapeHtml(r['성장·변화 메모'] || '')}</textarea></td>`);
           }
+
           if (state.showGeneralMemoCol) {
-            cells.push(`<td class="px-2 py-1.5"><input type="text" data-nav-cell="1" data-row-id="${r._id}" data-field="종합관찰메모" value="${escapeHtml(r['종합관찰메모'] || '')}" placeholder="종합 메모 (Alt+방향키)" class="t1-inp w-40 border border-slate-200 rounded px-2 py-1" /></td>`);
+            cells.push(`<td class="px-3 ${padCls} align-top border-r border-slate-100">
+              <textarea data-nav-cell="1" data-row-id="${r._id}" data-field="종합관찰메모" rows="${taRows}" placeholder="항목 외 종합 관찰·장문 메모..." class="t1-inp auto-ta w-full border border-violet-200/80 rounded-lg px-2.5 py-1.5 text-xs leading-relaxed bg-violet-50/20 focus:bg-white focus:border-violet-400 focus:outline-none">${escapeHtml(r['종합관찰메모'] || '')}</textarea>
+            </td>`);
           }
-          return `<tr>${cells.join('')}</tr>`;
+
+          if (m.mode === 'subject') {
+            const curAct = String(r['개별고정활동'] || '');
+            const actOptions = ['(자동 배정)', ...activities];
+            if (curAct && curAct !== '(자동 배정)' && !actOptions.includes(curAct)) {
+              actOptions.push(curAct);
+            }
+            cells.push(`<td class="px-2.5 ${padCls} align-top">
+              <select data-nav-cell="1" data-row-id="${r._id}" data-field="개별고정활동" class="t1-inp w-full border border-slate-200 rounded-lg px-2 py-1.5 bg-white text-[11px] font-semibold text-slate-700 focus:border-indigo-400 focus:outline-none">
+                ${actOptions.map((act) => {
+                  const val = act === '(자동 배정)' ? '' : act;
+                  const sel = (val === curAct) || (!curAct && val === '');
+                  return `<option value="${escapeHtml(val)}" ${sel ? 'selected' : ''}>${escapeHtml(act)}</option>`;
+                }).join('')}
+              </select>
+            </td>`);
+          }
+
+          return `<tr class="hover:bg-slate-50/60 transition-colors">${cells.join('')}</tr>`;
         }).join('');
 
-        $('distributionSummary').textContent = `총 ${(state.ws.tab1Rows || []).length}명 · 현재 모드: ${state.ws.meta.mode}`;
+        resizeAllTab1Textareas();
+        renderDistribution();
         saveLocal();
       }
 
@@ -739,7 +1119,7 @@
 
         if (targetEl) {
           targetEl.focus();
-          if (typeof targetEl.select === 'function' && targetEl.tagName === 'INPUT') {
+          if (typeof targetEl.setSelectionRange === 'function' && (targetEl.tagName === 'INPUT' || targetEl.tagName === 'TEXTAREA')) {
             const len = targetEl.value.length;
             try { targetEl.setSelectionRange(len, len); } catch (_) {}
           }
@@ -808,8 +1188,8 @@
         state.activeTab = tabName;
         $('tab1Section').classList.toggle('hidden', tabName !== 'tab1');
         $('tab2Section').classList.toggle('hidden', tabName !== 'tab2');
-        $('switchTab1Btn').className = `px-3 py-1.5 rounded-xl text-xs font-extrabold ${tabName === 'tab1' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700'}`;
-        $('switchTab2Btn').className = `px-3 py-1.5 rounded-xl text-xs font-extrabold ${tabName === 'tab2' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700'}`;
+        $('switchTab1Btn').className = `px-3 py-1.5 rounded-xl text-xs font-extrabold transition ${tabName === 'tab1' ? 'bg-indigo-600 text-white shadow-sm' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`;
+        $('switchTab2Btn').className = `px-3 py-1.5 rounded-xl text-xs font-extrabold transition ${tabName === 'tab2' ? 'bg-indigo-600 text-white shadow-sm' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`;
         if (tabName === 'tab2') {
           syncTab2RowsFromTab1();
           revalidateAllTab2Rows(true);
@@ -851,7 +1231,8 @@
         if (guardLocked('샘플 채우기')) return;
         const samples = [
           { name: '김지우', lv1: '상', m1: '친구 의견을 끝까지 경청함', lv2: '상', m2: '문단 중심 내용을 바르게 요약함', general: '협력 태도가 돋보임' },
-          { name: '이서준', lv1: '중', m1: '자신의 생각을 차근차근 말함', lv2: '상', m2: '받침 규칙을 지켜 또박또박 씀', general: '꾸준히 성장하는 모습' }
+          { name: '이서준', lv1: '중', m1: '자신의 생각을 차근차근 말함', lv2: '성장', m2: '받침 규칙을 익히며 꾸준히 발전함', general: '꾸준히 성장하는 모습' },
+          { name: '박하윤', lv1: '지원', m1: '안내를 받으며 낱말을 차근차근 읽음', lv2: '중', m2: '짝 활동에서 성실히 참여함', general: '격려 시 자신감이 높아짐' }
         ];
         const firstItem = (state.ws.meta.items || [])[0];
         const secondItem = (state.ws.meta.items || [])[1];
@@ -861,6 +1242,7 @@
             _checked: true,
             '번호': idx + 1,
             '이름': s.name,
+            '개별고정활동': '',
             '자율·자치 활동': '학급 규칙 정하기',
             '자율·자치 참여도': CREATIVE_DEFAULTS.autonomyLevels[0],
             '자율·자치 역할·메모': s.m1,
@@ -885,17 +1267,375 @@
         });
         renderTab1();
         markDirtyAndScheduleSync(false);
-        showToast('샘플 학생 2명을 채웠습니다.', 'success');
+        showToast('샘플 학생 3명을 채웠습니다.', 'success');
+      }
+
+      // =====================================================================
+      // 2단계: 평가 설정 · 2022 개정 영역 · 가변 항목 · 활동 풀 마법사 컨트롤러
+      // =====================================================================
+      const setupDraft = {
+        items: [],
+        activities: []
+      };
+
+      function getModeLabelInfo(mode) {
+        const map = {
+          subject: { icon: '📘', label: '교과 수행평가', cls: 'bg-indigo-100 text-indigo-800' },
+          creative_auto_club: { icon: '🌱', label: '창체(자율·동아리)', cls: 'bg-emerald-100 text-emerald-800' },
+          creative_career: { icon: '🧭', label: '창체(진로)', cls: 'bg-sky-100 text-sky-800' },
+          behavior: { icon: '💛', label: '행동특성·종합의견', cls: 'bg-amber-100 text-amber-800' }
+        };
+        return map[mode] || map.subject;
+      }
+
+      function computeSetupShortTitle() {
+        const manual = $('setupShortTitleInput').value.trim();
+        if (manual) return manual;
+        const mode = state.ws.meta.mode || 'subject';
+        if (mode === 'creative_auto_club') return '창체 자율동아리';
+        if (mode === 'creative_career') return '창체 진로';
+        if (mode === 'behavior') return '행동특성 종합의견';
+        const subj = $('setupSubjectSelect').value || state.ws.meta.subject || '교과';
+        const dom = $('setupDomainInput').value.trim();
+        if (dom) return `${subj} ${dom}`.trim().slice(0, 22);
+        const firstItem = setupDraft.items[0] && setupDraft.items[0].name ? setupDraft.items[0].name.slice(0, 10) : '수행평가';
+        return `${subj} ${firstItem}`.trim();
+      }
+
+      function updateSetupTabPreview() {
+        const nextNo = (window.SheetsSync && window.SheetsSync.getState)
+          ? (window.SheetsSync.getState().nextPairNo || 1)
+          : 1;
+        const shortTitle = computeSetupShortTitle();
+        $('setupTabPreviewA').textContent = `${nextNo}-A. ${shortTitle}`;
+        $('setupTabPreviewB').textContent = `${nextNo}-B. ${shortTitle}`;
+        const y = $('setupYearSelect').value;
+        const sem = $('setupSemesterSelect').value;
+        const g = $('setupGradeSelect').value;
+        const cls = $('setupClassInput').value || '1';
+        $('setupMetaSummaryHint').textContent = `${y}학년도 ${sem}학기 ${g}학년 ${cls}반 상세 정보·성취기준·활동 풀은 숨김 시트(_APP_META)에 함께 보관됩니다.`;
+      }
+
+      function renderSetupSubjectsAndDomains(preferredSubject = '') {
+        const g = Number($('setupGradeSelect').value) || 3;
+        const subjects = typeof WR.getSubjectsForGrade === 'function'
+          ? WR.getSubjectsForGrade(g)
+          : ['국어', '수학'];
+        const curSubj = subjects.includes(preferredSubject)
+          ? preferredSubject
+          : (subjects.includes($('setupSubjectSelect').value) ? $('setupSubjectSelect').value : subjects[0]);
+
+        $('setupSubjectSelect').innerHTML = subjects.map((s) =>
+          `<option value="${escapeHtml(s)}" ${s === curSubj ? 'selected' : ''}>${escapeHtml(s)}</option>`
+        ).join('');
+
+        const domains = typeof WR.getDomainsForSubjectAndGrade === 'function'
+          ? WR.getDomainsForSubjectAndGrade(curSubj, g)
+          : [];
+        const curDomTokens = $('setupDomainInput').value.trim().split(/\s+/).filter(Boolean);
+
+        $('setupDomainChips').innerHTML = domains.length
+          ? domains.map((d) => {
+              const active = curDomTokens.includes(d);
+              const cls = active
+                ? 'bg-indigo-600 text-white border-indigo-600'
+                : 'bg-white text-slate-700 border-slate-200 hover:border-indigo-300 hover:bg-indigo-50';
+              return `<button type="button" data-domain-chip="${escapeHtml(d)}" class="setup-domain-chip px-2.5 py-1 rounded-full border text-[11px] font-bold transition ${cls}">${active ? '✓ ' : '+ '}${escapeHtml(d)}</button>`;
+            }).join('')
+          : '<span class="text-[11px] text-slate-400">표시할 2022 개정 공식 영역이 없습니다. 위 입력칸에 직접 입력해 주세요.</span>';
+      }
+
+      function renderSetupItemsList() {
+        const categories = ['지식·이해', '과정·기능', '가치·태도'];
+        $('setupItemsList').innerHTML = setupDraft.items.map((it, idx) => {
+          const letter = String.fromCharCode(65 + (idx % 26));
+          return `<div class="flex flex-wrap sm:flex-nowrap items-center gap-2 p-2.5 rounded-2xl border border-slate-200 bg-slate-50/50">
+            <span class="w-7 h-7 shrink-0 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center font-extrabold text-xs">${letter}</span>
+            <input type="text" data-setup-item-idx="${idx}" value="${escapeHtml(it.name)}" placeholder="평가항목 또는 성취기준 기반 평가요소 입력" class="setup-item-name flex-1 min-w-[180px] border border-slate-300 rounded-xl px-3 py-2 bg-white font-semibold text-slate-800" />
+            <select data-setup-cat-idx="${idx}" class="setup-item-cat border border-slate-300 rounded-xl px-2.5 py-2 bg-white font-bold text-slate-700">
+              ${categories.map((c) => `<option value="${c}" ${(it.category || '지식·이해') === c ? 'selected' : ''}>${c}</option>`).join('')}
+            </select>
+            <button type="button" data-del-setup-item="${idx}" class="setup-item-del px-2.5 py-2 rounded-xl text-rose-500 hover:bg-rose-50 font-extrabold" title="항목 삭제">✕</button>
+          </div>`;
+        }).join('');
+      }
+
+      function renderSetupActivitiesChips() {
+        $('setupActivitiesChips').innerHTML = setupDraft.activities.length
+          ? setupDraft.activities.map((act, idx) => `
+              <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-violet-50 border border-violet-200 text-violet-800 font-bold text-[11px]">
+                ${escapeHtml(act)}
+                <button type="button" data-del-setup-act="${idx}" class="setup-act-del text-violet-400 hover:text-rose-600 font-extrabold">×</button>
+              </span>
+            `).join('')
+          : '<span class="text-[11px] text-slate-400">등록된 수업 활동이 없습니다. 위에서 추가하면 AI 생성 시 학생별로 자동 배정됩니다.</span>';
+      }
+
+      async function openEvalSetupModal() {
+        const m = state.ws.meta || {};
+        const mode = m.mode || 'subject';
+        const info = getModeLabelInfo(mode);
+
+        const badge = $('setupModeBadge');
+        badge.className = `inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold ${info.cls}`;
+        badge.textContent = `${info.icon} ${info.label}`;
+
+        const curYear = String(m.year || new Date().getFullYear());
+        if (!$('setupYearSelect').querySelector(`option[value="${curYear}"]`)) {
+          const opt = document.createElement('option');
+          opt.value = curYear;
+          opt.textContent = curYear;
+          $('setupYearSelect').appendChild(opt);
+        }
+        $('setupYearSelect').value = curYear;
+        $('setupSemesterSelect').value = String(m.semester || 2);
+        $('setupGradeSelect').value = String(m.grade || 3);
+        $('setupClassInput').value = String(m.classNo || 1);
+        $('setupShortTitleInput').value = m.shortTitle || '';
+        $('setupDomainInput').value = m.domain || '';
+        $('setupAchievementTa').value = m.achievementStandard || '';
+        $('setupEvalCriteriaInput').value = m.evalCriteria || '';
+        $('setupClubNameInput').value = m.clubName || CREATIVE_DEFAULTS.clubName;
+        $('setupClubDescInput').value = m.clubActivityDesc || CREATIVE_DEFAULTS.clubActivityDesc;
+
+        setupDraft.items = (m.items && m.items.length ? m.items : [{ id: 'it_1', name: '평가항목 1', category: '지식·이해' }])
+          .map((it, idx) => ({
+            id: it.id || `it_${Date.now()}_${idx}`,
+            name: String(it.name || ''),
+            category: it.category || (idx === 0 ? '지식·이해' : idx === 1 ? '과정·기능' : '가치·태도')
+          }));
+        setupDraft.activities = Array.isArray(m.activities) ? [...m.activities] : [];
+
+        const isSubject = mode === 'subject';
+        $('setupSubjectSection').classList.toggle('hidden', !isSubject);
+        $('setupItemsSection').classList.toggle('hidden', !isSubject);
+        $('setupActivitiesSection').classList.toggle('hidden', !isSubject);
+        $('setupCreativeSection').classList.toggle('hidden', isSubject);
+
+        renderSetupSubjectsAndDomains(m.subject || '국어');
+        renderSetupItemsList();
+        renderSetupActivitiesChips();
+        updateSetupTabPreview();
+
+        $('evalSetupModal').classList.remove('hidden');
+
+        if (window.SheetsSync && state.conn.gasUrl) {
+          const pingRes = await window.SheetsSync.ping(getSyncContext(), { silent: true });
+          if (pingRes && pingRes.ok) updateSetupTabPreview();
+        }
+      }
+
+      function applyEvalSetupDraftToMeta() {
+        const m = state.ws.meta;
+        const prevItems = [...(m.items || [])];
+
+        m.year = Number($('setupYearSelect').value) || new Date().getFullYear();
+        m.semester = Number($('setupSemesterSelect').value) || 2;
+        m.grade = Number($('setupGradeSelect').value) || 3;
+        m.classNo = Math.max(1, Number($('setupClassInput').value) || 1);
+        m.shortTitle = $('setupShortTitleInput').value.trim();
+
+        if (m.mode === 'subject') {
+          m.subject = $('setupSubjectSelect').value || m.subject;
+          m.domain = $('setupDomainInput').value.trim();
+          m.achievementStandard = $('setupAchievementTa').value.trim();
+          m.evalCriteria = $('setupEvalCriteriaInput').value.trim();
+
+          const validItems = setupDraft.items
+            .map((it, idx) => ({
+              id: it.id || `it_${Date.now()}_${idx}`,
+              name: String(it.name || '').trim(),
+              category: it.category || '지식·이해'
+            }))
+            .filter((it) => it.name);
+
+          if (!validItems.length) {
+            showToast('최소 1개 이상의 평가항목 이름을 입력해 주세요.', 'warn');
+            return false;
+          }
+
+          validItems.forEach((newIt) => {
+            const oldIt = prevItems.find((p) => p.id === newIt.id);
+            if (oldIt && oldIt.name && oldIt.name !== newIt.name) {
+              (state.ws.tab1Rows || []).forEach((r) => {
+                if (Object.prototype.hasOwnProperty.call(r, oldIt.name)) {
+                  r[newIt.name] = r[oldIt.name];
+                  delete r[oldIt.name];
+                }
+                const oldMemo = getItemMemo(r, oldIt.name);
+                if (oldMemo) {
+                  setItemMemo(r, newIt.name, oldMemo);
+                  delete r[`${oldIt.name}_메모`];
+                }
+              });
+            }
+          });
+
+          m.items = validItems;
+          m.activities = [...setupDraft.activities];
+        } else {
+          m.clubName = $('setupClubNameInput').value.trim() || CREATIVE_DEFAULTS.clubName;
+          m.clubActivityDesc = $('setupClubDescInput').value.trim() || CREATIVE_DEFAULTS.clubActivityDesc;
+        }
+
+        renderHeaderAndMeta();
+        renderTab1();
+        if (state.activeTab === 'tab2') {
+          revalidateAllTab2Rows(true);
+          renderTab2();
+        }
+        return true;
       }
 
       function bindEvents() {
         $('switchTab1Btn').addEventListener('click', () => switchView('tab1'));
         $('switchTab2Btn').addEventListener('click', () => switchView('tab2'));
+        $('goTab2QuickBtn').addEventListener('click', () => switchView('tab2'));
 
-        // 구글시트 불러오기·단축 생성 모달 이벤트는 sheets-sync.js에서 일괄 관리
         if (window.SheetsSync && typeof window.SheetsSync.bindModalEvents === 'function') {
           window.SheetsSync.bindModalEvents(() => getSyncContext());
         }
+
+        // 행 높이 조절 버튼
+        document.querySelectorAll('.row-density-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            state.rowDensity = btn.dataset.density || 'normal';
+            renderRowDensityButtons();
+            renderTab1();
+          });
+        });
+
+        // 2단계: 평가 설정 마법사 모달 이벤트
+        $('openEvalSetupModalBtn').addEventListener('click', () => openEvalSetupModal());
+        $('closeEvalSetupModalBtn').addEventListener('click', () => $('evalSetupModal').classList.add('hidden'));
+        $('cancelEvalSetupBtn').addEventListener('click', () => $('evalSetupModal').classList.add('hidden'));
+
+        ['setupYearSelect', 'setupSemesterSelect', 'setupClassInput', 'setupShortTitleInput'].forEach((id) => {
+          $(id).addEventListener('input', updateSetupTabPreview);
+          $(id).addEventListener('change', updateSetupTabPreview);
+        });
+        $('setupGradeSelect').addEventListener('change', () => {
+          renderSetupSubjectsAndDomains($('setupSubjectSelect').value);
+          updateSetupTabPreview();
+        });
+        $('setupSubjectSelect').addEventListener('change', () => {
+          renderSetupSubjectsAndDomains($('setupSubjectSelect').value);
+          updateSetupTabPreview();
+        });
+        $('setupDomainInput').addEventListener('input', () => {
+          renderSetupSubjectsAndDomains($('setupSubjectSelect').value);
+          updateSetupTabPreview();
+        });
+        $('setupDomainChips').addEventListener('click', (e) => {
+          const btn = e.target.closest('.setup-domain-chip');
+          if (!btn) return;
+          const chipVal = btn.dataset.domainChip;
+          const tokens = $('setupDomainInput').value.trim().split(/\s+/).filter(Boolean);
+          const idx = tokens.indexOf(chipVal);
+          if (idx >= 0) tokens.splice(idx, 1);
+          else tokens.push(chipVal);
+          $('setupDomainInput').value = tokens.join(' ');
+          renderSetupSubjectsAndDomains($('setupSubjectSelect').value);
+          updateSetupTabPreview();
+        });
+
+        $('setupAddItemBtn').addEventListener('click', () => {
+          const cats = ['지식·이해', '과정·기능', '가치·태도'];
+          setupDraft.items.push({
+            id: `it_${Date.now()}_${setupDraft.items.length + 1}`,
+            name: '',
+            category: cats[setupDraft.items.length % cats.length]
+          });
+          renderSetupItemsList();
+          const inputs = $('setupItemsList').querySelectorAll('.setup-item-name');
+          if (inputs.length) inputs[inputs.length - 1].focus();
+        });
+        $('setupItemsList').addEventListener('input', (e) => {
+          const inp = e.target.closest('.setup-item-name');
+          if (!inp) return;
+          const idx = Number(inp.dataset.setupItemIdx);
+          if (setupDraft.items[idx]) {
+            setupDraft.items[idx].name = inp.value;
+            updateSetupTabPreview();
+          }
+        });
+        $('setupItemsList').addEventListener('change', (e) => {
+          const sel = e.target.closest('.setup-item-cat');
+          if (!sel) return;
+          const idx = Number(sel.dataset.setupCatIdx);
+          if (setupDraft.items[idx]) setupDraft.items[idx].category = sel.value;
+        });
+        $('setupItemsList').addEventListener('click', (e) => {
+          const del = e.target.closest('.setup-item-del');
+          if (!del) return;
+          if (setupDraft.items.length <= 1) {
+            showToast('평가항목은 최소 1개 이상 필요합니다.', 'warn');
+            return;
+          }
+          const idx = Number(del.dataset.delSetupItem);
+          setupDraft.items.splice(idx, 1);
+          renderSetupItemsList();
+          updateSetupTabPreview();
+        });
+
+        function addSetupActivitiesFromInput() {
+          const raw = $('setupNewActivityInput').value.trim();
+          if (!raw) return;
+          raw.split(',').map((s) => s.trim()).filter(Boolean).forEach((act) => {
+            if (!setupDraft.activities.includes(act)) setupDraft.activities.push(act);
+          });
+          $('setupNewActivityInput').value = '';
+          renderSetupActivitiesChips();
+        }
+        $('setupAddActivityBtn').addEventListener('click', addSetupActivitiesFromInput);
+        $('setupNewActivityInput').addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            addSetupActivitiesFromInput();
+          }
+        });
+        $('setupActivitiesChips').addEventListener('click', (e) => {
+          const del = e.target.closest('.setup-act-del');
+          if (!del) return;
+          setupDraft.activities.splice(Number(del.dataset.delSetupAct), 1);
+          renderSetupActivitiesChips();
+        });
+
+        $('applyEvalSetupLocalBtn').addEventListener('click', () => {
+          if (guardLocked('평가 설정 변경')) return;
+          if (!applyEvalSetupDraftToMeta()) return;
+          $('evalSetupModal').classList.add('hidden');
+          markDirtyAndScheduleSync(false);
+          showToast('✅ 평가 설정을 현재 워크스페이스에 반영했습니다.', 'success');
+        });
+
+        $('confirmEvalSetupCreateBtn').addEventListener('click', async () => {
+          if (guardLocked('새 평가 시트 준비')) return;
+          if (!applyEvalSetupDraftToMeta()) return;
+          const shortTitle = computeSetupShortTitle();
+          const seedCurrentRows = $('setupSeedRowsChk').checked;
+
+          if (!window.SheetsSync || !state.conn.gasUrl) {
+            $('evalSetupModal').classList.add('hidden');
+            saveLocal();
+            showToast('✅ 평가 설정을 적용했습니다. (구글시트 생성은 [🔑 GAS·AI] 연결 후 가능합니다.)', 'info');
+            return;
+          }
+
+          const btn = $('confirmEvalSetupCreateBtn');
+          btn.disabled = true;
+          btn.textContent = '☁️ 시트 준비 중...';
+          try {
+            const res = await window.SheetsSync.createPair(getSyncContext(), { title: shortTitle, seedCurrentRows });
+            if (res && res.ok) {
+              $('evalSetupModal').classList.add('hidden');
+              renderHeaderSheetBadge();
+            }
+          } finally {
+            btn.disabled = false;
+            btn.textContent = '✅ 확인 및 단축 시트 준비';
+          }
+        });
 
         function syncConnApiKeyVisibility() {
           const eng = $('connAiEngineSelect').value;
@@ -960,6 +1700,7 @@
         $('subjectSelect').addEventListener('change', (e) => {
           if (guardLocked('과목 변경')) return renderHeaderAndMeta();
           state.ws.meta.subject = e.target.value;
+          renderHeaderSheetBadge();
           markDirtyAndScheduleSync(false);
         });
 
@@ -985,6 +1726,7 @@
             _checked: true,
             '번호': nextNo,
             '이름': '',
+            '개별고정활동': '',
             '자율·자치 참여도': CREATIVE_DEFAULTS.autonomyLevels[0] || '적극 참여',
             '동아리명': state.ws.meta.clubName || CREATIVE_DEFAULTS.clubName,
             '성장·변화 유형': CREATIVE_DEFAULTS.growthTypes[0] || '없음',
@@ -1007,7 +1749,8 @@
           if (guardLocked('항목 추가')) return;
           const name = $('newItemInput').value.trim();
           if (!name) return;
-          state.ws.meta.items.push({ id: `it_${Date.now()}`, name });
+          const cats = ['지식·이해', '과정·기능', '가치·태도'];
+          state.ws.meta.items.push({ id: `it_${Date.now()}`, name, category: cats[state.ws.meta.items.length % cats.length] });
           $('newItemInput').value = '';
           renderHeaderAndMeta();
           renderTab1();
@@ -1020,6 +1763,36 @@
           state.ws.meta.items = (state.ws.meta.items || []).filter((it) => it.id !== delId);
           renderHeaderAndMeta();
           renderTab1();
+          markDirtyAndScheduleSync(false);
+        });
+
+        // 3단계: 4색 성취도 칩 1클릭 토글 (전체 표 재렌더링 없이 초고속 부분 갱신)
+        $('tab1Tbody').addEventListener('click', (e) => {
+          const chipBtn = e.target.closest('.lvl-chip-btn');
+          if (!chipBtn) return;
+          if (guardLocked('성취 수준 변경')) return;
+          const rowId = chipBtn.dataset.rowId;
+          const itemName = chipBtn.dataset.itemName;
+          const clickedLvl = chipBtn.dataset.level;
+          const row = state.ws.tab1Rows.find((r) => r._id === rowId);
+          if (!row) return;
+
+          const prev = normalizeLevelVal(row[itemName]);
+          const nextVal = prev === clickedLvl ? '' : clickedLvl;
+          row[itemName] = nextVal;
+
+          // 해당 셀의 칩 그룹 클래스만 즉시 갱신 (스크롤·포커스 튕김 0)
+          const group = chipBtn.parentElement;
+          if (group) {
+            group.querySelectorAll('.lvl-chip-btn').forEach((btn) => {
+              const cfg = LEVEL_CHIPS.find((c) => c.value === btn.dataset.level);
+              if (!cfg) return;
+              const isAct = nextVal === cfg.value;
+              btn.className = `lvl-chip-btn px-2 py-0.5 rounded-lg border text-[11px] font-extrabold transition ${isAct ? cfg.activeCls : cfg.idleCls}`;
+            });
+          }
+
+          renderDistribution();
           markDirtyAndScheduleSync(false);
         });
 
@@ -1040,6 +1813,9 @@
 
         $('tab1Tbody').addEventListener('input', (e) => {
           if (state.ws.locked) return;
+          const ta = e.target.closest('textarea.auto-ta');
+          if (ta) autoResizeTa(ta);
+
           const inp = e.target.closest('.t1-inp');
           if (inp) {
             const row = state.ws.tab1Rows.find((r) => r._id === inp.dataset.rowId);
