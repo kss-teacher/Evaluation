@@ -571,6 +571,22 @@
         } catch (_) {}
       }
 
+      // 로컬 스토리지 안전 저장 (시트 연동 상태 포함)
+      function saveLocal() {
+        try {
+          const payload = {
+            conn: state.conn,
+            ws: state.ws,
+            showGeneralMemoCol: state.showGeneralMemoCol,
+            rowDensity: state.rowDensity,
+            sheetLink: (window.SheetsSync && typeof window.SheetsSync.exportLinkState === 'function')
+              ? window.SheetsSync.exportLinkState()
+              : null
+          };
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+        } catch (_) {}
+      }
+
       function getSyncContext() {
         return {
           state,
@@ -1146,6 +1162,56 @@
         } catch (_) {
           return { ok: false, error: `GAS 응답 파싱 오류: ${text.slice(0, 180)}` };
         }
+      }
+
+      // 브라우저에서 Gemini API 키로 직접 호출하는 폴백/직접 실행 함수
+      async function callGeminiDirect(apiKey, payload = {}) {
+        const key = String(apiKey || '').trim();
+        const prompt = String(payload.prompt || '').trim();
+        if (!key) return { ok: false, error: 'Gemini API Key가 비어 있습니다.' };
+        if (!prompt) return { ok: false, error: '프롬프트가 비어 있습니다.' };
+
+        const body = {
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature: typeof payload.temperature === 'number' ? payload.temperature : 0.45
+          }
+        };
+        if (payload.systemInstruction) {
+          body.systemInstruction = { parts: [{ text: String(payload.systemInstruction) }] };
+        }
+        if (payload.responseMimeType) {
+          body.generationConfig.responseMimeType = String(payload.responseMimeType);
+        }
+
+        const models = ['gemini-flash-lite-latest', 'gemini-3.5-flash-lite', 'gemini-flash-latest'];
+        let lastErr = '';
+        for (let i = 0; i < models.length; i++) {
+          const m = models[i];
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(key)}`;
+          const res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body)
+          });
+          const rawText = await res.text();
+          if (res.ok) {
+            try {
+              const data = JSON.parse(rawText);
+              const out = data && data.candidates && data.candidates[0] &&
+                data.candidates[0].content && data.candidates[0].content.parts &&
+                data.candidates[0].content.parts[0] && data.candidates[0].content.parts[0].text;
+              if (out) return { ok: true, text: String(out).trim(), model: m };
+              lastErr = `빈 응답 (${m})`;
+            } catch (e) {
+              lastErr = `응답 파싱 오류 (${m})`;
+            }
+          } else {
+            lastErr = `Gemini API 오류 (${res.status}, ${m}): ${rawText.slice(0, 180)}`;
+            if (res.status !== 404 && res.status !== 429 && res.status !== 503) break;
+          }
+        }
+        return { ok: false, error: lastErr || 'Gemini 직접 호출에 실패했습니다.' };
       }
 
       function addStudentRow() {
