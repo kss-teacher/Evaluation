@@ -160,17 +160,13 @@
     const count = Math.max(1, Number(itemCount) || 1);
     const chars = Math.max(0, Number(totalMemoChars) || 0);
 
-    // 평가항목 수와 관찰 메모 분량을 함께 고려해 목표 문장 수(1~6문장 범위) 산정
+    // 과도한 문장 쪼개기·장황화를 막기 위해 항목 수와 메모 분량을 보수적으로 반영해 1~4문장 중심으로 산정
     let sentences = 1;
     if (chars >= 150 || count >= 6) {
-      sentences = 6;
-    } else if (chars >= 115 || count === 5) {
-      sentences = 5;
-    } else if (chars >= 80 || count === 4) {
       sentences = 4;
-    } else if (chars >= 45 || count === 3) {
+    } else if (chars >= 105 || count >= 4) {
       sentences = 3;
-    } else if (chars >= 18 || count === 2) {
+    } else if (chars >= 45 || count >= 2) {
       sentences = 2;
     } else {
       sentences = 1;
@@ -189,9 +185,9 @@
             : `${sentences}문장을 의미 단락 묶음으로 나누어 자연스럽게 연결`
         };
 
-    // 문장 수 증가에 따라 가독성 권장 글자수를 과도하게 잘리지 않도록 탄력 보정
+    // 문장이 길어지지 않도록 density 기준 권장 글자수를 유지하되 문장 수당 소폭(18자)만 보정
     const baseMax = rule.maxChars || 135;
-    const extraBySentences = Math.max(0, sentences - 2) * 38;
+    const extraBySentences = Math.max(0, sentences - 2) * 18;
     const maxChars = baseMax + extraBySentences;
 
     return {
@@ -537,8 +533,9 @@
 [2026학년도 초등학교 학교생활기록부 기재요령 및 2022 개정 교육과정 준수]
 - 영역: ${modeLabelMap[mode] || '수행평가'}${domains.length ? ` (2022 개정 영역: ${domains.join(', ')})` : ''}
 - 문체: 자연스러운 초등 담임교사 관찰 서술, 표준 명사형 어미(음슴체: ~함, ~임, ~보임, ~나감, ~돋보임.)로 끝맺음. 하십시오/해요체 및 과거형(~했음, ~였음) 금지.
+- 길이 및 호흡: 한 문장을 지나치게 길게 늘이지 말고 간결하게 끊어 쓰며, 전체 글자수도 권장 분량 이내로 간명하게 작성.
 - 문장 수 및 연결 방식 규칙:
-  * 1~3문장일 때: '-고,'와 '-며'를 활용해 자연스럽게 이어 주되, 한 문장 안에서 '-고,'가 중복되지 않도록 호흡 조절.
+  * 1~3문장일 때: 연결 구간마다 '-고,'와 '-며'를 자연스럽게 이어 주되(예: "~고, ... ~며 ..."), 한 문장 안에서 '-고,'가 중복되지 않도록 호흡 조절.
   * 4문장일 때: '2 + 2' 구조(앞 2문장 + 뒤 2문장)로 묶어 자연스럽게 연결.
   * 5문장일 때: '3 + 2' 구조(앞 3문장 + 뒤 2문장)로 묶어 자연스럽게 연결.
   * 6문장 이상일 때: '3 + 3' 구조(앞 3문장 + 뒤 3문장 중심)로 묶어 자연스럽게 연결.
@@ -568,9 +565,9 @@
     if (acts.length) promptParts.push(`[참고 수업 활동] ${acts.join(', ')}`);
     if (gradeLevelGuidance) promptParts.push(`[학년·성취수준 서술 가이드] ${gradeLevelGuidance}`);
     if (bp) {
-      promptParts.push(`[목표 문장 설계] 총 ${bp.sentences}문장 · 연결 구조(${bp.groupingLabel}) · ${bp.groupingGuide} · 가독성 권장 ${targetMaxChars}자 이내`);
+      promptParts.push(`[목표 문장 설계] 총 ${bp.sentences}문장 · 연결 구조(${bp.groupingLabel}) · ${bp.groupingGuide} · 문장당 45~65자 내외, 전체 ${targetMaxChars}자 이내로 간결하게 작성`);
     } else {
-      promptParts.push(`[분량 가이드] 가독성 권장 ${targetMaxChars}자 이내 (초등 나이스 글자수 무제한)`);
+      promptParts.push(`[분량 가이드] ${targetMaxChars}자 이내로 간결하게 작성 (초등 나이스 글자수 무제한)`);
     }
     if (rotatedVerbs.length) promptParts.push(`[자연스러운 서술어 참고(변주용)] ${rotatedVerbs.join(' / ')}`);
     if (usedEndings.length) promptParts.push(`[직전 학생과 중복 회피할 종결 표현] ${usedEndings.slice(-3).join(', ')}`);
