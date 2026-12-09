@@ -992,7 +992,19 @@
             const len = String(target.value || '').length;
             try { target.setSelectionRange(len, len); } catch (_) {}
           }
-          target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          const scrollBox = target.closest('.sheet-scroll-box');
+          const targetRow = target.closest('tr');
+          if (scrollBox && targetRow) {
+            const theadHeight = scrollBox.querySelector('thead') ? scrollBox.querySelector('thead').offsetHeight : 0;
+            const visibleHeight = Math.max(80, scrollBox.clientHeight - theadHeight);
+            const desiredTop = targetRow.offsetTop - theadHeight - (visibleHeight - targetRow.offsetHeight) / 2;
+            scrollBox.scrollTo({
+              top: Math.max(0, desiredTop),
+              behavior: 'smooth'
+            });
+          } else {
+            target.scrollIntoView({ block: 'center', inline: 'nearest' });
+          }
           return true;
         }
         return false;
