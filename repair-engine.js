@@ -51,7 +51,154 @@
       temp: 0.68
     }
   });
+
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function escAttr(s) {
+    return esc(s);
+  }
+
+  function getRulePhraseMap() {
+    const wr = global.WritingRules;
+    if (wr && wr.REDUNDANT_REPLACE_MAP && typeof wr.REDUNDANT_REPLACE_MAP === 'object') {
+      return { ...FALLBACK_PHRASE_MAP, ...wr.REDUNDANT_REPLACE_MAP };
     }
+    return FALLBACK_PHRASE_MAP;
+  }
+
+  function getMidClauseEndRe() {
+    const wr = global.WritingRules;
+    if (wr && wr.RECORD_GUARDRAILS_2026 && wr.RECORD_GUARDRAILS_2026.midClauseEndingRegex) {
+      return wr.RECORD_GUARDRAILS_2026.midClauseEndingRegex;
+    }
+    return FALLBACK_MID_CLAUSE_END_RE;
+  }
+
+  // =========================================================================
+  // H-1. 구조화 진단(Structured Diagnostics) 생성
+  // =========================================================================
+  function enrichGuardResult(ws, r1, text, spec = {}, baseGuard = {}) {
+    const t = String(text || '').trim();
+    const m = (ws && ws.meta) || {};
+    const errors = Array.isArray(baseGuard.errors) ? [...baseGuard.errors] : [];
+    const warnings = Array.isArray(baseGuard.warnings) ? [...baseGuard.warnings] : [];
+    const issues = [];
+
+    if (!t) {
+      return {
+        ...baseGuard,
+        errors,
+        warnings,
+        issues,
+        status: baseGuard.status || 'fail',
+        statusLabel: baseGuard.statusLabel || '대기',
+        needsRetry: false
+      };
+    }
+
+    const midRe = getMidClauseEndRe();
+    const midMatch = m.mode === 'subject' ? t.match(midRe) : null;
+    if (midMatch) {
+      const alreadyErr = errors.some((e) => e.includes('중간 절 종결형'));
+      if (!alreadyErr) errors.push('[D] 중간 절 종결형(~음, ~함,) 나열 → ~고, ~며로 연결 필요');
+      issues.push({
+        id: 'err_mid_clause',
+        severity: 'error',
+        fixType: 'rule',
+        ruleKey: 'split_comma',
+        message: `중간 종결형 '${midMatch[0].trim()}' 감지`,
+        btnLabel: '⚡ 즉시 문장 분리'
+      });
+    }
+
+    if (m.mode === 'subject' && /^이는\s+/.test(t)) {
+      if (!errors.some((e) => e.includes("'이는~' 시작 금지"))) {
+        errors.push("[B] '이는~' 시작 금지");
+      }
+      issues.push({
+        id: 'err_leading_ineun',
+        severity: 'error',
+        fixType: 'rule',
+        ruleKey: 'strip_ineun',
+        message: "문두 '이는 ' 시작 표현",
+        btnLabel: '⚡ 문두 제거'
+      });
+    }
+
+    if (!/[.!?]$/.test(t) && FALLBACK_VALID_END_NO_DOT_RE.test(t)) {
+      issues.push({
+        id: 'err_missing_period',
+        severity: 'error',
+        fixType: 'rule',
+        ruleKey: 'add_period',
+        message: '문장 끝 마침표(.) 누락',
+        btnLabel: '⚡ 마침표 추가'
+      });
+    }
+
+    const wr = global.WritingRules;
+    const symRe = (wr && wr.RECORD_GUARDRAILS_2026 && wr.RECORD_GUARDRAILS_2026.forbiddenSymbolsRegex)
+      ? new RegExp(wr.RECORD_GUARDRAILS_2026.forbiddenSymbolsRegex.source, 'g')
+      : /[①-⑮★☆♥♡※◆◇■□●○▲△▶▷☞☎]/g;
+    if (symRe.test(t)) {
+      issues.push({
+        id: 'warn_symbols',
+        severity: 'warn',
+        fixType: 'rule',
+        ruleKey: 'strip_symbols',
+        message: '기재 지양 특수기호 포함',
+        btnLabel: '⚡ 기호 제거'
+      });
+    }
+
+    const phraseMap = getRulePhraseMap();
+    Object.keys(phraseMap).forEach((span, idx) => {
+      if (t.includes(span)) {
+        issues.push({
+          id: `warn_phrase_${idx}`,
+          severity: 'warn',
+          fixType: 'rule',
+          ruleKey: 'replace_phrase',
+          span,
+          message: `겹말/표현 '${span}' → '${phraseMap[span]}'`,
+          btnLabel: '⚡ 즉시 순화'
+        });
+      }
+    });
+
+    errors.forEach((msg, idx) => {
+      if (msg.includes('중간 절 종결형') || msg.includes("'이는~' 시작 금지")) return;
+      issues.push({
+        id: `ai_err_${idx}`,
+        severity: 'error',
+        fixType: 'ai',
+        message: msg,
+        btnLabel: '🪄 AI 교정'
+      });
+    });
+
+    warnings.forEach((msg, idx) => {
+      const coveredByRule = issues.some((it) => it.fixType === 'rule' && (
+        (msg.includes('기재 지양 특수기호') && it.ruleKey === 'strip_symbols') ||
+        (msg.includes('겹말/번역투') && it.ruleKey === 'replace_phrase' && msg.includes(it.span || ''))
+      ));
+      if (!coveredByRule) {
+        issues.push({
+          id: `ai_warn_${idx}`,
+          severity: 'warn',
+          fixType: 'ai',
+          message: msg,
+          btnLabel: '🪄 AI 보완'
+        });
+      }
+    });
 
     const status = errors.length ? 'fail' : warnings.length ? 'warn' : 'pass';
     const statusLabel = status === 'pass'
@@ -405,53 +552,6 @@ ${memoLines}
   // =========================================================================
   // H-2 ~ H-4. 실행 컨트롤러 (단건 규칙 / 단건 AI / 상시 4종 다듬기 / 일괄 / Undo)
   // =========================================================================
-  function renderActionableDiagnostics(r2, g) {
-    if (!g || !Array.isArray(g.issues) || !g.issues.length) return '';
-
-    const itemsHtml = g.issues.map((it) => {
-      const textCls = it.severity === 'error' ? 'text-rose-700' : 'text-amber-700';
-      const btnCls = it.fixType === 'rule'
-        ? 'btn-h-quickfix bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300'
-        : 'btn-h-airepair bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border-indigo-300';
-      return `<div class="flex items-start justify-between gap-1.5 py-0.5 border-b border-slate-100 last:border-b-0">
-        <span class="${textCls} leading-snug break-keep">• ${esc(it.message)}</span>
-        <button type="button" data-row-id="${escAttr(r2._id)}" data-issue-id="${escAttr(it.id)}" class="${btnCls} shrink-0 px-1.5 py-0.5 rounded border text-[10px] font-extrabold whitespace-nowrap transition">${esc(it.btnLabel)}</button>
-      </div>`;
-    }).join('');
-
-    const batchBtn = g.issues.length >= 2
-      ? `<button type="button" data-row-id="${escAttr(r2._id)}" class="btn-h-rowrepair mt-1 w-full py-1 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-[10px] font-extrabold transition">🛠️ 이 학생 오류 일괄 보완 (${g.issues.length}건)</button>`
-      : '';
-
-    return `<div class="mt-1 pt-1 border-t border-slate-100 text-[10px] space-y-0.5">${itemsHtml}${batchBtn}</div>`;
-  }
-
-  function renderInlineDiffCard(rowId, pendingDiff, hasUndo) {
-    let html = '';
-    if (pendingDiff) {
-      const diffHtml = renderWordDiffHtml(pendingDiff.before, pendingDiff.after);
-      html += `<div class="mt-2 p-2.5 rounded-xl bg-indigo-50/90 border-2 border-indigo-300 space-y-1.5 shadow-sm">
-        <div class="flex items-center justify-between gap-2 text-[10px]">
-          <span class="font-extrabold text-indigo-900">🔍 교정 미리보기 (Inline Diff)</span>
-          <span class="text-indigo-700 font-semibold truncate">${esc(pendingDiff.changeNote || '')}</span>
-        </div>
-        <div class="p-2 rounded-lg bg-white border border-indigo-100 text-xs leading-relaxed text-slate-800">${diffHtml}</div>
-        <div class="flex items-center justify-end gap-1.5">
-          <button type="button" data-row-id="${escAttr(rowId)}" class="btn-h-cancel-diff px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-600 border border-slate-300 text-[10px] font-bold">✕ 유지</button>
-          <button type="button" data-row-id="${escAttr(rowId)}" class="btn-h-apply-diff px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-extrabold shadow-sm">✓ 교정본 적용</button>
-        </div>
-      </div>`;
-    } else if (hasUndo) {
-      html += `<div class="mt-1 flex justify-end">
-        <button type="button" data-row-id="${escAttr(rowId)}" class="btn-h-undo-repair px-2 py-0.5 rounded bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-bold">↩ 교정 전으로 되돌리기</button>
-      </div>`;
-    }
-    return html;
-  }
-
-  // =========================================================================
-  // H-2 ~ H-4. 실행 컨트롤러 (단건 규칙 / 단건 AI / 행 일괄 / 전체 일괄 / Undo)
-  // =========================================================================
   function getRowContext(ctx, rowId) {
     const idx = ctx.state.ws.tab2Rows.findIndex((r) => r._id === rowId);
     if (idx === -1) return null;
@@ -496,7 +596,6 @@ ${memoLines}
       ctx.showToast('즉시 규칙으로 적용할 패턴을 찾지 못해 AI 교정을 권장합니다.', 'warn');
       return;
     }
-    // 규칙 교정은 바로 Diff 미리보기를 띄워 교사가 1클릭 확정 또는 즉시 적용 가능하게 함
     applyFinalTextWithUndo(ctx, rowId, patched.revised, `⚡ ${patched.changeNote}`);
   }
 
@@ -518,7 +617,6 @@ ${memoLines}
 
     const promptSpec = buildTargetedRepairPrompt(rc.ws, rc.r1, rc.currentText, targetIssues, rc.spec, ctx);
 
-    // Neon 브릿지 모드 호환
     if (ctx.state.conn.aiEngine === 'gemini_neon_bridge') {
       const neonPrompt = `${promptSpec.systemInstruction}\n\n${promptSpec.prompt}\n\n[중요] 반드시 JSON 배열로 응답하라: [{"id":"S1","text":"수정된 문장"}]`;
       ctx.copyTextSafe(neonPrompt);
@@ -580,7 +678,6 @@ ${memoLines}
     const cfg = POLISH_MODES[modeKey] || POLISH_MODES.refine;
     const promptSpec = buildPolishPrompt(rc.ws, rc.r1, rc.currentText, modeKey, rc.spec, ctx);
 
-    // Neon 브릿지 모드 호환
     if (ctx.state.conn.aiEngine === 'gemini_neon_bridge') {
       const neonPrompt = `${promptSpec.systemInstruction}\n\n${promptSpec.prompt}\n\n[중요] 반드시 JSON 배열로 응답하라: [{"id":"S1","text":"수정된 문장"}]`;
       ctx.copyTextSafe(neonPrompt);
