@@ -231,6 +231,31 @@
     growthTypes: ['없음', '태도 변화', '관계 개선', '자기주도 성장', '학습 습관 형성']
   });
 
+  // =========================================================================
+  // 6-2. 문장 수·연결 방식 규칙 (1~3문장 '~고, ~며' / 4문장 2+2 / 5문장 3+2 / 6+문장 3+3)
+  // =========================================================================
+  const SENTENCE_CONNECTION_RULES = Object.freeze({
+    shortChainMaxSentences: 3,
+    shortChainConnectors: Object.freeze(['~고,', '~며']),
+    groupingByCount: Object.freeze({
+      4: Object.freeze([2, 2]),
+      5: Object.freeze([3, 2]),
+      6: Object.freeze([3, 3])
+    }),
+    defaultLongGroup: Object.freeze([3, 3]),
+    guidanceByGradeBand: Object.freeze({
+      '1-2': '1~2학년 저학년군: 구체적 감각·활동·기초 습관 중심의 쉽고 따뜻한 교사 관찰 언어 사용',
+      '3-4': '3~4학년 중학년군: 활동 과정과 이해·표현의 연결, 모둠 협력 모습을 균형 있게 서술',
+      '5-6': '5~6학년 고학년군: 탐구 과정·근거 활용·자기주도적 역할 수행과 성장 맥락을 자연스럽게 서술'
+    }),
+    guidanceByLevel: Object.freeze({
+      '상': '성취수준 상: 핵심 내용의 안정적 이해·적용과 심화·확장 모습을 강조',
+      '중': '성취수준 중: 주요 학습 내용 이해와 활동 수행의 꾸준함을 균형 있게 서술',
+      '성장': '성취수준 성장: 배워 가는 과정에서의 긍정적 변화와 시도·노력을 중심으로 서술',
+      '지원': '성취수준 지원: 구체적 안내·도움 속에서의 참여와 기초 다지기 과정을 비난 없이 성장 언어로 서술'
+    })
+  });
+
   // 구문 통제 정규식 및 2026 기재요령 가드레일 (index.html & repair-engine.js 공용 SSOT)
   // 5-1단계: '모음,', '자음,', '도움,', '어려움,', '사물함,' 등 일반 명사+쉼표 오탐 원천 차단
   //          실제 용언 명사형 종결 어미(~함, ~됨, ~보임, ~나감, ~읽음, ~다져 감 등)+쉼표만 정밀 탐지
@@ -313,6 +338,68 @@
   }
 
   /**
+   * 문장 수에 따른 묶음 구조([2,2], [3,2], [3,3]) 및 연결 방식 가이드 반환
+   * - 1~3문장: '~고, ~며' 연결 권장
+   * - 4문장: 2+2 묶음 연결
+   * - 5문장: 3+2 묶음 연결
+   * - 6문장 이상: 3+3 묶음 연결
+   */
+  function getSentenceGroupingSpec(sentenceCount) {
+    const n = Math.max(1, Number(sentenceCount) || 1);
+    if (n <= SENTENCE_CONNECTION_RULES.shortChainMaxSentences) {
+      return {
+        sentenceCount: n,
+        mode: 'go_myeo_chain',
+        groups: [n],
+        label: `${n}문장 ('~고, ~며' 자연 연결)`,
+        guide: "1~3문장 구간이므로 '-고,'와 '-며'를 자연스럽게 이어 주되 한 문장 내 '-고,' 중복은 피함"
+      };
+    }
+    if (n === 4) {
+      return {
+        sentenceCount: 4,
+        mode: 'grouped_2_2',
+        groups: [2, 2],
+        label: '4문장 (2 + 2 연결)',
+        guide: '4문장을 앞 2문장 + 뒤 2문장(2+2) 흐름으로 묶어 자연스럽게 연결'
+      };
+    }
+    if (n === 5) {
+      return {
+        sentenceCount: 5,
+        mode: 'grouped_3_2',
+        groups: [3, 2],
+        label: '5문장 (3 + 2 연결)',
+        guide: '5문장을 앞 3문장 + 뒤 2문장(3+2) 흐름으로 묶어 자연스럽게 연결'
+      };
+    }
+    return {
+      sentenceCount: n,
+      mode: 'grouped_3_3',
+      groups: [3, 3],
+      label: `${n}문장 (3 + 3 연결)`,
+      guide: '6문장 이상이므로 앞 3문장 + 뒤 3문장(3+3) 중심으로 호흡을 나누어 연결'
+    };
+  }
+
+  /**
+   * 학년군 및 성취수준별 교사 서술 가이드 문자열 생성
+   */
+  function buildGradeAndLevelGuidance(gradeNum, levelValue) {
+    const g = Number(gradeNum) || 3;
+    const band = g <= 2 ? '1-2' : g <= 4 ? '3-4' : '5-6';
+    const normLvl = String(levelValue || '').trim() === '하' ? '성장' : String(levelValue || '').trim();
+    const lines = [];
+    if (SENTENCE_CONNECTION_RULES.guidanceByGradeBand[band]) {
+      lines.push(SENTENCE_CONNECTION_RULES.guidanceByGradeBand[band]);
+    }
+    if (normLvl && SENTENCE_CONNECTION_RULES.guidanceByLevel[normLvl]) {
+      lines.push(SENTENCE_CONNECTION_RULES.guidanceByLevel[normLvl]);
+    }
+    return lines.join(' / ');
+  }
+
+  /**
    * 생성된 평가문 구문·겹말 정제 도우미
    * - 1단계 수정: 관찰 근거 없는 상투적 자동 생성 제거 (빈 입력 시 빈 문자열 반환)
    * - 1단계 수정: 명시적 치환 사전(REDUNDANT_REPLACE_MAP)으로 문장 훼손 방지
@@ -361,6 +448,7 @@
     EUMSEUM_ENDINGS,
     TEACHER_VERB_BANK,
     CREATIVE_DEFAULTS,
+    SENTENCE_CONNECTION_RULES,
     RECORD_GUARDRAILS_2026,
     getSubjectsForGrade,
     getDomainsForSubjectAndGrade,
@@ -368,6 +456,8 @@
     findMidClauseEnding,
     getGrowthAlternative,
     getTeacherVerbs,
+    getSentenceGroupingSpec,
+    buildGradeAndLevelGuidance,
     polishTeacherNarrative
   });
 })(window);
