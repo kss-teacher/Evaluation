@@ -368,6 +368,7 @@
       const $ = (id) => document.getElementById(id);
       const NON_EVAL_ITEM_NAMES = new Set([
         '번호', '이름', '학년', '반', '개별고정활동', '종합관찰메모',
+        '최종동기화', '최종동기화일시', '최종 수정일시', '동기화일시',
         '자율·자치 활동', '자율·자치 참여도', '자율·자치 역할·메모', '동아리명',
         '진로 흥미·특기', '진로 활동', '진로 역할·메모',
         '구체적 행동 사례', '성장·변화 유형', '성장·변화 메모'
@@ -375,7 +376,7 @@
 
       function isValidEvalItemName(name) {
         const s = String(name == null ? '' : name).trim();
-        if (!s || NON_EVAL_ITEM_NAMES.has(s)) return false;
+        if (!s || NON_EVAL_ITEM_NAMES.has(s) || /동기화/.test(s)) return false;
         if (/_메모$/.test(s) || /^메모\(/.test(s)) return false;
         return true;
       }
