@@ -8,7 +8,8 @@
 (function (global) {
   'use strict';
 
-  const RULE_PHRASE_MAP = {
+  // 3단계 SSOT 통합: writing-rules.js 단일 규칙 저장소 동적 참조 (미로드 시 안전한 폴백 유지)
+  const FALLBACK_PHRASE_MAP = {
     '다양한 여러': '다양한',
     '여러 다양한': '다양한',
     '정확하게 바르게': '정확하게',
@@ -19,10 +20,27 @@
     '하는 모습을 보임': '함',
     '경향이 있음': '모습이 나타남'
   };
+  const FALLBACK_MID_CLAUSE_END_RE = /(?:[가-힣]{1,3}\s+(?:감|함|임|됨|봄|옴|냄|씀)|[가-힣]{2,}(?:음|함|임|감|됨|봄|옴|냄|씀|나감|보임|지님|읽음|여김|익힘)),\s+/;
+  const FALLBACK_VALID_END_NO_DOT_RE = /[가-힣](?:함|임|음|짐|됨|봄|감|옴|냄|씀|읽음|보임|지님|나감|참여함|노력함|수행함|여김|익힘|나타냄|드러냄)$/;
 
-  // 공백 뒤 1음절 보조용언 종결형('다져 감,') 및 일반 종결형('익혀 나감,') 탐지 정규식
-  const MID_CLAUSE_END_RE = /(?:[가-힣]{1,3}\s+(?:감|함|임|됨|봄|옴|냄|씀)|[가-힣]{2,}(?:음|함|임|감|됨|봄|옴|냄|씀|나감|보임|지님|읽음|여김|익힘)),\s+/;
-  const VALID_END_NO_DOT_RE = /[가-힣](?:함|임|음|짐|됨|봄|감|옴|냄|씀|읽음|보임|지님|나감|참여함|노력함|수행함|여김|익힘|나타냄|드러냄)$/;
+  function getRulePhraseMap() {
+    const wr = global.WritingRules;
+    return (wr && wr.REDUNDANT_REPLACE_MAP) ? wr.REDUNDANT_REPLACE_MAP : FALLBACK_PHRASE_MAP;
+  }
+
+  function getMidClauseEndRe() {
+    const wr = global.WritingRules;
+    return (wr && wr.RECORD_GUARDRAILS_2026 && wr.RECORD_GUARDRAILS_2026.midClauseEndingRegex)
+      ? wr.RECORD_GUARDRAILS_2026.midClauseEndingRegex
+      : FALLBACK_MID_CLAUSE_END_RE;
+  }
+
+  function getValidEndNoDotRe() {
+    const wr = global.WritingRules;
+    return (wr && wr.RECORD_GUARDRAILS_2026 && wr.RECORD_GUARDRAILS_2026.validEndNoDotRegex)
+      ? wr.RECORD_GUARDRAILS_2026.validEndNoDotRegex
+      : FALLBACK_VALID_END_NO_DOT_RE;
+  }
 
   function esc(s) {
     return String(s == null ? '' : s)
@@ -54,7 +72,10 @@
 
     const bp = spec && spec.blueprint ? spec.blueprint : null;
     const sents = t.split(/\.\s*/).filter(Boolean);
-    const commaMatch = m.mode === 'subject' ? t.match(MID_CLAUSE_END_RE) : null;
+    const midClauseRe = getMidClauseEndRe();
+    const validEndNoDotRe = getValidEndNoDotRe();
+    const phraseMap = getRulePhraseMap();
+    const commaMatch = m.mode === 'subject' ? t.match(midClauseRe) : null;
     const canSplitByComma = Boolean(commaMatch && bp && sents.length < bp.sentences);
 
     // 1) 정규식 사각지대 보완: 공백 뒤 1음절 보조용언 종결형('다져 감,') 추가 포착
@@ -85,7 +106,7 @@
         item.ruleKey = 'strip_ineun';
         item.span = '이는 ';
         item.btnLabel = '⚡ 즉시 제거';
-      } else if (rawMsg.includes('끝맺음 음슴체 미흡') && VALID_END_NO_DOT_RE.test(t)) {
+      } else if (rawMsg.includes('끝맺음 음슴체 미흡') && validEndNoDotRe.test(t)) {
         item.fixType = 'rule';
         item.ruleKey = 'add_period';
         item.span = t.slice(-4);
@@ -102,12 +123,16 @@
         item.btnLabel = '⚡ 즉시 문장 분리';
       } else if (rawMsg.includes('겹말/번역투')) {
         const pm = rawMsg.match(/'([^']+)'/);
-        if (pm && RULE_PHRASE_MAP[pm[1]]) {
+        if (pm && phraseMap[pm[1]]) {
           item.fixType = 'rule';
           item.ruleKey = 'replace_phrase';
           item.span = pm[1];
           item.btnLabel = '⚡ 즉시 다듬기';
         }
+      } else if (rawMsg.includes('기재 지양 특수기호')) {
+        item.fixType = 'rule';
+        item.ruleKey = 'strip_symbols';
+        item.btnLabel = '⚡ 기호 제거';
       } else if (rawMsg.includes('고유 관찰 메모 반영 미흡')) {
         item.btnLabel = '🪄 메모 보강';
       } else if (rawMsg.includes('배정 활동 누락')) {
@@ -163,7 +188,7 @@
     if (!src || !issue || issue.fixType !== 'rule') return null;
 
     if (issue.ruleKey === 'split_comma') {
-      const m = src.match(MID_CLAUSE_END_RE);
+      const m = src.match(getMidClauseEndRe());
       if (!m) return null;
       const replaced = m[0].replace(/,\s+$/, '. ');
       const revised = src.replace(m[0], replaced);
@@ -183,8 +208,18 @@
       return { revised, changeNote: '문장 끝 마침표(.)를 보완했습니다.' };
     }
 
-    if (issue.ruleKey === 'replace_phrase' && issue.span && RULE_PHRASE_MAP[issue.span]) {
-      const target = RULE_PHRASE_MAP[issue.span];
+    if (issue.ruleKey === 'strip_symbols') {
+      const wr = global.WritingRules;
+      const symRe = (wr && wr.RECORD_GUARDRAILS_2026 && wr.RECORD_GUARDRAILS_2026.forbiddenSymbolsRegex)
+        ? new RegExp(wr.RECORD_GUARDRAILS_2026.forbiddenSymbolsRegex.source, 'g')
+        : /[①-⑮★☆♥♡※◆◇■□●○▲△▶▷☞☎]/g;
+      const revised = src.replace(symRe, '').replace(/\s+/g, ' ').trim();
+      return { revised, changeNote: '기재요령 지양 특수기호를 제거했습니다.' };
+    }
+
+    const phraseMap = getRulePhraseMap();
+    if (issue.ruleKey === 'replace_phrase' && issue.span && phraseMap[issue.span]) {
+      const target = phraseMap[issue.span];
       const revised = src.split(issue.span).join(target);
       return { revised, changeNote: `겹말/번역투 '${issue.span}' → '${target}'(으)로 다듬었습니다.` };
     }
@@ -200,11 +235,29 @@
     const memos = ctx.collectStudentMemos(ws, r1);
     const acts = (spec && spec.assignedActivities) || [];
     const bp = spec && spec.blueprint ? spec.blueprint : null;
+    const wr = global.WritingRules || {};
 
     const issueLines = targetIssues.map((it, i) => `${i + 1}. ${it.message}`).join('\n');
     const memoLines = memos.length
       ? memos.map((x) => `- ${x.label}: "${x.text}"`).join('\n')
       : '없음';
+
+    // 낙인 표현 감지 시 writing-rules.js의 성장 지향 순화 사전 참고 가이드 자동 주입
+    const growthHints = [];
+    if (typeof wr.getGrowthAlternative === 'function') {
+      targetIssues.forEach((it) => {
+        if (it.message.includes('낙인 표현')) {
+          const sm = it.message.match(/'([^']+)'/);
+          if (sm) {
+            const alt = wr.getGrowthAlternative(sm[1]);
+            if (alt) growthHints.push(`- '${sm[1]}' → "${alt}" 방향으로 순화`);
+          }
+        }
+      });
+    }
+    const growthHintBlock = growthHints.length
+      ? `\n- 성장 지향 순화 참고:\n${growthHints.join('\n')}`
+      : '';
 
     const systemInstruction = `당신은 대한민국 공립 초등학교 ${m.grade || '1'}학년 담임교사이자 생기부 문장 정밀 교정 전문가다.
 [핵심 원칙: 최소 편집(Minimal-Edit Surgical Repair)]
@@ -222,7 +275,7 @@ ${issueLines}
 - 입력 요약: ${ctx.buildRowInputSummary(ws, r1)}
 - 교사 관찰 메모:
 ${memoLines}
-- 배정 수업 활동: ${acts.length ? acts.join(', ') : '없음'}${bp ? `\n- 목표 구문 설계도: 총 ${bp.sentences}문장, 절 배분 [${bp.groups.join('+')}], 패턴(${bp.pattern}), 권장 ${bp.maxChars}자 이내` : ''}
+- 배정 수업 활동: ${acts.length ? acts.join(', ') : '없음'}${bp ? `\n- 목표 구문 설계도: 총 ${bp.sentences}문장, 절 배분 [${bp.groups.join('+')}], 패턴(${bp.pattern}), 권장 ${bp.maxChars}자 이내` : ''}${growthHintBlock}
 
 반드시 아래 JSON 형식으로만 응답하라:
 {"revised":"최소 편집으로 교정된 최종 평가문","changeNote":"무엇을 어떻게 고쳤는지 1줄 요약"}`;
@@ -382,6 +435,7 @@ ${memoLines}
     rc.r2['최종 수정일시'] = ctx.nowKst();
     delete ctx.state.pendingRepairDiffs[rowId];
     ctx.revalidateAllTab2Rows(true);
+    if (typeof ctx.renderTab2 === 'function') ctx.renderTab2();
     ctx.markDirtyAndScheduleSync(rowId);
     if (noteMsg) ctx.showToast(noteMsg, 'success');
     return true;
@@ -540,6 +594,7 @@ ${memoLines}
 
     if (myEpoch === ctx.state.workspaceEpoch) {
       ctx.revalidateAllTab2Rows(true);
+      if (typeof ctx.renderTab2 === 'function') ctx.renderTab2();
       ctx.setProgress(100, `자동 교정 완료 (${fixedCount}/${targets.length}명 보완)`);
       ctx.showToast(`🛠️ ${fixedCount}/${targets.length}명 자동 교정 완료! 필요 시 각 행의 [↩ 교정 전으로]로 복구할 수 있습니다.`, 'success');
     }
@@ -568,6 +623,7 @@ ${memoLines}
     rc.r2['나이스 바이트'] = ctx.calcNeisBytes(prev);
     rc.r2['최종 수정일시'] = ctx.nowKst();
     ctx.revalidateAllTab2Rows(true);
+    if (typeof ctx.renderTab2 === 'function') ctx.renderTab2();
     ctx.markDirtyAndScheduleSync(rowId);
     ctx.showToast('↩ 교정 직전 문장으로 복구했습니다.', 'info');
   }
