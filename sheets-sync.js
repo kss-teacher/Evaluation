@@ -661,6 +661,247 @@
     return Boolean(syncState.sheetIdA && (syncState.dirty || syncState.saving));
   }
 
+  // =========================================================================
+  // 6. 구글시트 불러오기 & 단축 생성 모달 UI 컨트롤러 (1-2단계 이관)
+  // =========================================================================
+  function $id(id) {
+    return document.getElementById(id);
+  }
+
+  function escHtml(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function resolveCtx(ctxOrGetter) {
+    return typeof ctxOrGetter === 'function' ? ctxOrGetter() : ctxOrGetter;
+  }
+
+  function buildSuggestedPairTitle(ctx) {
+    const m = (ctx && ctx.state && ctx.state.ws && ctx.state.ws.meta) || {};
+    if (m.mode === 'creative_auto_club') return '창체 자율동아리';
+    if (m.mode === 'creative_career') return '창체 진로';
+    if (m.mode === 'behavior') return '행동특성 종합의견';
+    const subj = m.subject || '교과';
+    const firstItem = (m.items && m.items[0] && m.items[0].name) ? m.items[0].name.slice(0, 10) : '수행평가';
+    return `${subj} ${firstItem}`.trim();
+  }
+
+  function updateCreatePairPreview(ctx) {
+    const nextNo = syncState.nextPairNo || 1;
+    const inp = $id('newPairTitleInput');
+    const title = (inp && inp.value.trim()) || buildSuggestedPairTitle(ctx);
+    const prevA = $id('createPairPreviewA');
+    const prevB = $id('createPairPreviewB');
+    if (prevA) prevA.textContent = `${nextNo}-A. ${title}`;
+    if (prevB) prevB.textContent = `${nextNo}-B. ${title}`;
+  }
+
+  async function openCreatePairModal(ctx) {
+    if (!ctx || !ctx.state || !ctx.state.conn || !ctx.state.conn.gasUrl) {
+      if (ctx && ctx.showToast) ctx.showToast('먼저 [🔑 GAS·AI 설정]에서 GAS URL을 입력해 주세요.', 'warn');
+      const connBtn = $id('openConnModalBtn');
+      if (connBtn) connBtn.click();
+      return;
+    }
+    const titleInp = $id('newPairTitleInput');
+    const seedChk = $id('seedCurrentRowsChk');
+    const modal = $id('createPairModal');
+    if (titleInp) titleInp.value = buildSuggestedPairTitle(ctx);
+    if (seedChk) seedChk.checked = true;
+    updateCreatePairPreview(ctx);
+    if (modal) modal.classList.remove('hidden');
+
+    // 최신 다음 순번(nextPairNo)을 GAS에서 조용히 동기화
+    const pingRes = await ping(ctx, { silent: true });
+    if (pingRes && pingRes.ok) updateCreatePairPreview(ctx);
+  }
+
+  function updateCurrentLinkBanner() {
+    const bar = $id('currentLinkInfoBar');
+    const txt = $id('currentLinkInfoText');
+    if (!bar || !txt) return;
+    if (syncState.sheetIdA) {
+      bar.classList.remove('hidden');
+      txt.textContent = `A형(입력): [${syncState.nameA}]  ↔  B형(결과): [${syncState.nameB || '자동 생성'}]${syncState.lastSyncedAt ? ` · 마지막 저장: ${syncState.lastSyncedAt}` : ''}`;
+    } else {
+      bar.classList.add('hidden');
+    }
+  }
+
+  async function fetchAndRenderSheetList(ctx) {
+    const statusEl = $id('loadSheetStatusMsg');
+    const pairsEl = $id('matchedPairsList');
+    const schemaEl = $id('allSheetsSchemaList');
+    const selA = $id('manualSelectA');
+    const selB = $id('manualSelectB');
+    const hintEl = $id('spreadsheetNameHint');
+
+    updateCurrentLinkBanner();
+    if (statusEl) {
+      statusEl.classList.remove('hidden');
+      statusEl.textContent = '☁️ 구글시트 목록과 양식을 분석하고 있습니다...';
+    }
+    if (pairsEl) pairsEl.innerHTML = '';
+    if (schemaEl) schemaEl.innerHTML = '';
+
+    const res = await listSheets(ctx);
+    if (!res || !res.ok) {
+      if (statusEl) statusEl.textContent = `⚠️ 목록 조회 실패: ${(res && res.error) || 'GAS 설정을 확인해 주세요.'}`;
+      return;
+    }
+
+    if (statusEl) statusEl.classList.add('hidden');
+    if (hintEl) {
+      hintEl.textContent = res.spreadsheetName ? `파일: ${res.spreadsheetName} (다음 순번: ${res.nextPairNo}번)` : '';
+    }
+
+    const pairs = Array.isArray(res.pairs) ? res.pairs : [];
+    const sheets = Array.isArray(res.sheets) ? res.sheets : [];
+    const linkedIdA = syncState.sheetIdA;
+
+    // 1) 자동 매칭된 페어 목록
+    if (pairsEl) {
+      if (!pairs.length) {
+        pairsEl.innerHTML = '<div class="p-3 rounded-xl bg-slate-50 border border-dashed border-slate-300 text-slate-500">자동 매칭된 평가 페어가 아직 없습니다. 아래 [2. 자유 시트 연결] 또는 [➕ 새 평가 시트]를 이용해 보세요.</div>';
+      } else {
+        pairsEl.innerHTML = pairs.map((p) => {
+          const isCurrent = linkedIdA && Number(p.sheetIdA) === Number(linkedIdA);
+          const pairTag = p.pairNo ? `<span class="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 font-extrabold">${p.pairNo}번</span>` : '';
+          const curTag = isCurrent ? '<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-extrabold">연동 중</span>' : '';
+          return `<div class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl border ${isCurrent ? 'border-emerald-300 bg-emerald-50/40' : 'border-slate-200 bg-white'}">
+            <div class="space-y-0.5 min-w-0">
+              <div class="flex flex-wrap items-center gap-1.5 font-extrabold text-slate-900">
+                ${pairTag}<span>${escHtml(p.title || p.nameA || '평가')}</span>${curTag}
+              </div>
+              <div class="text-[11px] text-slate-500 truncate">
+                A: ${escHtml(p.nameA || '없음')} · B: ${escHtml(p.nameB || '자동 생성')} · 학생 ${p.rowCount || 0}명${p.updatedAt ? ` · ${escHtml(p.updatedAt)}` : ''}
+              </div>
+            </div>
+            <button type="button" data-sheet-a="${p.sheetIdA || ''}" data-sheet-b="${p.sheetIdB || ''}" ${!p.sheetIdA ? 'disabled' : ''} class="btn-load-pair shrink-0 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white font-extrabold">📂 불러오기</button>
+          </div>`;
+        }).join('');
+      }
+    }
+
+    // 2) 자유 매칭 드롭다운 (양식이 맞는 A형/B형만 필터링)
+    const aSheets = sheets.filter((s) => s.kind === 'A');
+    const bSheets = sheets.filter((s) => s.kind === 'B');
+    if (selA) {
+      selA.innerHTML = aSheets.length
+        ? aSheets.map((s) => `<option value="${s.sheetId}">${escHtml(s.name)} (${s.rowCount}명 · ${escHtml(s.inferredMode)})</option>`).join('')
+        : '<option value="">양식에 맞는 A형(입력 표) 시트가 없습니다</option>';
+    }
+    if (selB) {
+      selB.innerHTML = '<option value="">자동 생성 (짝 결과 시트 새로 만들기)</option>' +
+        bSheets.map((s) => `<option value="${s.sheetId}">${escHtml(s.name)} (${s.rowCount}명)</option>`).join('');
+    }
+
+    // 3) 전체 탭 양식 판별 목록
+    if (schemaEl) {
+      schemaEl.innerHTML = sheets.length
+        ? sheets.map((s) => {
+            const badgeCls = s.kind === 'A' ? 'bg-indigo-100 text-indigo-800'
+              : s.kind === 'B' ? 'bg-emerald-100 text-emerald-800'
+              : 'bg-slate-100 text-slate-500';
+            return `<div class="flex items-center justify-between gap-2 px-3 py-2">
+              <div class="truncate">
+                <span class="font-bold text-slate-800">${escHtml(s.name)}</span>
+                <span class="text-[10px] text-slate-400 ml-1.5">${s.rowCount}행</span>
+              </div>
+              <span class="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-extrabold ${badgeCls}">${escHtml(s.kindLabel)}</span>
+            </div>`;
+          }).join('')
+        : '<div class="p-3 text-slate-500">표시할 시트가 없습니다.</div>';
+    }
+  }
+
+  function openLoadSheetModal(ctx) {
+    if (!ctx || !ctx.state || !ctx.state.conn || !ctx.state.conn.gasUrl) {
+      if (ctx && ctx.showToast) ctx.showToast('먼저 [🔑 GAS·AI 설정]에서 GAS URL을 입력해 주세요.', 'warn');
+      const connBtn = $id('openConnModalBtn');
+      if (connBtn) connBtn.click();
+      return;
+    }
+    const modal = $id('loadSheetModal');
+    if (modal) modal.classList.remove('hidden');
+    fetchAndRenderSheetList(ctx);
+  }
+
+  function bindModalEvents(ctxOrGetter) {
+    const on = (id, ev, fn) => {
+      const el = $id(id);
+      if (el) el.addEventListener(ev, fn);
+    };
+
+    on('openLoadSheetModalBtn', 'click', () => openLoadSheetModal(resolveCtx(ctxOrGetter)));
+    on('closeLoadSheetModalBtn', 'click', () => {
+      const m = $id('loadSheetModal');
+      if (m) m.classList.add('hidden');
+    });
+    on('refreshSheetListBtn', 'click', () => fetchAndRenderSheetList(resolveCtx(ctxOrGetter)));
+    on('detachSheetBtn', 'click', () => {
+      detachToLocal(resolveCtx(ctxOrGetter));
+      updateCurrentLinkBanner();
+    });
+    on('matchedPairsList', 'click', async (e) => {
+      const btn = e.target.closest('.btn-load-pair');
+      if (!btn) return;
+      const sheetIdA = Number(btn.dataset.sheetA);
+      const sheetIdB = btn.dataset.sheetB ? Number(btn.dataset.sheetB) : null;
+      if (!sheetIdA) return;
+      const res = await loadPair(resolveCtx(ctxOrGetter), { sheetIdA, sheetIdB, autoCreateB: true });
+      if (res && res.ok) {
+        const m = $id('loadSheetModal');
+        if (m) m.classList.add('hidden');
+      }
+    });
+    on('applyManualPairBtn', 'click', async () => {
+      const ctx = resolveCtx(ctxOrGetter);
+      const selA = $id('manualSelectA');
+      const selB = $id('manualSelectB');
+      const sheetIdA = selA ? Number(selA.value) : 0;
+      const sheetIdB = (selB && selB.value) ? Number(selB.value) : null;
+      if (!sheetIdA) {
+        if (ctx && ctx.showToast) ctx.showToast('불러올 A형(입력 표) 시트를 선택해 주세요.', 'warn');
+        return;
+      }
+      const res = await loadPair(ctx, { sheetIdA, sheetIdB, autoCreateB: !sheetIdB });
+      if (res && res.ok) {
+        const m = $id('loadSheetModal');
+        if (m) m.classList.add('hidden');
+      }
+    });
+
+    on('openCreatePairModalBtn', 'click', () => openCreatePairModal(resolveCtx(ctxOrGetter)));
+    on('closeCreatePairModalBtn', 'click', () => {
+      const m = $id('createPairModal');
+      if (m) m.classList.add('hidden');
+    });
+    on('cancelCreatePairBtn', 'click', () => {
+      const m = $id('createPairModal');
+      if (m) m.classList.add('hidden');
+    });
+    on('newPairTitleInput', 'input', () => updateCreatePairPreview(resolveCtx(ctxOrGetter)));
+    on('confirmCreatePairBtn', 'click', async () => {
+      const ctx = resolveCtx(ctxOrGetter);
+      const inp = $id('newPairTitleInput');
+      const chk = $id('seedCurrentRowsChk');
+      const title = (inp && inp.value.trim()) || buildSuggestedPairTitle(ctx);
+      const seedCurrentRows = chk ? chk.checked : true;
+      const res = await createPair(ctx, { title, seedCurrentRows });
+      if (res && res.ok) {
+        const m = $id('createPairModal');
+        if (m) m.classList.add('hidden');
+      }
+    });
+    on('saveSheetNowBtn', 'click', () => saveNow(resolveCtx(ctxOrGetter), { silent: false }));
+  }
+
   global.SheetsSync = {
     getState,
     isLinked,
@@ -676,6 +917,13 @@
     loadPair,
     scheduleAutoSave,
     saveNow,
-    hasUnsavedChanges
+    hasUnsavedChanges,
+    buildSuggestedPairTitle,
+    updateCreatePairPreview,
+    openCreatePairModal,
+    updateCurrentLinkBanner,
+    fetchAndRenderSheetList,
+    openLoadSheetModal,
+    bindModalEvents
   };
 })(window);
