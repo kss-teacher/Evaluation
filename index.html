@@ -994,15 +994,19 @@
           const isEditing = state.inlineEditId === r2._id;
           const finalCellHtml = isEditing
             ? `<div class="space-y-1.5">
-                <textarea data-inline-ta="${r2._id}" rows="3" class="w-full border-2 border-indigo-400 rounded-lg p-1.5 text-xs">${escapeHtml(disp)}</textarea>
-                <div class="flex justify-end gap-1">
-                  <button type="button" class="btn-inline-cancel px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-bold">취소</button>
-                  <button type="button" class="btn-inline-save px-2.5 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-bold">저장</button>
+                <textarea data-inline-ta="${r2._id}" rows="3" title="Enter: 아래칸 이동 · Shift+Enter: 줄바꿈 · Esc/외부 더블클릭: 저장 후 나가기" class="w-full border-2 border-indigo-400 rounded-lg p-1.5 text-xs leading-relaxed focus:outline-none">${escapeHtml(disp)}</textarea>
+                <div class="flex items-center justify-between gap-1">
+                  <span class="text-[10px] text-slate-400">Enter 아래칸 · Shift+Enter 줄바꿈 · Esc/바깥 더블클릭 나가기</span>
+                  <div class="flex items-center gap-1">
+                    <button type="button" class="btn-inline-cancel px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-bold">취소</button>
+                    <button type="button" class="btn-inline-save px-2.5 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-bold">저장</button>
+                  </div>
                 </div>
               </div>`
             : `<div data-edit-row="${r2._id}" title="더블클릭하여 직접 수정" class="min-h-[44px] cursor-pointer rounded p-1 hover:bg-pink-50/70 whitespace-pre-wrap leading-relaxed">${disp ? escapeHtml(disp) : '<span class="text-slate-400">(비어 있음 · 더블클릭 입력)</span>'}</div>`;
 
-          const diagHtml = window.PhaseH && g && Array.isArray(g.issues) && g.issues.length
+          // 5-3단계: 통과(6/6) 상태 포함 문장이 있는 모든 행에 상시 4종 AI 다듬기 바 노출
+          const diagHtml = window.PhaseH && disp
             ? window.PhaseH.renderActionableDiagnostics(r2, g)
             : '';
           const diffHtml = window.PhaseH
@@ -1031,7 +1035,46 @@
             </td>
           </tr>`;
         }).join('');
+
+        // 인라인 편집 중인 셀이 있으면 즉시 포커스 및 커서 끝 배치
+        if (state.inlineEditId) {
+          const activeTa = $('tab2Tbody').querySelector(`[data-inline-ta="${state.inlineEditId}"]`);
+          if (activeTa) {
+            activeTa.focus();
+            const len = activeTa.value.length;
+            try { activeTa.setSelectionRange(len, len); } catch (_) {}
+            activeTa.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          }
+        }
         saveLocal();
+      }
+
+      // 5-3단계: 탭 2 인라인 편집 저장 및 다음 행 이동/이탈 공용 헬퍼
+      function commitInlineEdit(nextRowId = null) {
+        if (!state.inlineEditId) return;
+        const editingId = state.inlineEditId;
+        const ta = $('tab2Tbody') ? $('tab2Tbody').querySelector(`[data-inline-ta="${editingId}"]`) : null;
+        const r2 = (state.ws.tab2Rows || []).find((r) => r._id === editingId);
+        let changed = false;
+
+        if (ta && r2) {
+          const nextVal = ta.value.trim();
+          const prevDisp = String(r2['최종 출력본(교사 수정)'] || r2['AI 중간 결과값'] || '').trim();
+          if (nextVal !== prevDisp) {
+            r2['최종 출력본(교사 수정)'] = nextVal;
+            r2['글자수'] = nextVal.length;
+            r2['나이스 바이트'] = calcNeisBytes(nextVal);
+            r2['최종 수정일시'] = nowKst();
+            changed = true;
+          }
+        }
+
+        state.inlineEditId = nextRowId;
+        if (changed) {
+          revalidateAllTab2Rows(true);
+          markDirtyAndScheduleSync(false);
+        }
+        renderTab2();
       }
 
       function switchView(tabName) {
@@ -1257,6 +1300,27 @@
           if (!name) return;
           const cats = ['지식·이해', '과정·기능', '가치·태도'];
           state.ws.meta.items.push({ id: `it_${Date.now()}`, name, category: cats[state.ws.meta.items.length % cats.length] });
+          $('newItemInput').value = '';
+          renderHeaderAndMeta();
+          renderTab1();
+          markDirtyAndScheduleSync(false);
+        });
+
+        $('itemsChipList').addEventListener('click', (e) => {
+          const delBtn = e.target.closest('[data-del-item]');
+          if (!delBtn) return;
+          if (guardLocked('항목 삭제')) return;
+          if ((state.ws.meta.items || []).length <= 1) {
+            showToast('평가항목은 최소 1개 이상 필요합니다.', 'warn');
+            return;
+          }
+          const delId = delBtn.dataset.delItem;
+          state.ws.meta.items = (state.ws.meta.items || []).filter((it) => it.id !== delId);
+          renderHeaderAndMeta();
+          renderTab1();
+          markDirtyAndScheduleSync(false);
+        });
+
         // 3단계 + 4-6단계: 4색 성취도 칩 1클릭 토글 · 상세 메모장(⤢) · 행 삭제(×)
         $('tab1Tbody').addEventListener('click', (e) => {
           const detailBtn = e.target.closest('.btn-open-detail-memo');
@@ -1306,12 +1370,24 @@
         $('tab1Tbody').addEventListener('keydown', (e) => {
           const cell = e.target.closest('[data-nav-cell="1"]');
           if (!cell) return;
+          if (e.isComposing) return;
+
+          // Alt + 방향키 이동 유지
           if (e.altKey && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
             e.preventDefault();
             moveTab1NavCell(cell, e.key);
             return;
           }
-          if (e.key === 'Enter' && cell.tagName === 'INPUT') {
+
+          // 5-3단계: Tab / Shift+Tab → 옆칸(오른쪽/왼쪽) 이동
+          if (e.key === 'Tab') {
+            e.preventDefault();
+            moveTab1NavCell(cell, e.shiftKey ? 'ArrowLeft' : 'ArrowRight');
+            return;
+          }
+
+          // 5-3단계: Enter → 아래칸 이동 (textarea 줄바꿈은 Shift+Enter)
+          if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
             cell.dispatchEvent(new Event('change', { bubbles: true }));
             moveTab1NavCell(cell, 'ArrowDown');
@@ -1386,8 +1462,52 @@
         $('tab2Tbody').addEventListener('dblclick', (e) => {
           const box = e.target.closest('[data-edit-row]');
           if (!box || guardLocked('직접 수정')) return;
-          state.inlineEditId = box.dataset.editRow;
-          renderTab2();
+          const targetId = box.dataset.editRow;
+          if (state.inlineEditId && state.inlineEditId !== targetId) {
+            commitInlineEdit(targetId);
+          } else {
+            state.inlineEditId = targetId;
+            renderTab2();
+          }
+        });
+
+        // 5-3단계: 탭 2 편집 중 키보드 제어 (Esc 이탈 · Enter 아래칸 · Tab 옆/다음칸)
+        $('tab2Tbody').addEventListener('keydown', (e) => {
+          const ta = e.target.closest('[data-inline-ta]');
+          if (!ta || e.isComposing) return;
+
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            commitInlineEdit(null);
+            return;
+          }
+
+          if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            const rows = state.ws.tab2Rows || [];
+            const curIdx = rows.findIndex((r) => r._id === state.inlineEditId);
+            const nextId = (curIdx >= 0 && curIdx + 1 < rows.length) ? rows[curIdx + 1]._id : null;
+            commitInlineEdit(nextId);
+            return;
+          }
+
+          if (e.key === 'Tab') {
+            e.preventDefault();
+            const rows = state.ws.tab2Rows || [];
+            const curIdx = rows.findIndex((r) => r._id === state.inlineEditId);
+            const nextIdx = e.shiftKey ? curIdx - 1 : curIdx + 1;
+            const nextId = (nextIdx >= 0 && nextIdx < rows.length) ? rows[nextIdx]._id : null;
+            commitInlineEdit(nextId);
+          }
+        });
+
+        // 5-3단계: 탭 2 입력칸 외의 빈 영역 더블클릭 시 저장 후 편집 모드 이탈
+        document.addEventListener('dblclick', (e) => {
+          if (state.activeTab !== 'tab2' || !state.inlineEditId) return;
+          if (e.target.closest('[data-inline-ta]') || e.target.closest('[data-edit-row]') || e.target.closest('.btn-inline-save') || e.target.closest('.btn-inline-cancel')) {
+            return;
+          }
+          commitInlineEdit(null);
         });
 
         $('tab2Tbody').addEventListener('click', (e) => {
@@ -1403,19 +1523,15 @@
             return;
           }
           if (e.target.closest('.btn-inline-save')) {
-            const ta = $('tab2Tbody').querySelector(`[data-inline-ta="${state.inlineEditId}"]`);
-            const r2 = state.ws.tab2Rows.find((r) => r._id === state.inlineEditId);
-            if (ta && r2) {
-              r2['최종 출력본(교사 수정)'] = ta.value.trim();
-              r2['최종 수정일시'] = nowKst();
-            }
-            state.inlineEditId = null;
-            revalidateAllTab2Rows(true);
-            renderTab2();
-            markDirtyAndScheduleSync(false);
+            commitInlineEdit(null);
             return;
           }
           if (window.PhaseH) {
+            const pol = e.target.closest('.btn-h-polish');
+            if (pol && typeof window.PhaseH.runAiPolishMode === 'function') {
+              window.PhaseH.runAiPolishMode(getPhaseHContext(), pol.dataset.rowId, pol.dataset.polishMode);
+              return;
+            }
             const qf = e.target.closest('.btn-h-quickfix');
             if (qf) { window.PhaseH.runRuleQuickFix(getPhaseHContext(), qf.dataset.rowId, qf.dataset.issueId); return; }
             const ar = e.target.closest('.btn-h-airepair');
