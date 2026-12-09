@@ -503,8 +503,8 @@
       // 메모 입력칸 높이 상한을 제한해 행 전체가 과도하게 세로로 부풀지 않도록 조절
       function autoResizeTa(el) {
         if (!el) return;
-        const minH = state.rowDensity === 'compact' ? 22 : state.rowDensity === 'wide' ? 42 : 26;
-        const maxH = state.rowDensity === 'compact' ? 38 : state.rowDensity === 'wide' ? 88 : 54;
+        const minH = state.rowDensity === 'compact' ? 24 : state.rowDensity === 'wide' ? 46 : 30;
+        const maxH = state.rowDensity === 'compact' ? 44 : state.rowDensity === 'wide' ? 96 : 62;
         el.style.height = 'auto';
         const nextH = Math.max(minH, Math.min(maxH, el.scrollHeight));
         el.style.height = `${nextH}px`;
@@ -814,46 +814,46 @@
         if (isSubject) m.items = items;
         const cd = CREATIVE_DEFAULTS;
 
-        const rowPadCls = state.rowDensity === 'compact' ? 'py-0.5' : state.rowDensity === 'wide' ? 'py-2' : 'py-1';
+        const rowPadCls = state.rowDensity === 'compact' ? 'py-1' : state.rowDensity === 'wide' ? 'py-2.5' : 'py-1.5';
 
         let headHtml = `<tr>
-          <th class="px-1.5 py-1.5 w-8 text-center sticky left-0 z-20 bg-slate-100"><input type="checkbox" id="selectAllTab1Chk" class="accent-indigo-600" /></th>
-          <th class="px-1.5 py-1.5 w-10 text-right sticky left-8 z-20 bg-slate-100">번호</th>
-          <th class="px-2 py-1.5 min-w-[122px] text-left sticky left-[72px] z-20 bg-slate-100 sticky-col-shadow border-r border-slate-200">이름</th>`;
+          <th class="px-2 py-2 w-9 text-center sticky left-0 z-20 bg-slate-100"><input type="checkbox" id="selectAllTab1Chk" class="accent-indigo-600" /></th>
+          <th class="px-2 py-2 w-11 text-right sticky left-9 z-20 bg-slate-100">번호</th>
+          <th class="px-2 py-2 min-w-[126px] text-left sticky left-[80px] z-20 bg-slate-100 sticky-col-shadow border-r border-slate-200">이름</th>`;
 
         if (isSubject) {
           items.forEach((it) => {
-            headHtml += `<th class="px-2 py-1.5 min-w-[215px] text-left border-r border-slate-200">
+            headHtml += `<th class="px-2.5 py-2 min-w-[220px] text-left border-r border-slate-200">
               <div class="font-extrabold text-slate-800 truncate" title="${escapeHtml(it.name)}">${escapeHtml(it.name)}</div>
               <div class="text-[10px] font-semibold text-slate-400">${escapeHtml(it.category || '지식·이해')} · 수준 + 메모</div>
             </th>`;
           });
-          headHtml += `<th class="px-2 py-1.5 min-w-[120px] text-left border-r border-slate-200">개별고정활동</th>`;
+          headHtml += `<th class="px-2 py-2 min-w-[125px] text-left border-r border-slate-200">개별고정활동</th>`;
         } else if (m.mode === 'creative_auto_club') {
           headHtml += `
-            <th class="px-2 py-1.5 min-w-[155px] text-left border-r border-slate-200">자율·자치 활동</th>
-            <th class="px-2 py-1.5 min-w-[115px] text-left border-r border-slate-200">참여도</th>
-            <th class="px-2 py-1.5 min-w-[180px] text-left border-r border-slate-200">역할·메모</th>
-            <th class="px-2 py-1.5 min-w-[130px] text-left border-r border-slate-200">동아리명</th>`;
+            <th class="px-2.5 py-2 min-w-[160px] text-left border-r border-slate-200">자율·자치 활동</th>
+            <th class="px-2 py-2 min-w-[118px] text-left border-r border-slate-200">참여도</th>
+            <th class="px-2.5 py-2 min-w-[185px] text-left border-r border-slate-200">역할·메모</th>
+            <th class="px-2 py-2 min-w-[132px] text-left border-r border-slate-200">동아리명</th>`;
         } else if (m.mode === 'creative_career') {
           headHtml += `
-            <th class="px-2 py-1.5 min-w-[150px] text-left border-r border-slate-200">진로 흥미·특기</th>
-            <th class="px-2 py-1.5 min-w-[155px] text-left border-r border-slate-200">진로 활동</th>
-            <th class="px-2 py-1.5 min-w-[180px] text-left border-r border-slate-200">역할·메모</th>`;
+            <th class="px-2.5 py-2 min-w-[155px] text-left border-r border-slate-200">진로 흥미·특기</th>
+            <th class="px-2.5 py-2 min-w-[160px] text-left border-r border-slate-200">진로 활동</th>
+            <th class="px-2.5 py-2 min-w-[185px] text-left border-r border-slate-200">역할·메모</th>`;
         } else {
           headHtml += `
-            <th class="px-2 py-1.5 min-w-[190px] text-left border-r border-slate-200">구체적 행동 사례</th>
-            <th class="px-2 py-1.5 min-w-[125px] text-left border-r border-slate-200">성장·변화 유형</th>
-            <th class="px-2 py-1.5 min-w-[175px] text-left border-r border-slate-200">성장·변화 메모</th>`;
+            <th class="px-2.5 py-2 min-w-[195px] text-left border-r border-slate-200">구체적 행동 사례</th>
+            <th class="px-2 py-2 min-w-[128px] text-left border-r border-slate-200">성장·변화 유형</th>
+            <th class="px-2.5 py-2 min-w-[180px] text-left border-r border-slate-200">성장·변화 메모</th>`;
         }
 
         if (state.showGeneralMemoCol) {
-          headHtml += `<th class="px-2 py-1.5 min-w-[195px] text-left border-r border-slate-200">
+          headHtml += `<th class="px-2.5 py-2 min-w-[200px] text-left border-r border-slate-200">
             <div class="font-extrabold text-violet-800">종합 관찰 메모</div>
             <div class="text-[10px] font-semibold text-violet-400">전반적 태도·장문 기록</div>
           </th>`;
         }
-        headHtml += `<th class="px-1.5 py-1.5 w-9 text-center">삭제</th></tr>`;
+        headHtml += `<th class="px-1.5 py-2 w-9 text-center">삭제</th></tr>`;
         thead.innerHTML = headHtml;
 
         if (!rows.length) {
@@ -872,11 +872,11 @@
 
           let html = `<tr data-row-id="${escapeHtml(r._id)}" class="${rowBg} align-top transition-colors">
             <td class="px-1.5 ${rowPadCls} text-center sticky left-0 z-10 ${stickyBg}"><input type="checkbox" class="t1-chk accent-indigo-600 cursor-pointer" ${r._checked ? 'checked' : ''} /></td>
-            <td class="px-1.5 ${rowPadCls} text-right sticky left-8 z-10 ${stickyBg} font-bold text-slate-500 tabular-nums">${escapeHtml(no)}</td>
-            <td class="px-1.5 ${rowPadCls} sticky left-[72px] z-10 ${stickyBg} sticky-col-shadow border-r border-slate-200">
+            <td class="px-1.5 ${rowPadCls} text-right sticky left-9 z-10 ${stickyBg} font-bold text-slate-500 tabular-nums">${escapeHtml(no)}</td>
+            <td class="px-1.5 ${rowPadCls} sticky left-[80px] z-10 ${stickyBg} sticky-col-shadow border-r border-slate-200">
               <div class="flex items-center gap-1">
-                <input type="text" data-field="이름" value="${escapeHtml(r['이름'] || '')}" placeholder="이름" class="t1-nav-input w-full min-w-[68px] border border-slate-200 focus:border-indigo-400 rounded-md px-1.5 py-0.5 text-xs font-bold text-slate-800 bg-white/90 focus:outline-none" />
-                <button type="button" data-detail-row-id="${escapeHtml(r._id)}" title="장문 상세 메모장 열기" class="t1-detail-btn shrink-0 px-1 py-0.5 rounded-md bg-violet-50 hover:bg-violet-100 text-violet-700 border border-violet-200 text-[10px] font-extrabold">⤢</button>
+                <input type="text" data-field="이름" value="${escapeHtml(r['이름'] || '')}" placeholder="이름" class="t1-nav-input w-full min-w-[70px] border border-slate-200 focus:border-indigo-400 rounded-md px-1.5 py-1 text-xs font-bold text-slate-800 bg-white/90 focus:outline-none" />
+                <button type="button" data-detail-row-id="${escapeHtml(r._id)}" title="장문 상세 메모장 열기" class="t1-detail-btn shrink-0 px-1.5 py-0.5 rounded-md bg-violet-50 hover:bg-violet-100 text-violet-700 border border-violet-200 text-[10px] font-extrabold">⤢</button>
               </div>
             </td>`;
 
@@ -890,7 +890,7 @@
               }).join('');
               html += `<td class="px-2 ${rowPadCls} border-r border-slate-200 space-y-1">
                 <div class="flex flex-wrap gap-1">${chipsHtml}</div>
-                <textarea data-memo-item="${escapeHtml(it.name)}" rows="1" placeholder="관찰 메모..." class="t1-nav-input auto-ta w-full border border-slate-200 focus:border-indigo-400 rounded-md px-1.5 py-0.5 text-xs leading-tight bg-white focus:outline-none">${escapeHtml(memoVal)}</textarea>
+                <textarea data-memo-item="${escapeHtml(it.name)}" rows="1" placeholder="관찰 메모..." class="t1-nav-input auto-ta w-full border border-slate-200 focus:border-indigo-400 rounded-md px-2 py-1 text-xs leading-snug bg-white focus:outline-none">${escapeHtml(memoVal)}</textarea>
               </td>`;
             });
 
@@ -1053,21 +1053,21 @@
 
           const isEditing = state.inlineEditId === r2._id;
           const finalCellHtml = isEditing
-            ? `<div class="space-y-1.5">
-                <textarea data-t2-edit-id="${escapeHtml(r2._id)}" rows="3" class="t2-inline-ta w-full border-2 border-indigo-500 rounded-xl p-2 text-xs leading-relaxed bg-white focus:outline-none">${escapeHtml(finalTxt || aiTxt)}</textarea>
+            ? `<div class="space-y-1">
+                <textarea data-t2-edit-id="${escapeHtml(r2._id)}" rows="2" class="t2-inline-ta w-full border-2 border-indigo-500 rounded-xl p-2 text-xs leading-snug bg-white focus:outline-none">${escapeHtml(finalTxt || aiTxt)}</textarea>
                 <div class="flex items-center justify-between text-[10px] text-slate-500">
                   <span>Enter: 저장·아래칸 · Tab: 옆칸 · Esc/바깥 더블클릭: 저장·종료</span>
                   <button type="button" data-t2-save-id="${escapeHtml(r2._id)}" class="t2-inline-save px-2 py-0.5 rounded bg-indigo-600 text-white font-extrabold">저장</button>
                 </div>
               </div>`
-            : `<div data-t2-final-id="${escapeHtml(r2._id)}" tabindex="0" title="더블클릭 또는 Enter로 수정" class="t2-final-cell min-h-[44px] p-1.5 rounded-lg hover:bg-indigo-50/50 cursor-text text-xs leading-relaxed text-slate-800 whitespace-pre-wrap">${
+            : `<div data-t2-final-id="${escapeHtml(r2._id)}" tabindex="0" title="더블클릭 또는 Enter로 수정" class="t2-final-cell min-h-[34px] p-1.5 rounded-lg hover:bg-indigo-50/50 cursor-text text-xs leading-snug text-slate-800 whitespace-pre-wrap">${
                 dispTxt
                   ? escapeHtml(dispTxt)
                   : '<span class="text-slate-400">아직 작성된 평가문이 없습니다. (더블클릭하여 직접 입력 가능)</span>'
               }</div>`;
 
           const aiToFinalBtn = aiTxt
-            ? `<button type="button" data-t2-promote-id="${escapeHtml(r2._id)}" class="t2-promote-btn mt-1.5 px-2 py-0.5 rounded bg-slate-100 hover:bg-indigo-100 text-indigo-700 text-[10px] font-extrabold">→ 최종본으로 옮기기</button>`
+            ? `<button type="button" data-t2-promote-id="${escapeHtml(r2._id)}" class="t2-promote-btn mt-1 px-2 py-0.5 rounded bg-slate-100 hover:bg-indigo-100 text-indigo-700 text-[10px] font-extrabold">→ 최종본으로 옮기기</button>`
             : '';
 
           const actionPanelHtml = typeof PH.renderActionableDiagnostics === 'function'
@@ -1079,23 +1079,23 @@
             : '';
 
           return `<tr data-t2-row-id="${escapeHtml(r2._id)}" class="align-top hover:bg-slate-50/60">
-            <td class="px-2 py-2.5 text-center sticky left-0 z-10 bg-white"><input type="checkbox" data-t2-chk-id="${escapeHtml(r2._id)}" class="t2-row-chk accent-indigo-600 cursor-pointer" ${checked ? 'checked' : ''} /></td>
-            <td class="px-2 py-2.5 text-right sticky left-9 z-10 bg-white font-bold text-slate-500 tabular-nums">${escapeHtml(r2['번호'])}</td>
-            <td class="px-2.5 py-2.5 sticky left-[84px] z-10 bg-white sticky-col-shadow border-r border-slate-200 font-extrabold text-slate-800">${escapeHtml(r2['이름'] || '(이름 없음)')}</td>
-            <td class="px-2.5 py-2.5 border-r border-slate-200 text-[11px] text-slate-600 leading-snug max-w-[240px]">${escapeHtml(r2['입력요약'] || '-')}</td>
-            <td class="px-2.5 py-2.5 border-r border-slate-200 text-xs text-slate-700 leading-relaxed max-w-[260px]">
+            <td class="px-1.5 py-1.5 text-center sticky left-0 z-10 bg-white"><input type="checkbox" data-t2-chk-id="${escapeHtml(r2._id)}" class="t2-row-chk accent-indigo-600 cursor-pointer" ${checked ? 'checked' : ''} /></td>
+            <td class="px-1.5 py-1.5 text-right sticky left-9 z-10 bg-white font-bold text-slate-500 tabular-nums">${escapeHtml(r2['번호'])}</td>
+            <td class="px-2 py-1.5 sticky left-[80px] z-10 bg-white sticky-col-shadow border-r border-slate-200 font-extrabold text-slate-800">${escapeHtml(r2['이름'] || '(이름 없음)')}</td>
+            <td class="px-2 py-1.5 border-r border-slate-200 text-[11px] text-slate-600 leading-snug max-w-[230px]">${escapeHtml(r2['입력요약'] || '-')}</td>
+            <td class="px-2 py-1.5 border-r border-slate-200 text-xs text-slate-700 leading-snug max-w-[250px]">
               <div class="whitespace-pre-wrap">${escapeHtml(aiTxt || '-')}</div>
               ${aiToFinalBtn}
             </td>
-            <td class="px-2.5 py-2.5 border-r border-slate-200 min-w-[260px]">
+            <td class="px-2 py-1.5 border-r border-slate-200 min-w-[250px]">
               ${finalCellHtml}
-              <div class="mt-1 flex items-center justify-between text-[10px] text-slate-400 tabular-nums">
+              <div class="mt-0.5 flex items-center justify-between text-[10px] text-slate-400 tabular-nums">
                 <span>${dispTxt.length}자 · ${bytes}B</span>
                 <span>${escapeHtml(r2['최종 수정일시'] || '')}</span>
               </div>
               ${diffHtml}
             </td>
-            <td class="px-2.5 py-2.5">
+            <td class="px-2 py-1.5">
               <div class="flex flex-wrap items-center gap-1">
                 <span class="px-2 py-0.5 rounded-full border text-[10px] font-extrabold ${badgeCls}">${escapeHtml(g.statusLabel)}</span>
                 <span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-bold">${escapeHtml(g.similarityLabel || '-')}</span>
