@@ -547,7 +547,7 @@
     const cur = (ctx && ctx.state && ctx.state.rowDensity) || 'normal';
     document.querySelectorAll('.row-density-btn').forEach((btn) => {
       const act = btn.dataset.density === cur;
-      btn.className = `row-density-btn px-2 py-0.5 rounded-lg transition ${act ? 'bg-white text-indigo-700 shadow-sm font-extrabold' : 'text-slate-600 hover:text-slate-800'}`;
+      btn.className = `row-density-btn px-2 py-0.5 rounded-lg leading-tight transition ${act ? 'bg-white text-indigo-700 shadow-sm font-extrabold' : 'text-slate-600 hover:text-slate-800'}`;
     });
   }
 
@@ -907,17 +907,17 @@
       (m.items || []).forEach((it) => {
         const curLvl = normalizeLevelVal(r[it.name]);
         const curMemo = typeof ctx.getItemMemo === 'function' ? ctx.getItemMemo(r, it.name) : '';
-        html += `<div class="p-3.5 rounded-2xl border border-slate-200 bg-slate-50/60 space-y-2">
+        html += `<div class="p-2.5 rounded-xl border border-slate-200 bg-slate-50/60 space-y-1.5">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="font-extrabold text-slate-800">${escapeHtml(it.name)}</div>
             <div class="inline-flex flex-wrap gap-1">
               ${BATCH_LEVEL_CHIPS.map((c) => {
                 const act = curLvl === c.value;
-                return `<button type="button" data-dm-item="${escapeHtml(it.name)}" data-dm-lvl="${c.value}" class="dm-lvl-btn px-2.5 py-1 rounded-lg border text-[11px] font-extrabold transition ${act ? c.activeCls : c.idleCls}">${c.label}</button>`;
+                return `<button type="button" data-dm-item="${escapeHtml(it.name)}" data-dm-lvl="${c.value}" class="dm-lvl-btn px-2 py-0.5 rounded-lg border text-[11px] font-extrabold transition ${act ? c.activeCls : c.idleCls}">${c.label}</button>`;
               }).join('')}
             </div>
           </div>
-          <textarea data-dm-memo-item="${escapeHtml(it.name)}" rows="3" placeholder="이 항목에 대한 구체적인 관찰 내용을 자유롭게 기록하세요..." class="dm-memo-ta w-full border border-slate-300 rounded-xl p-2.5 bg-white text-xs leading-relaxed">${escapeHtml(curMemo)}</textarea>
+          <textarea data-dm-memo-item="${escapeHtml(it.name)}" rows="2" placeholder="이 항목에 대한 구체적인 관찰 내용을 자유롭게 기록하세요..." class="dm-memo-ta w-full border border-slate-300 rounded-xl p-2 bg-white text-xs leading-snug">${escapeHtml(curMemo)}</textarea>
         </div>`;
       });
     } else {
@@ -929,14 +929,14 @@
       fields.forEach((f) => {
         html += `<div class="space-y-1">
           <label class="block font-extrabold text-slate-700">${escapeHtml(f)}</label>
-          <textarea data-dm-field="${escapeHtml(f)}" rows="3" class="dm-field-ta w-full border border-slate-300 rounded-xl p-2.5 bg-white text-xs leading-relaxed">${escapeHtml(r[f] || '')}</textarea>
+          <textarea data-dm-field="${escapeHtml(f)}" rows="2" class="dm-field-ta w-full border border-slate-300 rounded-xl p-2 bg-white text-xs leading-snug">${escapeHtml(r[f] || '')}</textarea>
         </div>`;
       });
     }
 
-    html += `<div class="p-3.5 rounded-2xl border border-violet-200 bg-violet-50/40 space-y-1.5">
+    html += `<div class="p-2.5 rounded-xl border border-violet-200 bg-violet-50/40 space-y-1">
       <label class="block font-extrabold text-violet-800">종합 관찰 메모 (전반적 태도 · 성장 스토리)</label>
-      <textarea data-dm-field="종합관찰메모" rows="4" placeholder="학생의 전반적인 수업 태도, 친구 관계, 변화 과정을 길게 기록해 두면 AI 생성 시 자연스럽게 반영됩니다." class="dm-field-ta w-full border border-violet-300 rounded-xl p-2.5 bg-white text-xs leading-relaxed">${escapeHtml(r['종합관찰메모'] || '')}</textarea>
+      <textarea data-dm-field="종합관찰메모" rows="3" placeholder="학생의 전반적인 수업 태도, 친구 관계, 변화 과정을 길게 기록해 두면 AI 생성 시 자연스럽게 반영됩니다." class="dm-field-ta w-full border border-violet-300 rounded-xl p-2 bg-white text-xs leading-snug">${escapeHtml(r['종합관찰메모'] || '')}</textarea>
     </div>`;
 
     body.innerHTML = html;
