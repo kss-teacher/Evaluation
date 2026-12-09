@@ -17,6 +17,25 @@
     .sticky-col-shadow { box-shadow: 2px 0 6px -2px rgba(15, 23, 42, 0.12); }
     .masked-token { -webkit-text-security: disc; }
     .auto-ta { overflow-y: hidden; resize: none; }
+    .sheet-scroll-box {
+      max-height: calc(100vh - 280px);
+      min-height: 360px;
+      overflow: auto;
+      overscroll-behavior: contain;
+      position: relative;
+    }
+    .sheet-scroll-box thead th {
+      position: sticky;
+      top: 0;
+      z-index: 25;
+      background-color: #f1f5f9;
+      box-shadow: inset 0 -1px 0 #cbd5e1;
+    }
+    .sheet-scroll-box thead th.sticky.left-0,
+    .sheet-scroll-box thead th.sticky.left-9,
+    .sheet-scroll-box thead th.sticky.left-\[84px\] {
+      z-index: 35;
+    }
   </style>
 </head>
 <body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col">
@@ -130,7 +149,7 @@
       <div id="frameBatchBarMount"></div>
 
       <!-- 탭 1 고속 입력 테이블 -->
-      <div class="overflow-x-auto border border-slate-200 rounded-xl">
+      <div id="tab1ScrollBox" class="sheet-scroll-box border border-slate-200 rounded-xl">
         <table class="w-full text-xs border-collapse">
           <thead id="tab1Thead" class="bg-slate-100 text-slate-700 font-extrabold"></thead>
           <tbody id="tab1Tbody" class="divide-y divide-slate-100"></tbody>
@@ -165,7 +184,7 @@
         </div>
       </div>
 
-      <div class="overflow-x-auto border border-slate-200 rounded-xl">
+      <div id="tab2ScrollBox" class="sheet-scroll-box border border-slate-200 rounded-xl">
         <table class="w-full text-xs border-collapse">
           <thead class="bg-slate-100 text-slate-700 font-extrabold">
             <tr>
@@ -494,17 +513,33 @@
         tbody.querySelectorAll('textarea.auto-ta').forEach(autoResizeTa);
       }
 
-      function saveLocal() {
-        try {
-          const sheetLink = window.SheetsSync ? window.SheetsSync.exportLinkState() : null;
-          localStorage.setItem(STORAGE_KEY, JSON.stringify({
-            conn: state.conn,
-            ws: state.ws,
-            showGeneralMemoCol: state.showGeneralMemoCol,
-            rowDensity: state.rowDensity,
-            sheetLink
-          }));
-        } catch (_) {}
+      function bindTableWheelScroll(boxId) {
+        const box = $(boxId);
+        if (!box || box.dataset.wheelBound === '1') return;
+        box.dataset.wheelBound = '1';
+        box.addEventListener('wheel', (e) => {
+          try {
+            const target = e.target;
+            if (target && target.closest && target.closest('.modal-open, #connModal:not(.hidden), #loadSheetModal:not(.hidden), #createPairModal:not(.hidden), #evalSetupModal:not(.hidden), #rosterPasteModal:not(.hidden), #savedRosterModal:not(.hidden), #detailMemoModal:not(.hidden)')) {
+              return;
+            }
+            const canScrollY = box.scrollHeight > box.clientHeight + 1;
+            const canScrollX = box.scrollWidth > box.clientWidth + 1;
+            if (!canScrollY && !canScrollX) return;
+
+            if (canScrollY && Math.abs(e.deltaY) >= Math.abs(e.deltaX)) {
+              const prevTop = box.scrollTop;
+              box.scrollTop += e.deltaY;
+              if (box.scrollTop !== prevTop || (box.scrollTop === 0 && e.deltaY < 0) || (box.scrollTop + box.clientHeight >= box.scrollHeight - 1 && e.deltaY > 0)) {
+                e.preventDefault();
+              }
+            } else if (canScrollX && (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY))) {
+              const delta = Math.abs(e.deltaX) > 0 ? e.deltaX : e.deltaY;
+              box.scrollLeft += delta;
+              e.preventDefault();
+            }
+          } catch (_) {}
+        }, { passive: false });
       }
 
       function loadLocal() {
@@ -1163,6 +1198,8 @@
       }
 
       function bindEvents() {
+        bindTableWheelScroll('tab1ScrollBox');
+        bindTableWheelScroll('tab2ScrollBox');
         $('switchTab1Btn').addEventListener('click', () => switchView('tab1'));
         $('switchTab2Btn').addEventListener('click', () => switchView('tab2'));
         $('switchBackupBtn').addEventListener('click', () => switchView('backup'));
