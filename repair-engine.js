@@ -1,8 +1,8 @@
 /**
- * Phase H: 6중 검증 기반 지능형 2-Tier 교정 엔진 (repair-engine.js)
+ * Phase H: 6중 검증 기반 지능형 2-Tier 교정 및 상시 다듬기 엔진 (repair-engine.js)
  * - H-1: 구조화 진단(Structured Diagnostics) 및 정규식 사각지대 보완
  * - H-2: Tier 1 결정론적 즉시 규칙 교정 + Tier 2 AI 최소 편집(Minimal-Edit) 정밀 교정
- * - H-3: 단어 단위 LCS Inline Diff 미리보기 및 원클릭 액션 진단 카드
+ * - H-3: 단어 단위 LCS Inline Diff 미리보기(글자수 증감 배지 포함) 및 상시 4종 다듬기 바
  * - H-4: 교정 후 즉시 재검증 및 행별 1-Click Undo 안전망
  */
 (function (global) {
@@ -20,146 +20,37 @@
     '하는 모습을 보임': '함',
     '경향이 있음': '모습이 나타남'
   };
-  const FALLBACK_MID_CLAUSE_END_RE = /(?:[가-힣]{1,3}\s+(?:감|함|임|됨|봄|옴|냄|씀)|[가-힣]{2,}(?:음|함|임|감|됨|봄|옴|냄|씀|나감|보임|지님|읽음|여김|익힘)),\s+/;
+  // 5-1단계 동기화: '모음,', '자음,', '사물함,' 등 일반 명사+쉼표 오탐 방지
+  const FALLBACK_MID_CLAUSE_END_RE = /(?:[가-힣]{1,3}\s+(?:감|함|임|됨|봄|옴|냄|씀)|(?!(?:사물함|보관함|우편함|교구함|준비물함|도서함|포함),)[가-힣]*(?:[가-힣]함|[가-힣]됨|나감|보임|지님|읽음|여김|익힘|이룸|갖춤|돋보임|기대됨|뛰어남|우수함|두드러짐|알아냄|나타냄|드러냄|있음|없음|높음|낮음|많음|적음|좋음|깊음|넓음|바름|다름|같음)),\s+/;
   const FALLBACK_VALID_END_NO_DOT_RE = /[가-힣](?:함|임|음|짐|됨|봄|감|옴|냄|씀|읽음|보임|지님|나감|참여함|노력함|수행함|여김|익힘|나타냄|드러냄)$/;
 
-  function getRulePhraseMap() {
-    const wr = global.WritingRules;
-    return (wr && wr.REDUNDANT_REPLACE_MAP) ? wr.REDUNDANT_REPLACE_MAP : FALLBACK_PHRASE_MAP;
-  }
-
-  function getMidClauseEndRe() {
-    const wr = global.WritingRules;
-    return (wr && wr.RECORD_GUARDRAILS_2026 && wr.RECORD_GUARDRAILS_2026.midClauseEndingRegex)
-      ? wr.RECORD_GUARDRAILS_2026.midClauseEndingRegex
-      : FALLBACK_MID_CLAUSE_END_RE;
-  }
-
-  function getValidEndNoDotRe() {
-    const wr = global.WritingRules;
-    return (wr && wr.RECORD_GUARDRAILS_2026 && wr.RECORD_GUARDRAILS_2026.validEndNoDotRegex)
-      ? wr.RECORD_GUARDRAILS_2026.validEndNoDotRegex
-      : FALLBACK_VALID_END_NO_DOT_RE;
-  }
-
-  function esc(s) {
-    return String(s == null ? '' : s)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
-  }
-
-  function escAttr(s) {
-    return esc(s).replace(/`/g, '&#96;');
-  }
-
-  // =========================================================================
-  // H-1. 구조화 진단(Structured Diagnostics) 확장
-  // =========================================================================
-  function enrichGuardResult(ws, r1, text, spec, baseGuard) {
-    if (!baseGuard) return baseGuard;
-    const t = String(text || '').trim();
-    const m = (ws && ws.meta) || {};
-    const issues = [];
-    const errors = [...(baseGuard.errors || [])];
-    const warnings = [...(baseGuard.warnings || [])];
-
-    if (!t) {
-      return { ...baseGuard, issues };
+  // 5-2단계: 상시 AI 다듬기 4종 모드 메타 정의
+  const POLISH_MODES = Object.freeze({
+    shorten: {
+      label: '✂️ 줄이기',
+      title: '핵심 사실만 남기고 20~35% 간결하게 압축',
+      cls: 'bg-sky-50 hover:bg-sky-100 text-sky-800 border-sky-200',
+      temp: 0.32
+    },
+    expand: {
+      label: '➕ 늘리기',
+      title: '환각 없이 관찰 메모·활동 맥락을 바탕으로 25~40% 풍부하게 확장',
+      cls: 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200',
+      temp: 0.42
+    },
+    refine: {
+      label: '🪄 다듬기',
+      title: '분량과 사실은 유지하고 어휘·용어를 자연스러운 교사체로 순화',
+      cls: 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border-indigo-200',
+      temp: 0.38
+    },
+    vary: {
+      label: '🔄 변주',
+      title: '다른 학생과 겹치지 않게 문장 틀과 서술어를 새롭게 변주',
+      cls: 'bg-violet-50 hover:bg-violet-100 text-violet-800 border-violet-200',
+      temp: 0.68
     }
-
-    const bp = spec && spec.blueprint ? spec.blueprint : null;
-    const sents = t.split(/\.\s*/).filter(Boolean);
-    const midClauseRe = getMidClauseEndRe();
-    const validEndNoDotRe = getValidEndNoDotRe();
-    const phraseMap = getRulePhraseMap();
-    const commaMatch = m.mode === 'subject' ? t.match(midClauseRe) : null;
-    const canSplitByComma = Boolean(commaMatch && bp && sents.length < bp.sentences);
-
-    // 1) 정규식 사각지대 보완: 공백 뒤 1음절 보조용언 종결형('다져 감,') 추가 포착
-    if (commaMatch && !errors.some((e) => e.includes('중간 절 종결형'))) {
-      const spanTxt = commaMatch[0].trim();
-      errors.push(`[D] 중간 절 종결형('${spanTxt}') 나열 감지`);
-    }
-
-    let seq = 1;
-    const pushIssue = (severity, rawMsg) => {
-      const id = `I_${seq++}`;
-      const codeMatch = rawMsg.match(/^\[([A-F])\]/);
-      const code = codeMatch ? codeMatch[1] : 'G';
-      const item = {
-        id,
-        code,
-        severity,
-        message: rawMsg,
-        span: '',
-        fixType: 'ai',
-        ruleKey: '',
-        btnLabel: '🪄 AI 교정'
-      };
-
-      // Tier 1 결정론적 규칙 매핑
-      if (rawMsg.includes("'이는~' 시작 금지")) {
-        item.fixType = 'rule';
-        item.ruleKey = 'strip_ineun';
-        item.span = '이는 ';
-        item.btnLabel = '⚡ 즉시 제거';
-      } else if (rawMsg.includes('끝맺음 음슴체 미흡') && validEndNoDotRe.test(t)) {
-        item.fixType = 'rule';
-        item.ruleKey = 'add_period';
-        item.span = t.slice(-4);
-        item.btnLabel = '⚡ 마침표 추가';
-      } else if (rawMsg.includes('중간 절 종결형') && canSplitByComma) {
-        item.fixType = 'rule';
-        item.ruleKey = 'split_comma';
-        item.span = commaMatch[0].trim();
-        item.btnLabel = '⚡ 즉시 문장 분리';
-      } else if (rawMsg.includes('목표') && rawMsg.includes('실제') && canSplitByComma) {
-        item.fixType = 'rule';
-        item.ruleKey = 'split_comma';
-        item.span = commaMatch[0].trim();
-        item.btnLabel = '⚡ 즉시 문장 분리';
-      } else if (rawMsg.includes('겹말/번역투')) {
-        const pm = rawMsg.match(/'([^']+)'/);
-        if (pm && phraseMap[pm[1]]) {
-          item.fixType = 'rule';
-          item.ruleKey = 'replace_phrase';
-          item.span = pm[1];
-          item.btnLabel = '⚡ 즉시 다듬기';
-        }
-      } else if (rawMsg.includes('기재 지양 특수기호')) {
-        item.fixType = 'rule';
-        item.ruleKey = 'strip_symbols';
-        item.btnLabel = '⚡ 기호 제거';
-      } else if (rawMsg.includes('고유 관찰 메모 반영 미흡')) {
-        item.btnLabel = '🪄 메모 보강';
-      } else if (rawMsg.includes('배정 활동 누락')) {
-        item.btnLabel = '🪄 활동 반영';
-      } else if (rawMsg.includes('원문 복사율 과다')) {
-        item.btnLabel = '🪄 압축 재서술';
-      } else if (rawMsg.includes('권장 글자수')) {
-        item.btnLabel = '🪄 분량 압축';
-      }
-      issues.push(item);
-    };
-
-    errors.forEach((e) => pushIssue('error', e));
-    warnings.forEach((w) => pushIssue('warn', w));
-
-    // 유사도 75%↑ 별도 액션 이슈 추가
-    if ((baseGuard.maxSim || 0) >= 0.75) {
-      issues.push({
-        id: `I_${seq++}`,
-        code: 'E',
-        severity: 'warn',
-        message: `[E] 학급 유사도 ${Math.round(baseGuard.maxSim * 100)}% (표현 중복)`,
-        span: '',
-        fixType: 'ai',
-        ruleKey: '',
-        btnLabel: '🪄 AI 변주'
-      });
+  });
     }
 
     const status = errors.length ? 'fail' : warnings.length ? 'warn' : 'pass';
@@ -318,6 +209,80 @@ ${memoLines}
   }
 
   // =========================================================================
+  // 5-2. 상시 4종 AI 다듬기(줄이기·늘리기·다듬기·변주) 프롬프트 빌더
+  // =========================================================================
+  function buildPolishPrompt(ws, r1, currentText, modeKey, spec, ctx) {
+    const m = (ws && ws.meta) || {};
+    const memos = ctx.collectStudentMemos(ws, r1);
+    const acts = (spec && spec.assignedActivities) || [];
+    const wr = global.WritingRules || {};
+    const curLen = currentText.length;
+
+    const memoLines = memos.length
+      ? memos.map((x) => `- ${x.label}: "${x.text}"`).join('\n')
+      : '없음';
+    const verbs = typeof wr.getTeacherVerbs === 'function'
+      ? wr.getTeacherVerbs(m.mode === 'subject' ? m.subject : m.mode).slice(0, 4)
+      : [];
+
+    let modeInstruction = '';
+    if (modeKey === 'shorten') {
+      const targetMin = Math.max(45, Math.round(curLen * 0.65));
+      const targetMax = Math.max(60, Math.round(curLen * 0.8));
+      modeInstruction = `[작업 목표: ✂️ 핵심 압축 (줄이기)]
+- 현재 ${curLen}자 문장을 약 ${targetMin}~${targetMax}자 수준(-20~35%)으로 간결하게 압축하라.
+- 중복 수식어와 장황한 부연만 덜어내고, 관찰 메모에 담긴 핵심 사실과 학생의 강점·성장은 반드시 보존하라.`;
+    } else if (modeKey === 'expand') {
+      const targetMin = Math.round(curLen * 1.25);
+      const targetMax = Math.round(curLen * 1.45);
+      modeInstruction = `[작업 목표: ➕ 사실 기반 풍부화 (늘리기)]
+- 현재 ${curLen}자 문장을 약 ${targetMin}~${targetMax}자 수준(+25~40%)으로 자연스럽게 확장하라.
+- [환각 절대 금지] 입력되지 않은 사건·대회·수상·직책·사교육 내용을 절대로 지어내지 마라.
+- 아래 [참고 원본 정보]의 관찰 메모, 성취기준, 평가기준, 배정 활동과 학습 과정(이해·탐구 → 표현·실천 → 태도·성장 맥락)을 구체적인 초등 교사 언어로 풀어써서 풍성하게 만들라.
+- 현재 1문장이면 자연스럽게 2문장으로 나누어 확장해도 좋다.`;
+    } else if (modeKey === 'vary') {
+      modeInstruction = `[작업 목표: 🔄 표현·문장 틀 변주]
+- 현재 문장의 사실과 비슷한 분량(${Math.max(50, curLen - 15)}~${curLen + 15}자)을 유지하되, 학급 내 다른 학생과 겹치지 않도록 문장 시작 방식·연결 어미·종결 서술어를 새롭게 재구성하라.${verbs.length ? `\n- 참고 교사 관찰 서술어: ${verbs.join(' / ')}` : ''}`;
+    } else {
+      modeInstruction = `[작업 목표: 🪄 어휘·문체 매끄럽게 다듬기]
+- 현재 문장의 핵심 사실과 분량(${Math.max(50, curLen - 12)}~${curLen + 12}자)을 유지하면서, 어색한 용어나 AI 번역투·겹말을 자연스러운 초등 담임교사 관찰 문체로 정밀 순화하라.`;
+    }
+
+    const extraCriteria = [];
+    if (m.mode === 'subject' && String(m.achievementStandard || '').trim()) {
+      extraCriteria.push(`- 성취기준: ${String(m.achievementStandard).trim()}`);
+    }
+    if (m.mode === 'subject' && String(m.evalCriteria || '').trim()) {
+      extraCriteria.push(`- 평가기준: ${String(m.evalCriteria).trim()}`);
+    }
+
+    const systemInstruction = `당신은 대한민국 공립 초등학교 ${m.grade || '1'}학년 담임교사이자 생기부 문장 정밀 다듬기 전문가다.
+[필수 준수 규칙]
+- 2026 초등 생기부 기재요령(기재금지어·낙인어·환각·특수기호 금지, 표준국어대사전 명사형 종결 어미 '~함/~임/~보임/~나감.' 사용, 현재형, 긍정·성장 지향 표현)을 100% 준수하라.
+- 교과 세특에서는 문두 '이는 ' 시작과 '성취/학생/평가(자기평가·동료평가 예외)' 단어를 피하고, 중간 절 종결형+쉼표('~함, ')를 쓰지 마라.`;
+
+    const prompt = `[현재 평가문 (${curLen}자)]
+"${currentText}"
+
+${modeInstruction}
+
+[참고 원본 정보 (사실 근거)]
+- 입력 요약: ${ctx.buildRowInputSummary(ws, r1)}
+- 교사 관찰 메모:
+${memoLines}
+- 배정 수업 활동: ${acts.length ? acts.join(', ') : '없음'}${extraCriteria.length ? `\n${extraCriteria.join('\n')}` : ''}
+
+반드시 아래 JSON 형식으로만 응답하라:
+{"revised":"다듬어진 최종 평가문","changeNote":"어떻게 다듬었는지 1줄 요약"}`;
+
+    return {
+      systemInstruction,
+      prompt,
+      responseMimeType: 'application/json'
+    };
+  }
+
+  // =========================================================================
   // H-3. 단어(어절) 단위 LCS Inline Diff 렌더링
   // =========================================================================
   function renderWordDiffHtml(before, after) {
@@ -359,7 +324,86 @@ ${memoLines}
   }
 
   // =========================================================================
-  // H-3. 탭 2 UI 렌더러 (액션 진단 카드 + Inline Diff 카드 + 1-Click Undo)
+  // H-3. 탭 2 UI 렌더러 (상시 4종 다듬기 바 + 액션 진단 카드 + Inline Diff 카드)
+  // =========================================================================
+  function renderAlwaysOnPolishBar(r2) {
+    if (!r2) return '';
+    const disp = String(r2['최종 출력본(교사 수정)'] || r2['AI 중간 결과값'] || '').trim();
+    if (!disp) return '';
+
+    const btns = Object.keys(POLISH_MODES).map((modeKey) => {
+      const cfg = POLISH_MODES[modeKey];
+      return `<button type="button" data-row-id="${escAttr(r2._id)}" data-polish-mode="${modeKey}" title="${escAttr(cfg.title)}" class="btn-h-polish px-1.5 py-0.5 rounded border text-[10px] font-extrabold whitespace-nowrap transition ${cfg.cls}">${cfg.label}</button>`;
+    }).join('');
+
+    return `<div class="mt-1 pt-1 border-t border-slate-100 flex flex-wrap items-center gap-1" title="통과 상태에서도 언제든 AI로 줄이기·늘리기·다듬기·변주 가능">${btns}</div>`;
+  }
+
+  function renderActionableDiagnostics(r2, g) {
+    const polishBarHtml = renderAlwaysOnPolishBar(r2);
+    const hasIssues = Boolean(g && Array.isArray(g.issues) && g.issues.length);
+    if (!hasIssues) return polishBarHtml;
+
+    const itemsHtml = g.issues.map((it) => {
+      const textCls = it.severity === 'error' ? 'text-rose-700' : 'text-amber-700';
+      const btnCls = it.fixType === 'rule'
+        ? 'btn-h-quickfix bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300'
+        : 'btn-h-airepair bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border-indigo-300';
+      return `<div class="flex items-start justify-between gap-1.5 py-0.5 border-b border-slate-100 last:border-b-0">
+        <span class="${textCls} leading-snug break-keep">• ${esc(it.message)}</span>
+        <button type="button" data-row-id="${escAttr(r2._id)}" data-issue-id="${escAttr(it.id)}" class="${btnCls} shrink-0 px-1.5 py-0.5 rounded border text-[10px] font-extrabold whitespace-nowrap transition">${esc(it.btnLabel)}</button>
+      </div>`;
+    }).join('');
+
+    const batchBtn = g.issues.length >= 2
+      ? `<button type="button" data-row-id="${escAttr(r2._id)}" class="btn-h-rowrepair mt-1 w-full py-1 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-[10px] font-extrabold transition">🛠️ 이 학생 오류 일괄 보완 (${g.issues.length}건)</button>`
+      : '';
+
+    return `${polishBarHtml}<div class="mt-1 pt-1 border-t border-slate-100 text-[10px] space-y-0.5">${itemsHtml}${batchBtn}</div>`;
+  }
+
+  function renderInlineDiffCard(rowId, pendingDiff, hasUndo) {
+    let html = '';
+    if (pendingDiff) {
+      const beforeLen = String(pendingDiff.before || '').trim().length;
+      const afterLen = String(pendingDiff.after || '').trim().length;
+      const delta = afterLen - beforeLen;
+      const deltaSign = delta > 0 ? `+${delta}` : `${delta}`;
+      const deltaCls = delta < 0
+        ? 'bg-sky-100 text-sky-800 border-sky-200'
+        : delta > 0
+          ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+          : 'bg-slate-100 text-slate-700 border-slate-200';
+      const modeTag = pendingDiff.modeLabel
+        ? `<span class="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-extrabold">${esc(pendingDiff.modeLabel)}</span>`
+        : '';
+
+      const diffHtml = renderWordDiffHtml(pendingDiff.before, pendingDiff.after);
+      html += `<div class="mt-2 p-2.5 rounded-xl bg-indigo-50/90 border-2 border-indigo-300 space-y-1.5 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
+          <div class="flex flex-wrap items-center gap-1.5">
+            ${modeTag}
+            <span class="font-extrabold text-indigo-900">🔍 교정 미리보기</span>
+            <span class="px-1.5 py-0.5 rounded-full border font-extrabold tabular-nums ${deltaCls}">${beforeLen}자 → ${afterLen}자 (${delta === 0 ? '유지' : `${deltaSign}자`})</span>
+          </div>
+          <span class="text-indigo-700 font-semibold truncate max-w-[260px]" title="${escAttr(pendingDiff.changeNote || '')}">${esc(pendingDiff.changeNote || '')}</span>
+        </div>
+        <div class="p-2 rounded-lg bg-white border border-indigo-100 text-xs leading-relaxed text-slate-800">${diffHtml}</div>
+        <div class="flex items-center justify-end gap-1.5">
+          <button type="button" data-row-id="${escAttr(rowId)}" class="btn-h-cancel-diff px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-600 border border-slate-300 text-[10px] font-bold">✕ 유지</button>
+          <button type="button" data-row-id="${escAttr(rowId)}" class="btn-h-apply-diff px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-extrabold shadow-sm">✓ 교정본 적용</button>
+        </div>
+      </div>`;
+    } else if (hasUndo) {
+      html += `<div class="mt-1 flex justify-end">
+        <button type="button" data-row-id="${escAttr(rowId)}" class="btn-h-undo-repair px-2 py-0.5 rounded bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-bold">↩ 교정 전으로 되돌리기</button>
+      </div>`;
+    }
+    return html;
+  }
+
+  // =========================================================================
+  // H-2 ~ H-4. 실행 컨트롤러 (단건 규칙 / 단건 AI / 상시 4종 다듬기 / 일괄 / Undo)
   // =========================================================================
   function renderActionableDiagnostics(r2, g) {
     if (!g || !Array.isArray(g.issues) || !g.issues.length) return '';
@@ -516,10 +560,67 @@ ${memoLines}
     ctx.state.pendingRepairDiffs[rowId] = {
       before: rc.currentText,
       after: parsed.revised,
-      changeNote: parsed.changeNote
+      changeNote: parsed.changeNote,
+      modeLabel: '🪄 정밀 교정'
     };
     ctx.renderTab2();
     ctx.showToast(`🔍 ${rc.r1['이름'] || ''} 교정 미리보기가 준비되었습니다. 비교 후 [✓ 교정본 적용]을 눌러주세요.`, 'success');
+    return true;
+  }
+
+  // 5-2단계: 통과 상태 포함 상시 4종 AI 다듬기 (줄이기 · 늘리기 · 다듬기 · 변주)
+  async function runAiPolishMode(ctx, rowId, modeKey = 'refine') {
+    if (ctx.guardLocked('AI 문장 다듬기')) return false;
+    const rc = getRowContext(ctx, rowId);
+    if (!rc || !rc.currentText) {
+      ctx.showToast('다듬을 문장이 비어 있습니다.', 'warn');
+      return false;
+    }
+
+    const cfg = POLISH_MODES[modeKey] || POLISH_MODES.refine;
+    const promptSpec = buildPolishPrompt(rc.ws, rc.r1, rc.currentText, modeKey, rc.spec, ctx);
+
+    // Neon 브릿지 모드 호환
+    if (ctx.state.conn.aiEngine === 'gemini_neon_bridge') {
+      const neonPrompt = `${promptSpec.systemInstruction}\n\n${promptSpec.prompt}\n\n[중요] 반드시 JSON 배열로 응답하라: [{"id":"S1","text":"수정된 문장"}]`;
+      ctx.copyTextSafe(neonPrompt);
+      ctx.openNeonRepairForSingle(rc.r1, rc.r2, rc.idx);
+      ctx.showToast(`✨ ${rc.r1['이름'] || ''} 학생 [${cfg.label}] 프롬프트를 복사했습니다.`, 'success');
+      return true;
+    }
+
+    if (!ctx.state.conn.gasUrl && !ctx.state.conn.apiKey) {
+      ctx.showToast('GAS URL 또는 Gemini API Key가 설정되지 않았습니다. [🔑 GAS·AI 설정]에서 입력해 주세요.', 'warn');
+      return false;
+    }
+
+    ctx.showToast(`${cfg.label} · ${rc.r1['이름'] || ''} 학생 문장을 다듬는 중...`, 'info');
+    const res = await ctx.callGasApi('callGemini', {
+      systemInstruction: promptSpec.systemInstruction,
+      prompt: promptSpec.prompt,
+      responseMimeType: promptSpec.responseMimeType,
+      temperature: cfg.temp
+    });
+
+    if (!res.ok) {
+      ctx.showToast(`AI 다듬기 실패: ${res.error || '알 수 없는 오류'}`, 'error');
+      return false;
+    }
+
+    const parsed = parseRepairJson(res.text, rc.currentText);
+    if (!parsed.revised || parsed.revised === rc.currentText) {
+      ctx.showToast('수정된 변경 사항이 없습니다. 다른 모드를 시도해 보세요.', 'info');
+      return false;
+    }
+
+    ctx.state.pendingRepairDiffs[rowId] = {
+      before: rc.currentText,
+      after: parsed.revised,
+      changeNote: parsed.changeNote,
+      modeLabel: cfg.label
+    };
+    ctx.renderTab2();
+    ctx.showToast(`🔍 ${rc.r1['이름'] || ''} [${cfg.label}] 미리보기가 준비되었습니다. 비교 후 적용해 주세요.`, 'success');
     return true;
   }
 
@@ -632,10 +733,12 @@ ${memoLines}
     enrichGuardResult,
     applyRuleQuickFix,
     renderWordDiffHtml,
+    renderAlwaysOnPolishBar,
     renderActionableDiagnostics,
     renderInlineDiffCard,
     runRuleQuickFix,
     runAiTargetedRepair,
+    runAiPolishMode,
     runRowHybridRepair,
     runAutoRepairAll,
     applyPendingDiff,
