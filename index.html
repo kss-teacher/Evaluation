@@ -733,6 +733,109 @@
         };
       }
 
+      function extractCleanNarrative(rawText) {
+        const cleaned = String(rawText || '').replace(/```json|```/gi, '').trim();
+        if (!cleaned) return '';
+        if (cleaned.startsWith('{') || cleaned.startsWith('[')) {
+          try {
+            const parsed = JSON.parse(cleaned);
+            if (typeof parsed === 'string') return parsed.trim();
+            if (Array.isArray(parsed) && parsed[0]) {
+              return String(parsed[0].text || parsed[0].revised || parsed[0].narrative || '').trim();
+            }
+            if (parsed && typeof parsed === 'object') {
+              return String(parsed.text || parsed.revised || parsed.narrative || parsed.result || '').trim();
+            }
+          } catch (_) {}
+        }
+        return cleaned.replace(/^["']|["']$/g, '').trim();
+      }
+
+      function buildAiPromptForStudent(ws, r1, idx, usedEndings = []) {
+        const m = ws.meta || {};
+        const grade = Number(m.grade) || 3;
+        const mode = m.mode || 'subject';
+        const memos = collectStudentMemos(ws, r1);
+        const totalMemoChars = memos.reduce((acc, x) => acc + x.text.length, 0);
+        const bp = mode === 'subject'
+          ? computeSentenceBlueprint((m.items || []).length, totalMemoChars, m.narrativeDensity || 'standard')
+          : null;
+        const acts = mode === 'subject' ? assignActivitiesForStudent(m, r1, idx) : [];
+        const modeGuide = MODE_LENGTH_GUIDES[mode] || MODE_LENGTH_GUIDES.subject;
+        const targetMaxChars = mode === 'subject'
+          ? (bp ? bp.maxChars : (DENSITY_RULES[m.narrativeDensity] || DENSITY_RULES.standard).maxChars)
+          : (modeGuide ? modeGuide.recommendedMax : 340);
+
+        // 1) 2022 개정 교육과정 영역 조회
+        const domains = (mode === 'subject' && typeof WR.getDomainsForSubjectAndGrade === 'function')
+          ? WR.getDomainsForSubjectAndGrade(m.subject, grade)
+          : [];
+
+        // 2) 교과·모드별 교사 서술어 변주 풀 회전 추천 (학급 내 표현 중복 방지)
+        const verbPool = typeof WR.getTeacherVerbs === 'function'
+          ? WR.getTeacherVerbs(mode === 'subject' ? m.subject : mode)
+          : [];
+        const rotatedVerbs = verbPool.length
+          ? verbPool.map((_, i) => verbPool[(i + idx) % verbPool.length]).slice(0, 3)
+          : [];
+
+        // 3) 관찰 메모 속 낙인어·부정 표현 감지 시 성장 지향 순화 가이드 자동 추출
+        const memoJoined = memos.map((x) => x.text).join(' ');
+        const growthGuides = [];
+        if (typeof WR.getGrowthAlternative === 'function' && memoJoined) {
+          STIGMA_WORDS.forEach((sw) => {
+            const stem = sw.replace(/함$|임$/, '');
+            if (memoJoined.includes(sw) || (stem.length >= 2 && memoJoined.includes(stem))) {
+              const alt = WR.getGrowthAlternative(sw);
+              if (alt) growthGuides.push(`'${sw}' 관련 메모 → "${alt}" 방향으로 교육적 순화`);
+            }
+          });
+        }
+
+        const modeLabelMap = {
+          subject: `교과학습발달상황 (${m.subject || '교과'})`,
+          creative_auto_club: '창의적 체험활동 (자율·자치 및 동아리활동)',
+          creative_career: '창의적 체험활동 (진로활동)',
+          behavior: '행동특성 및 종합의견'
+        };
+
+        const forbiddenSample = FORBIDDEN_2026.slice(0, 14).join(', ');
+        const bannedSubjectRule = mode === 'subject'
+          ? `\n- 교과 세특 지양어(${SUBJECT_BANNED_WORDS.join(', ')}) 사용 금지 (단, ${(WR.SUBJECT_BANNED_EXCEPTIONS || ['자기평가', '동료평가']).join('·')} 등 교육과정 복합어는 허용). 문두 '이는 ' 시작 금지.`
+          : '';
+
+        const systemInstruction = `당신은 대한민국 공립 초등학교 ${grade}학년 담임교사다.
+[2026학년도 초등학교 학교생활기록부 기재요령 및 2022 개정 교육과정 준수]
+- 영역: ${modeLabelMap[mode] || '수행평가'}${domains.length ? ` (2022 개정 영역: ${domains.join(', ')})` : ''}
+- 문체: 자연스러운 초등 담임교사 관찰 서술, 표준 명사형 어미(음슴체: ~함, ~임, ~보임, ~나감, ~돋보임.)로 끝맺음. 하십시오/해요체 및 과거형(~했음, ~였음) 금지.
+- 구문: 중간 절에 종결형+쉼표(~함, ~감,) 나열 금지, 한 문장 내 '~고,' 중복 금지, 특수기호(★, ※, ① 등) 금지.
+- 기재 절대 금지어: ${forbiddenSample} 등 공인어학시험·사교육·교외수상·부모직업·영재/천재 표현 절대 금지.${bannedSubjectRule}
+- 사실 기반: 입력되지 않은 직책(회장·대표)·수상·상장 창작(환각) 금지. 부정적 낙인 대신 성장 지향적·교육적 표현 사용.
+- 출력 형식: 인사말·설명·따옴표·JSON 없이 오직 완성된 평가문 텍스트만 출력하라.`;
+
+        const memoLines = memos.length
+          ? memos.map((x) => `- ${x.label}: ${x.text}`).join('\n')
+          : '- 별도 관찰 메모 없음 (입력된 성취 수준과 활동 맥락을 자연스럽게 반영)';
+
+        const promptParts = [
+          `[학생 정보] ${grade}학년 ${r1['이름'] || ''} (${r1['번호'] || idx + 1}번)`,
+          `[입력 요약] ${buildRowInputSummary(ws, r1)}`,
+          `[교사 관찰 메모]\n${memoLines}`
+        ];
+        if (acts.length) promptParts.push(`[참고 수업 활동] ${acts.join(', ')}`);
+        if (bp) promptParts.push(`[목표 문장 설계] 총 ${bp.sentences}문장, 가독성 권장 ${targetMaxChars}자 이내`);
+        else promptParts.push(`[분량 가이드] 가독성 권장 ${targetMaxChars}자 이내 (초등 나이스 글자수 무제한)`);
+        if (rotatedVerbs.length) promptParts.push(`[자연스러운 서술어 참고(변주용)] ${rotatedVerbs.join(' / ')}`);
+        if (usedEndings.length) promptParts.push(`[직전 학생과 중복 회피할 종결 표현] ${usedEndings.slice(-3).join(', ')}`);
+        if (growthGuides.length) promptParts.push(`[성장 지향 순화 가이드]\n- ${growthGuides.join('\n- ')}`);
+        promptParts.push('위 내용을 자연스럽게 녹여 완성된 초등 생기부 평가문만 출력하라.');
+
+        return {
+          systemInstruction,
+          prompt: promptParts.join('\n\n')
+        };
+      }
+
       async function runBatchGeneration(selectedOnly = true) {
         if (guardLocked('AI 생성')) return;
         const targets = (state.ws.tab1Rows || []).filter((r) => !selectedOnly || r._checked);
@@ -741,36 +844,48 @@
 
         state.isGeneratingAi = true;
         const myEpoch = state.workspaceEpoch;
+        const usedEndings = [];
+        let successCount = 0;
+
         try {
           for (let i = 0; i < targets.length; i++) {
-            if (myEpoch !== state.workspaceEpoch) break;
+            if (myEpoch !== state.workspaceEpoch || state.abortAiRequested) break;
             const r1 = targets[i];
             const idx = state.ws.tab1Rows.findIndex((x) => x._id === r1._id);
             const r2 = state.ws.tab2Rows[idx];
-            setProgress(Math.round(((i + 1) / targets.length) * 100), `${r1['이름']} 생성 중... (${i + 1}/${targets.length})`);
+            setProgress(Math.round((i / targets.length) * 100), `${r1['이름'] || `${idx + 1}번`} 생성 중... (${i + 1}/${targets.length})`);
+
+            const promptSpec = buildAiPromptForStudent(state.ws, r1, idx, usedEndings);
             const res = await callGasApi('callGemini', {
-              systemInstruction: `${state.ws.meta.grade}학년 담임교사로서 2026 초등 생기부 기재요령과 음슴체(~함/~임.)를 지켜 문장을 작성하라.`,
-              prompt: `학생: ${r1['이름']}\n입력 요약: ${buildRowInputSummary(state.ws, r1)}\n평가문만 한두 문장으로 출력하라.`
+              systemInstruction: promptSpec.systemInstruction,
+              prompt: promptSpec.prompt
             });
+
             if (res.ok && res.text && r2) {
-              const rawCleaned = String(res.text).trim();
+              const extracted = extractCleanNarrative(res.text);
               const cleaned = typeof WR.polishTeacherNarrative === 'function'
-                ? WR.polishTeacherNarrative(rawCleaned, {
+                ? WR.polishTeacherNarrative(extracted, {
                     mode: state.ws.meta.mode,
                     grade: state.ws.meta.grade,
                     subject: state.ws.meta.subject,
                     memos: collectStudentMemos(state.ws, r1),
                     level: (state.ws.meta.items || [])[0] ? r1[(state.ws.meta.items || [])[0].name] : ''
                   })
-                : rawCleaned;
+                : extracted;
               r2['AI 중간 결과값'] = cleaned;
               if (!r2['최종 출력본(교사 수정)']) r2['최종 출력본(교사 수정)'] = cleaned;
               r2['최종 수정일시'] = nowKst();
+              const tailMatch = cleaned.match(/[가-힣]{2,6}\.$/);
+              if (tailMatch) usedEndings.push(tailMatch[0]);
+              successCount++;
+            } else if (!res.ok) {
+              showToast(`${r1['이름'] || `${idx + 1}번`} 생성 실패: ${res.error || '응답 오류'}`, 'error');
             }
+            setProgress(Math.round(((i + 1) / targets.length) * 100), `${r1['이름'] || `${idx + 1}번`} 완료 (${i + 1}/${targets.length})`);
           }
           revalidateAllTab2Rows(true);
           renderTab2();
-          showToast('AI 생성이 완료되었습니다.', 'success');
+          showToast(`AI 생성 완료 (${successCount}/${targets.length}명 반영)`, 'success');
         } finally {
           state.isGeneratingAi = false;
         }
@@ -859,6 +974,35 @@
           revalidateAllTab2Rows(true);
           if (state.activeTab === 'tab2') renderTab2();
           else saveLocal();
+        });
+
+        $('addSampleRowsBtn').addEventListener('click', addSampleRows);
+        $('lockToggleBtn').addEventListener('click', () => {
+          state.ws.locked = !state.ws.locked;
+          renderHeaderAndMeta();
+          saveLocal();
+          showToast(state.ws.locked ? '🔒 평가를 잠금 상태로 전환했습니다.' : '🔓 평가 잠금을 해제했습니다.', 'info');
+        });
+        $('addStudentRowBtn').addEventListener('click', () => {
+          if (guardLocked('학생 추가')) return;
+          const nextNo = (state.ws.tab1Rows || []).length + 1;
+          state.ws.tab1Rows.push({
+            _id: `stu_${Date.now()}_${nextNo}`,
+            _checked: true,
+            '번호': nextNo,
+            '이름': '',
+            '종합관찰메모': ''
+          });
+          renderTab1();
+        });
+        $('toggleGeneralMemoColChk').addEventListener('change', (e) => {
+          state.showGeneralMemoCol = e.target.checked;
+          renderTab1();
+        });
+        $('selectAllTab2Chk').addEventListener('change', (e) => {
+          const checked = e.target.checked;
+          (state.ws.tab1Rows || []).forEach((r) => { r._checked = checked; });
+          renderTab2();
         });
 
         $('addItemBtn').addEventListener('click', () => {
