@@ -366,6 +366,39 @@
 
       const STORAGE_KEY = 'ELEM_ASSESS_RULES_SPLIT_V1';
       const $ = (id) => document.getElementById(id);
+      const NON_EVAL_ITEM_NAMES = new Set([
+        '번호', '이름', '학년', '반', '개별고정활동', '종합관찰메모',
+        '자율·자치 활동', '자율·자치 참여도', '자율·자치 역할·메모', '동아리명',
+        '진로 흥미·특기', '진로 활동', '진로 역할·메모',
+        '구체적 행동 사례', '성장·변화 유형', '성장·변화 메모'
+      ]);
+
+      function isValidEvalItemName(name) {
+        const s = String(name == null ? '' : name).trim();
+        if (!s || NON_EVAL_ITEM_NAMES.has(s)) return false;
+        if (/_메모$/.test(s) || /^메모\(/.test(s)) return false;
+        return true;
+      }
+
+      function sanitizeEvalItemsList(rawItems) {
+        if (!Array.isArray(rawItems)) return [];
+        const seen = new Set();
+        return rawItems
+          .map((it, idx) => {
+            const obj = typeof it === 'string' ? { name: it } : (it || {});
+            const name = String(obj.name == null ? '' : obj.name).trim();
+            return {
+              id: obj.id || `it_${idx + 1}`,
+              name,
+              category: obj.category || '지식·이해'
+            };
+          })
+          .filter((it) => {
+            if (!isValidEvalItemName(it.name) || seen.has(it.name)) return false;
+            seen.add(it.name);
+            return true;
+          });
+      }
 
       const state = {
         activeTab: 'tab1',
@@ -480,6 +513,12 @@
           const parsed = JSON.parse(raw);
           if (parsed.conn) state.conn = { ...state.conn, ...parsed.conn };
           if (parsed.ws) state.ws = { ...state.ws, ...parsed.ws, meta: { ...state.ws.meta, ...(parsed.ws.meta || {}) } };
+          if (state.ws && state.ws.meta) {
+            const cleanedItems = sanitizeEvalItemsList(state.ws.meta.items);
+            state.ws.meta.items = cleanedItems.length
+              ? cleanedItems
+              : [{ id: 'it_1', name: '듣기·말하기', category: '과정·기능' }, { id: 'it_2', name: '읽기·쓰기', category: '지식·이해' }];
+          }
           if (typeof parsed.showGeneralMemoCol === 'boolean') state.showGeneralMemoCol = parsed.showGeneralMemoCol;
           if (['compact', 'normal', 'wide'].includes(parsed.rowDensity)) state.rowDensity = parsed.rowDensity;
           if (parsed.sheetLink && window.SheetsSync) {
@@ -764,6 +803,10 @@
       function renderHeaderAndMeta() {
         $('gradeSelect').value = String(state.ws.meta.grade || 3);
         $('densitySelect').value = state.ws.meta.narrativeDensity || 'standard';
+        const cleanedItems = sanitizeEvalItemsList(state.ws.meta.items);
+        if (cleanedItems.length) {
+          state.ws.meta.items = cleanedItems;
+        }
         const subjects = typeof WR.getSubjectsForGrade === 'function'
           ? WR.getSubjectsForGrade(state.ws.meta.grade)
           : ['국어', '수학'];
@@ -803,7 +846,8 @@
       function renderTab1() {
         syncTab2RowsFromTab1();
         const m = state.ws.meta;
-        const items = m.items || [];
+        const items = sanitizeEvalItemsList(m.items);
+        m.items = items;
         const activities = Array.isArray(m.activities) ? m.activities.filter(Boolean) : [];
         const padCls = state.rowDensity === 'compact' ? 'py-1.5' : state.rowDensity === 'wide' ? 'py-3.5' : 'py-2.5';
         const taRows = state.rowDensity === 'compact' ? 1 : state.rowDensity === 'wide' ? 3 : 2;
@@ -1298,6 +1342,14 @@
           if (guardLocked('항목 추가')) return;
           const name = $('newItemInput').value.trim();
           if (!name) return;
+          if (!isValidEvalItemName(name)) {
+            showToast(`'${name}'은(는) 메타·제어 열 이름이므로 평가항목으로 추가할 수 없습니다.`, 'warn');
+            return;
+          }
+          if ((state.ws.meta.items || []).some((it) => it.name === name)) {
+            showToast(`이미 등록된 평가항목 '${name}'입니다.`, 'warn');
+            return;
+          }
           const cats = ['지식·이해', '과정·기능', '가치·태도'];
           state.ws.meta.items.push({ id: `it_${Date.now()}`, name, category: cats[state.ws.meta.items.length % cats.length] });
           $('newItemInput').value = '';
