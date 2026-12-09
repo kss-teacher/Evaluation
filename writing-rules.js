@@ -411,17 +411,17 @@
     // 1) 문두 금지 표현('이는 ') 제거
     text = text.replace(/^이는\s+/, '');
 
-    // 2) 중간 절 종결형 쉼표('다져 감, ') → 마침표 문장 분리
-    text = text.replace(RECORD_GUARDRAILS_2026.midClauseEndingRegex, (match) => match.replace(/,\s+$/, '. '));
-
-    // 3) 명시적 치환 사전 기반 겹말·AI 번역투 정제
-    Object.keys(REDUNDANT_REPLACE_MAP).forEach((badPhrase) => {
-      if (text.includes(badPhrase)) {
-        text = text.split(badPhrase).join(REDUNDANT_REPLACE_MAP[badPhrase]);
-      }
+    // 2) '-고', '-며' 뒤에 이어지는 절 연결 시 쉼표(,)가 빠진 경우 자연스럽게 보완
+    text = text.replace(/([가-힣]{1,6}(?:고|며))\s+(?=[가-힣]{2,})/g, (match, conn, offset, fullStr) => {
+      const prevChar = offset > 0 ? fullStr[offset - 1] : '';
+      if (prevChar === ',') return match;
+      return `${conn}, `;
     });
 
-    // 4) 공백 정리 및 문장 끝 마침표 보정
+    // 3) 중간 절 종결형 쉼표('다져 감, ') → 마침표 문장 분리
+    text = text.replace(RECORD_GUARDRAILS_2026.midClauseEndingRegex, (match) => match.replace(/,\s+$/, '. '));
+
+    // 4) 명시적 치환 사전 기반 겹말·AI 번역투 정제
     text = text.replace(/\s+/g, ' ').trim();
     if (text && !/[.!?]$/.test(text) && RECORD_GUARDRAILS_2026.validEndNoDotRegex.test(text)) {
       text = `${text}.`;
