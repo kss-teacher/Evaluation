@@ -70,8 +70,8 @@
   function isNonEvalMetaName(name) {
     const s = String(name == null ? '' : name).trim();
     if (!s) return true;
-    return ['번호', '이름', '학년', '반', '개별고정활동', '종합관찰메모'].includes(s) ||
-      /_메모$/.test(s) || /^메모\(/.test(s);
+    return ['번호', '이름', '학년', '반', '개별고정활동', '종합관찰메모', '최종동기화', '최종동기화일시', '최종 수정일시', '동기화일시'].includes(s) ||
+      /동기화/.test(s) || /_메모$/.test(s) || /^메모\(/.test(s);
   }
 
   function getCleanSubjectItems(meta) {
