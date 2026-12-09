@@ -232,10 +232,12 @@
   });
 
   // 구문 통제 정규식 및 2026 기재요령 가드레일 (index.html & repair-engine.js 공용 SSOT)
+  // 5-1단계: '모음,', '자음,', '도움,', '어려움,', '사물함,' 등 일반 명사+쉼표 오탐 원천 차단
+  //          실제 용언 명사형 종결 어미(~함, ~됨, ~보임, ~나감, ~읽음, ~다져 감 등)+쉼표만 정밀 탐지
   const RECORD_GUARDRAILS_2026 = Object.freeze({
     awardAndInstitutionTerms: CAUTION_TERMS_2026,
     forbiddenSymbolsRegex: /[①-⑮★☆♥♡※◆◇■□●○▲△▶▷☞☎]/,
-    midClauseEndingRegex: /(?:[가-힣]{1,3}\s+(?:감|함|임|됨|봄|옴|냄|씀)|[가-힣]{2,}(?:음|함|임|감|됨|봄|옴|냄|씀|나감|보임|지님|읽음|여김|익힘|이룸|키움|갖춤|배움)),\s+/,
+    midClauseEndingRegex: /(?:[가-힣]{1,3}\s+(?:감|함|임|됨|봄|옴|냄|씀)|(?!(?:사물함|보관함|우편함|교구함|준비물함|도서함|포함),)[가-힣]*(?:[가-힣]함|[가-힣]됨|나감|보임|지님|읽음|여김|익힘|이룸|갖춤|돋보임|기대됨|뛰어남|우수함|두드러짐|알아냄|나타냄|드러냄|있음|없음|높음|낮음|많음|적음|좋음|깊음|넓음|바름|다름|같음)),\s+/,
     validEndNoDotRegex: new RegExp(`[가-힣](?:${EUMSEUM_ENDINGS.join('|')})$`),
     validEndWithDotRegex: new RegExp(`[가-힣](?:${EUMSEUM_ENDINGS.join('|')})\\.$`),
     pastTenseEndingRegex: /(?:이었음|였음|했음|되었음|보였음|나타냈음)(?:[.,\s]|$)/,
@@ -272,6 +274,16 @@
       masked = masked.split(allowed).join(' ');
     });
     return SUBJECT_BANNED_WORDS.filter((word) => masked.includes(word));
+  }
+
+  /**
+   * 문장 중간 절 종결형+쉼표('~함, ', '~다져 감, ') 정밀 탐지
+   * - 일반 명사('모음,', '자음,', '도움,', '사물함,' 등)는 오탐하지 않음
+   */
+  function findMidClauseEnding(text) {
+    const src = String(text || '').trim();
+    if (!src) return null;
+    return src.match(RECORD_GUARDRAILS_2026.midClauseEndingRegex);
   }
 
   /**
@@ -353,6 +365,7 @@
     getSubjectsForGrade,
     getDomainsForSubjectAndGrade,
     findSubjectBannedWords,
+    findMidClauseEnding,
     getGrowthAlternative,
     getTeacherVerbs,
     polishTeacherNarrative
