@@ -500,11 +500,15 @@
         return false;
       }
 
+      // 메모 입력칸 높이 상한을 제한해 행 전체가 과도하게 세로로 부풀지 않도록 조절
       function autoResizeTa(el) {
         if (!el) return;
-        const minH = state.rowDensity === 'compact' ? 28 : state.rowDensity === 'wide' ? 60 : 38;
+        const minH = state.rowDensity === 'compact' ? 22 : state.rowDensity === 'wide' ? 42 : 26;
+        const maxH = state.rowDensity === 'compact' ? 38 : state.rowDensity === 'wide' ? 88 : 54;
         el.style.height = 'auto';
-        el.style.height = `${Math.max(minH, el.scrollHeight)}px`;
+        const nextH = Math.max(minH, Math.min(maxH, el.scrollHeight));
+        el.style.height = `${nextH}px`;
+        el.style.overflowY = el.scrollHeight > maxH ? 'auto' : 'hidden';
       }
 
       function resizeAllTab1Textareas() {
@@ -810,46 +814,46 @@
         if (isSubject) m.items = items;
         const cd = CREATIVE_DEFAULTS;
 
-        const rowPadCls = state.rowDensity === 'compact' ? 'py-1.5' : state.rowDensity === 'wide' ? 'py-3.5' : 'py-2.5';
+        const rowPadCls = state.rowDensity === 'compact' ? 'py-0.5' : state.rowDensity === 'wide' ? 'py-2' : 'py-1';
 
         let headHtml = `<tr>
-          <th class="px-2 py-2.5 w-9 text-center sticky left-0 z-20 bg-slate-100"><input type="checkbox" id="selectAllTab1Chk" class="accent-indigo-600" /></th>
-          <th class="px-2 py-2.5 w-12 text-right sticky left-9 z-20 bg-slate-100">번호</th>
-          <th class="px-2.5 py-2.5 min-w-[132px] text-left sticky left-[84px] z-20 bg-slate-100 sticky-col-shadow border-r border-slate-200">이름</th>`;
+          <th class="px-1.5 py-1.5 w-8 text-center sticky left-0 z-20 bg-slate-100"><input type="checkbox" id="selectAllTab1Chk" class="accent-indigo-600" /></th>
+          <th class="px-1.5 py-1.5 w-10 text-right sticky left-8 z-20 bg-slate-100">번호</th>
+          <th class="px-2 py-1.5 min-w-[122px] text-left sticky left-[72px] z-20 bg-slate-100 sticky-col-shadow border-r border-slate-200">이름</th>`;
 
         if (isSubject) {
           items.forEach((it) => {
-            headHtml += `<th class="px-3 py-2.5 min-w-[240px] text-left border-r border-slate-200">
+            headHtml += `<th class="px-2 py-1.5 min-w-[215px] text-left border-r border-slate-200">
               <div class="font-extrabold text-slate-800 truncate" title="${escapeHtml(it.name)}">${escapeHtml(it.name)}</div>
-              <div class="text-[10px] font-semibold text-slate-400">${escapeHtml(it.category || '지식·이해')} · 수준 + 자동확장 메모</div>
+              <div class="text-[10px] font-semibold text-slate-400">${escapeHtml(it.category || '지식·이해')} · 수준 + 메모</div>
             </th>`;
           });
-          headHtml += `<th class="px-2.5 py-2.5 min-w-[135px] text-left border-r border-slate-200">개별고정활동</th>`;
+          headHtml += `<th class="px-2 py-1.5 min-w-[120px] text-left border-r border-slate-200">개별고정활동</th>`;
         } else if (m.mode === 'creative_auto_club') {
           headHtml += `
-            <th class="px-3 py-2.5 min-w-[170px] text-left border-r border-slate-200">자율·자치 활동</th>
-            <th class="px-2.5 py-2.5 min-w-[125px] text-left border-r border-slate-200">참여도</th>
-            <th class="px-3 py-2.5 min-w-[200px] text-left border-r border-slate-200">역할·메모</th>
-            <th class="px-3 py-2.5 min-w-[140px] text-left border-r border-slate-200">동아리명</th>`;
+            <th class="px-2 py-1.5 min-w-[155px] text-left border-r border-slate-200">자율·자치 활동</th>
+            <th class="px-2 py-1.5 min-w-[115px] text-left border-r border-slate-200">참여도</th>
+            <th class="px-2 py-1.5 min-w-[180px] text-left border-r border-slate-200">역할·메모</th>
+            <th class="px-2 py-1.5 min-w-[130px] text-left border-r border-slate-200">동아리명</th>`;
         } else if (m.mode === 'creative_career') {
           headHtml += `
-            <th class="px-3 py-2.5 min-w-[165px] text-left border-r border-slate-200">진로 흥미·특기</th>
-            <th class="px-3 py-2.5 min-w-[170px] text-left border-r border-slate-200">진로 활동</th>
-            <th class="px-3 py-2.5 min-w-[200px] text-left border-r border-slate-200">역할·메모</th>`;
+            <th class="px-2 py-1.5 min-w-[150px] text-left border-r border-slate-200">진로 흥미·특기</th>
+            <th class="px-2 py-1.5 min-w-[155px] text-left border-r border-slate-200">진로 활동</th>
+            <th class="px-2 py-1.5 min-w-[180px] text-left border-r border-slate-200">역할·메모</th>`;
         } else {
           headHtml += `
-            <th class="px-3 py-2.5 min-w-[210px] text-left border-r border-slate-200">구체적 행동 사례</th>
-            <th class="px-2.5 py-2.5 min-w-[135px] text-left border-r border-slate-200">성장·변화 유형</th>
-            <th class="px-3 py-2.5 min-w-[190px] text-left border-r border-slate-200">성장·변화 메모</th>`;
+            <th class="px-2 py-1.5 min-w-[190px] text-left border-r border-slate-200">구체적 행동 사례</th>
+            <th class="px-2 py-1.5 min-w-[125px] text-left border-r border-slate-200">성장·변화 유형</th>
+            <th class="px-2 py-1.5 min-w-[175px] text-left border-r border-slate-200">성장·변화 메모</th>`;
         }
 
         if (state.showGeneralMemoCol) {
-          headHtml += `<th class="px-3 py-2.5 min-w-[220px] text-left border-r border-slate-200">
+          headHtml += `<th class="px-2 py-1.5 min-w-[195px] text-left border-r border-slate-200">
             <div class="font-extrabold text-violet-800">종합 관찰 메모</div>
-            <div class="text-[10px] font-semibold text-violet-400">전반적 태도·장문 자유 기록</div>
+            <div class="text-[10px] font-semibold text-violet-400">전반적 태도·장문 기록</div>
           </th>`;
         }
-        headHtml += `<th class="px-2 py-2.5 w-10 text-center">삭제</th></tr>`;
+        headHtml += `<th class="px-1.5 py-1.5 w-9 text-center">삭제</th></tr>`;
         thead.innerHTML = headHtml;
 
         if (!rows.length) {
@@ -867,12 +871,12 @@
           const stickyBg = r._checked ? 'bg-white' : 'bg-slate-50';
 
           let html = `<tr data-row-id="${escapeHtml(r._id)}" class="${rowBg} align-top transition-colors">
-            <td class="px-2 ${rowPadCls} text-center sticky left-0 z-10 ${stickyBg}"><input type="checkbox" class="t1-chk accent-indigo-600 cursor-pointer" ${r._checked ? 'checked' : ''} /></td>
-            <td class="px-2 ${rowPadCls} text-right sticky left-9 z-10 ${stickyBg} font-bold text-slate-500 tabular-nums">${escapeHtml(no)}</td>
-            <td class="px-2 ${rowPadCls} sticky left-[84px] z-10 ${stickyBg} sticky-col-shadow border-r border-slate-200">
+            <td class="px-1.5 ${rowPadCls} text-center sticky left-0 z-10 ${stickyBg}"><input type="checkbox" class="t1-chk accent-indigo-600 cursor-pointer" ${r._checked ? 'checked' : ''} /></td>
+            <td class="px-1.5 ${rowPadCls} text-right sticky left-8 z-10 ${stickyBg} font-bold text-slate-500 tabular-nums">${escapeHtml(no)}</td>
+            <td class="px-1.5 ${rowPadCls} sticky left-[72px] z-10 ${stickyBg} sticky-col-shadow border-r border-slate-200">
               <div class="flex items-center gap-1">
-                <input type="text" data-field="이름" value="${escapeHtml(r['이름'] || '')}" placeholder="이름" class="t1-nav-input w-full min-w-[74px] border border-slate-200 focus:border-indigo-400 rounded-lg px-2 py-1 text-xs font-bold text-slate-800 bg-white/90 focus:outline-none" />
-                <button type="button" data-detail-row-id="${escapeHtml(r._id)}" title="장문 상세 메모장 열기" class="t1-detail-btn shrink-0 px-1.5 py-1 rounded-lg bg-violet-50 hover:bg-violet-100 text-violet-700 border border-violet-200 text-[10px] font-extrabold">⤢</button>
+                <input type="text" data-field="이름" value="${escapeHtml(r['이름'] || '')}" placeholder="이름" class="t1-nav-input w-full min-w-[68px] border border-slate-200 focus:border-indigo-400 rounded-md px-1.5 py-0.5 text-xs font-bold text-slate-800 bg-white/90 focus:outline-none" />
+                <button type="button" data-detail-row-id="${escapeHtml(r._id)}" title="장문 상세 메모장 열기" class="t1-detail-btn shrink-0 px-1 py-0.5 rounded-md bg-violet-50 hover:bg-violet-100 text-violet-700 border border-violet-200 text-[10px] font-extrabold">⤢</button>
               </div>
             </td>`;
 
@@ -882,17 +886,17 @@
               const memoVal = getItemMemo(r, it.name);
               const chipsHtml = LEVEL_CHIPS.map((c) => {
                 const act = curLvl === c.value;
-                return `<button type="button" data-item-name="${escapeHtml(it.name)}" data-lvl="${c.value}" class="t1-lvl-chip px-2 py-0.5 rounded-lg border text-[10px] font-extrabold transition ${act ? c.activeCls : c.idleCls}">${c.label}</button>`;
+                return `<button type="button" data-item-name="${escapeHtml(it.name)}" data-lvl="${c.value}" class="t1-lvl-chip px-1.5 py-0.5 rounded-md border text-[10px] font-extrabold leading-tight transition ${act ? c.activeCls : c.idleCls}">${c.label}</button>`;
               }).join('');
-              html += `<td class="px-2.5 ${rowPadCls} border-r border-slate-200 space-y-1.5">
+              html += `<td class="px-2 ${rowPadCls} border-r border-slate-200 space-y-1">
                 <div class="flex flex-wrap gap-1">${chipsHtml}</div>
-                <textarea data-memo-item="${escapeHtml(it.name)}" rows="1" placeholder="관찰 메모 (Tab 옆칸·Enter 아래칸)..." class="t1-nav-input auto-ta w-full border border-slate-200 focus:border-indigo-400 rounded-lg px-2 py-1 text-xs leading-snug bg-white focus:outline-none">${escapeHtml(memoVal)}</textarea>
+                <textarea data-memo-item="${escapeHtml(it.name)}" rows="1" placeholder="관찰 메모..." class="t1-nav-input auto-ta w-full border border-slate-200 focus:border-indigo-400 rounded-md px-1.5 py-0.5 text-xs leading-tight bg-white focus:outline-none">${escapeHtml(memoVal)}</textarea>
               </td>`;
             });
 
             const fixedAct = String(r['개별고정활동'] || '');
-            html += `<td class="px-2 ${rowPadCls} border-r border-slate-200">
-              <select data-field="개별고정활동" class="t1-nav-input w-full border border-slate-200 rounded-lg px-1.5 py-1 text-xs font-semibold bg-white">
+            html += `<td class="px-1.5 ${rowPadCls} border-r border-slate-200">
+              <select data-field="개별고정활동" class="t1-nav-input w-full border border-slate-200 rounded-md px-1 py-0.5 text-xs font-semibold bg-white">
                 <option value="">(자동 배정)</option>
                 ${actPool.map((a) => `<option value="${escapeHtml(a)}" ${fixedAct === a ? 'selected' : ''}>${escapeHtml(a)}</option>`).join('')}
               </select>
@@ -901,39 +905,39 @@
             const partVal = String(r['자율·자치 참여도'] || cd.autonomyLevels[0] || '적극 참여');
             const clubVal = r['동아리명'] !== undefined ? String(r['동아리명']) : (m.clubName || cd.clubName);
             html += `
-              <td class="px-2 ${rowPadCls} border-r border-slate-200"><input type="text" data-field="자율·자치 활동" value="${escapeHtml(r['자율·자치 활동'] || '')}" placeholder="자율·자치 활동" class="t1-nav-input w-full border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white" /></td>
-              <td class="px-2 ${rowPadCls} border-r border-slate-200">
-                <select data-field="자율·자치 참여도" class="t1-nav-input w-full border border-slate-200 rounded-lg px-1.5 py-1 text-xs font-semibold bg-white">
+              <td class="px-1.5 ${rowPadCls} border-r border-slate-200"><input type="text" data-field="자율·자치 활동" value="${escapeHtml(r['자율·자치 활동'] || '')}" placeholder="자율·자치 활동" class="t1-nav-input w-full border border-slate-200 rounded-md px-1.5 py-0.5 text-xs bg-white" /></td>
+              <td class="px-1.5 ${rowPadCls} border-r border-slate-200">
+                <select data-field="자율·자치 참여도" class="t1-nav-input w-full border border-slate-200 rounded-md px-1 py-0.5 text-xs font-semibold bg-white">
                   ${cd.autonomyLevels.map((lv) => `<option value="${escapeHtml(lv)}" ${partVal === lv ? 'selected' : ''}>${escapeHtml(lv)}</option>`).join('')}
                 </select>
               </td>
-              <td class="px-2 ${rowPadCls} border-r border-slate-200"><textarea data-field="자율·자치 역할·메모" rows="1" placeholder="역할 및 관찰 메모..." class="t1-nav-input auto-ta w-full border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white">${escapeHtml(r['자율·자치 역할·메모'] || '')}</textarea></td>
-              <td class="px-2 ${rowPadCls} border-r border-slate-200"><input type="text" data-field="동아리명" value="${escapeHtml(clubVal)}" class="t1-nav-input w-full border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white" /></td>`;
+              <td class="px-1.5 ${rowPadCls} border-r border-slate-200"><textarea data-field="자율·자치 역할·메모" rows="1" placeholder="역할 및 관찰 메모..." class="t1-nav-input auto-ta w-full border border-slate-200 rounded-md px-1.5 py-0.5 text-xs leading-tight bg-white">${escapeHtml(r['자율·자치 역할·메모'] || '')}</textarea></td>
+              <td class="px-1.5 ${rowPadCls} border-r border-slate-200"><input type="text" data-field="동아리명" value="${escapeHtml(clubVal)}" class="t1-nav-input w-full border border-slate-200 rounded-md px-1.5 py-0.5 text-xs bg-white" /></td>`;
           } else if (m.mode === 'creative_career') {
             html += `
-              <td class="px-2 ${rowPadCls} border-r border-slate-200"><input type="text" data-field="진로 흥미·특기" value="${escapeHtml(r['진로 흥미·특기'] || '')}" placeholder="흥미·특기" class="t1-nav-input w-full border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white" /></td>
-              <td class="px-2 ${rowPadCls} border-r border-slate-200"><input type="text" data-field="진로 활동" value="${escapeHtml(r['진로 활동'] || '')}" placeholder="진로 체험·탐색" class="t1-nav-input w-full border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white" /></td>
-              <td class="px-2 ${rowPadCls} border-r border-slate-200"><textarea data-field="진로 역할·메모" rows="1" placeholder="진로 활동 관찰 메모..." class="t1-nav-input auto-ta w-full border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white">${escapeHtml(r['진로 역할·메모'] || '')}</textarea></td>`;
+              <td class="px-1.5 ${rowPadCls} border-r border-slate-200"><input type="text" data-field="진로 흥미·특기" value="${escapeHtml(r['진로 흥미·특기'] || '')}" placeholder="흥미·특기" class="t1-nav-input w-full border border-slate-200 rounded-md px-1.5 py-0.5 text-xs bg-white" /></td>
+              <td class="px-1.5 ${rowPadCls} border-r border-slate-200"><input type="text" data-field="진로 활동" value="${escapeHtml(r['진로 활동'] || '')}" placeholder="진로 체험·탐색" class="t1-nav-input w-full border border-slate-200 rounded-md px-1.5 py-0.5 text-xs bg-white" /></td>
+              <td class="px-1.5 ${rowPadCls} border-r border-slate-200"><textarea data-field="진로 역할·메모" rows="1" placeholder="진로 활동 관찰 메모..." class="t1-nav-input auto-ta w-full border border-slate-200 rounded-md px-1.5 py-0.5 text-xs leading-tight bg-white">${escapeHtml(r['진로 역할·메모'] || '')}</textarea></td>`;
           } else {
             const gType = String(r['성장·변화 유형'] || cd.growthTypes[0] || '없음');
             html += `
-              <td class="px-2 ${rowPadCls} border-r border-slate-200"><textarea data-field="구체적 행동 사례" rows="1" placeholder="구체적 행동 사례..." class="t1-nav-input auto-ta w-full border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white">${escapeHtml(r['구체적 행동 사례'] || '')}</textarea></td>
-              <td class="px-2 ${rowPadCls} border-r border-slate-200">
-                <select data-field="성장·변화 유형" class="t1-nav-input w-full border border-slate-200 rounded-lg px-1.5 py-1 text-xs font-semibold bg-white">
+              <td class="px-1.5 ${rowPadCls} border-r border-slate-200"><textarea data-field="구체적 행동 사례" rows="1" placeholder="구체적 행동 사례..." class="t1-nav-input auto-ta w-full border border-slate-200 rounded-md px-1.5 py-0.5 text-xs leading-tight bg-white">${escapeHtml(r['구체적 행동 사례'] || '')}</textarea></td>
+              <td class="px-1.5 ${rowPadCls} border-r border-slate-200">
+                <select data-field="성장·변화 유형" class="t1-nav-input w-full border border-slate-200 rounded-md px-1 py-0.5 text-xs font-semibold bg-white">
                   ${cd.growthTypes.map((gt) => `<option value="${escapeHtml(gt)}" ${gType === gt ? 'selected' : ''}>${escapeHtml(gt)}</option>`).join('')}
                 </select>
               </td>
-              <td class="px-2 ${rowPadCls} border-r border-slate-200"><textarea data-field="성장·변화 메모" rows="1" placeholder="성장·변화 메모..." class="t1-nav-input auto-ta w-full border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white">${escapeHtml(r['성장·변화 메모'] || '')}</textarea></td>`;
+              <td class="px-1.5 ${rowPadCls} border-r border-slate-200"><textarea data-field="성장·변화 메모" rows="1" placeholder="성장·변화 메모..." class="t1-nav-input auto-ta w-full border border-slate-200 rounded-md px-1.5 py-0.5 text-xs leading-tight bg-white">${escapeHtml(r['성장·변화 메모'] || '')}</textarea></td>`;
           }
 
           if (state.showGeneralMemoCol) {
-            html += `<td class="px-2.5 ${rowPadCls} border-r border-slate-200">
-              <textarea data-field="종합관찰메모" rows="1" placeholder="종합 관찰 메모..." class="t1-nav-input auto-ta w-full border border-violet-200 focus:border-violet-400 rounded-lg px-2 py-1 text-xs leading-snug bg-white focus:outline-none">${escapeHtml(r['종합관찰메모'] || '')}</textarea>
+            html += `<td class="px-2 ${rowPadCls} border-r border-slate-200">
+              <textarea data-field="종합관찰메모" rows="1" placeholder="종합 관찰 메모..." class="t1-nav-input auto-ta w-full border border-violet-200 focus:border-violet-400 rounded-md px-1.5 py-0.5 text-xs leading-tight bg-white focus:outline-none">${escapeHtml(r['종합관찰메모'] || '')}</textarea>
             </td>`;
           }
 
-          html += `<td class="px-2 ${rowPadCls} text-center">
-            <button type="button" data-del-row-id="${escapeHtml(r._id)}" title="행 삭제" class="t1-del-row-btn text-slate-400 hover:text-rose-600 font-extrabold px-1.5 py-0.5 rounded">×</button>
+          html += `<td class="px-1.5 ${rowPadCls} text-center">
+            <button type="button" data-del-row-id="${escapeHtml(r._id)}" title="행 삭제" class="t1-del-row-btn text-slate-400 hover:text-rose-600 font-extrabold px-1 py-0.5 rounded">×</button>
           </td></tr>`;
           return html;
         }).join('');
