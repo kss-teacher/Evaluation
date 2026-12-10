@@ -562,8 +562,39 @@
       syncState.debounceTimer = null;
     }
     syncState.pendingResave = false;
+
+    updateBadge('connecting', '📂 시트 불러오는 중...');
+    try {
+      const res = await ctx.callGasApi('loadPair', {
+        sheetIdA: Number(options.sheetIdA),
+        sheetIdB: options.sheetIdB ? Number(options.sheetIdB) : null,
+        autoCreateB: options.autoCreateB !== false
+      });
+
+      if (!res || !res.ok) {
+        syncState.lastError = (res && res.error) ? res.error : '시트 불러오기 실패';
+        refreshBadgeFromState();
+        if (ctx.showToast) ctx.showToast(`불러오기 실패: ${syncState.lastError}`, 'error');
+        return { ok: false, error: syncState.lastError };
+      }
+
+      // 불러온 시트 데이터를 현재 워크스페이스 구조로 복원하고 이전 시트 Undo 스택 정리
+      applyLoadedPairToWorkspace(res, ctx);
+      if (global.AppFrame && typeof global.AppFrame.resetBatchUndoState === 'function') {
+        global.AppFrame.resetBatchUndoState();
+      }
+
+      syncState.connected = true;
+      syncState.pairNo = res.pairNo || null;
+      syncState.title = res.title || res.nameA || '';
+      syncState.sheetIdA = res.sheetIdA || Number(options.sheetIdA);
+      syncState.nameA = res.nameA || '';
+      syncState.sheetIdB = res.sheetIdB || null;
+      syncState.nameB = res.nameB || '';
+      syncState.dirty = false;
+      syncState.pendingResave = false;
       syncState.lastError = '';
-      syncState.lastSyncedAt = (ctx.nowKst && ctx.nowKst()) || '';
+      syncState.lastSyncedAt = res.updatedAt || (ctx.nowKst && ctx.nowKst()) || '';
       refreshBadgeFromState();
 
       if (typeof ctx.renderHeaderAndMeta === 'function') ctx.renderHeaderAndMeta();
