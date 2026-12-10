@@ -16,6 +16,7 @@
   const syncState = {
     connected: false,
     spreadsheetName: '',
+    spreadsheetUrl: '',
     activeModel: '',
     modelAutoSync: true,
     nextPairNo: 1,
@@ -34,6 +35,8 @@
     lastError: '',
     debounceTimer: null
   };
+
+  let modalEventsBound = false;
 
   // =========================================================================
   // 1. 상단 동기화 상태 배지(#syncStatusBadge) 실시간 갱신
@@ -123,6 +126,7 @@
       sheetIdB: syncState.sheetIdB,
       nameB: syncState.nameB,
       spreadsheetName: syncState.spreadsheetName,
+      spreadsheetUrl: syncState.spreadsheetUrl,
       lastSyncedAt: syncState.lastSyncedAt
     };
   }
@@ -136,10 +140,35 @@
     syncState.sheetIdB = saved.sheetIdB ? Number(saved.sheetIdB) : null;
     syncState.nameB = String(saved.nameB || '');
     syncState.spreadsheetName = String(saved.spreadsheetName || '');
+    if (saved.spreadsheetUrl) {
+      syncState.spreadsheetUrl = String(saved.spreadsheetUrl).trim();
+    }
     syncState.lastSyncedAt = String(saved.lastSyncedAt || '');
     syncState.dirty = false;
     syncState.lastError = '';
     refreshBadgeFromState();
+  }
+
+  function captureSpreadsheetUrlFromRes(res, ctx) {
+    if (!res || typeof res !== 'object') return;
+    const urlFromRes = String(res.spreadsheetUrl || '').trim() ||
+      (res.spreadsheetId ? `https://docs.google.com/spreadsheets/d/${String(res.spreadsheetId).trim()}/edit` : '');
+    if (!urlFromRes) return;
+    syncState.spreadsheetUrl = urlFromRes;
+    if (ctx && ctx.state && ctx.state.conn) {
+      ctx.state.conn.spreadsheetUrl = urlFromRes;
+    }
+  }
+
+  function resolveSpreadsheetUrl(ctx) {
+    const fromState = String(syncState.spreadsheetUrl || '').trim();
+    if (fromState) return fromState;
+    const fromConn = String((ctx && ctx.state && ctx.state.conn && ctx.state.conn.spreadsheetUrl) || '').trim();
+    if (fromConn) {
+      syncState.spreadsheetUrl = fromConn;
+      return fromConn;
+    }
+    return '';
   }
 
   function detachToLocal(ctx) {
@@ -403,6 +432,7 @@
 
       syncState.connected = true;
       syncState.spreadsheetName = String(res.spreadsheetName || '');
+      captureSpreadsheetUrlFromRes(res, ctx);
       syncState.nextPairNo = Number(res.nextPairNo) || 1;
       syncState.activeModel = String(res.activeModel || '');
       syncState.modelAutoSync = Boolean(res.modelAutoSync);
@@ -432,6 +462,7 @@
       if (res && res.ok) {
         syncState.connected = true;
         syncState.spreadsheetName = String(res.spreadsheetName || syncState.spreadsheetName);
+        captureSpreadsheetUrlFromRes(res, ctx);
         syncState.nextPairNo = Number(res.nextPairNo) || syncState.nextPairNo;
         syncState.lastError = '';
         refreshBadgeFromState();
@@ -617,316 +648,299 @@
   }
 
   // =========================================================================
-  // 5. 디바운스 자동 저장 & 즉시 저장 (In-Flight Queue 충돌 방지)
+  // 7. 구글 스프레드시트 사이트 열기 & 다른 PC 원클릭 연동 공유·복원
   // =========================================================================
-  function scheduleAutoSave(ctx, options = {}) {
-    // 1) 항상 로컬 백업을 우선 보장 (오프라인·새로고침 유실 방지)
-    if (ctx && typeof ctx.saveLocal === 'function') ctx.saveLocal();
-
-    // 시트가 아직 연결되지 않았으면 로컬 전용 유지
-    if (!syncState.sheetIdA || !ctx || !ctx.state.conn.gasUrl) {
-      refreshBadgeFromState();
-      return;
+  function copyTextSafeLocal(text) {
+    if (global.ApiIO && typeof global.ApiIO.copyTextSafe === 'function') {
+      return global.ApiIO.copyTextSafe(text);
     }
-
-    syncState.dirty = true;
-    syncState.lastError = '';
-    refreshBadgeFromState();
-
-    if (syncState.debounceTimer) {
-      clearTimeout(syncState.debounceTimer);
-      syncState.debounceTimer = null;
-    }
-
-    if (options.immediate) {
-      saveNow(ctx, { silent: Boolean(options.silent) });
-      return;
-    }
-
-    syncState.debounceTimer = setTimeout(() => {
-      syncState.debounceTimer = null;
-      saveNow(ctx, { silent: true });
-    }, DEBOUNCE_MS);
-  }
-
-  async function saveNow(ctx, options = {}) {
-    const silent = Boolean(options.silent);
-    if (!ctx || !ctx.state.conn.gasUrl) {
-      if (!silent && ctx && ctx.showToast) {
-        ctx.showToast('GAS URL이 없어 로컬에만 저장되었습니다.', 'warn');
-      }
-      return { ok: false, error: 'GAS 미설정' };
-    }
-    if (!syncState.sheetIdA) {
-      if (!silent && ctx && ctx.showToast) {
-        ctx.showToast('연동된 시트가 없습니다. [📂 시트 불러오기] 또는 [➕ 새 평가 시트]를 먼저 선택해 주세요.', 'warn');
-      }
-      return { ok: false, error: '연동 시트 없음' };
-    }
-
-    // 이미 전송 중이면 예약 플래그만 켜고 종료 (완료 직후 최신 데이터로 1회 추가 저장)
-    if (syncState.saving) {
-      syncState.pendingResave = true;
-      return { ok: true, queued: true };
-    }
-
-    if (syncState.debounceTimer) {
-      clearTimeout(syncState.debounceTimer);
-      syncState.debounceTimer = null;
-    }
-
-    syncState.saving = true;
-    syncState.pendingResave = false;
-    const targetSheetIdA = syncState.sheetIdA;
-    const targetSheetIdB = syncState.sheetIdB;
-    updateBadge('saving');
-
+    const ta = document.createElement('textarea');
+    ta.value = String(text == null ? '' : text);
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
     try {
-      if (typeof ctx.syncTab2RowsFromTab1 === 'function') ctx.syncTab2RowsFromTab1();
-      const ws = ctx.state.ws;
-      const headersA = buildHeadersA(ws.meta);
-      const headersB = buildHeadersB();
-
-      const res = await ctx.callGasApi('savePair', {
-        sheetIdA: targetSheetIdA,
-        sheetIdB: targetSheetIdB,
-        pairNo: syncState.pairNo,
-        title: syncState.title,
-        meta: ws.meta,
-        locked: Boolean(ws.locked),
-        headersA,
-        headersB,
-        tab1Rows: serializeTab1Rows(ws, headersA),
-        tab2Rows: serializeTab2Rows(ws, ctx)
-      });
-
-      // 저장 도중 다른 시트로 전환·생성된 경우 이전 요청 결과가 새 시트 상태를 덮지 않도록 차단
-      if (syncState.sheetIdA !== targetSheetIdA) {
-        return res || { ok: false, stale: true };
-      }
-
-      if (!res || !res.ok) {
-        syncState.lastError = (res && res.error) ? res.error : '구글시트 저장 실패';
-        syncState.dirty = true;
-        if (!silent && ctx.showToast) {
-          ctx.showToast(`시트 저장 실패 (로컬 보관됨): ${syncState.lastError}`, 'error');
-        }
-        return { ok: false, error: syncState.lastError };
-      }
-
-      // 구글시트에서 사용자가 탭 이름을 수동 변경했더라도 최신 이름을 자동 반영
-      syncState.sheetIdA = res.sheetIdA || syncState.sheetIdA;
-      syncState.nameA = res.nameA || syncState.nameA;
-      syncState.sheetIdB = res.sheetIdB || syncState.sheetIdB;
-      syncState.nameB = res.nameB || syncState.nameB;
-      syncState.lastSyncedAt = res.updatedAt || '';
-      syncState.lastError = '';
-      syncState.dirty = false;
-
-      if (typeof ctx.saveLocal === 'function') ctx.saveLocal();
-      if (!silent && ctx.showToast) {
-        ctx.showToast(`☁️ 구글시트 저장 완료 (${syncState.nameA} / ${syncState.nameB})`, 'success');
-      }
-      return res;
-    } catch (err) {
-      syncState.lastError = err && err.message ? err.message : String(err);
-      syncState.dirty = true;
-      if (!silent && ctx.showToast) {
-        ctx.showToast(`네트워크 오류 (로컬 보관됨): ${syncState.lastError}`, 'error');
-      }
-      return { ok: false, error: syncState.lastError };
+      ok = document.execCommand('copy');
+    } catch (_) {
+      ok = false;
     } finally {
-      syncState.saving = false;
-      refreshBadgeFromState();
-
-      // 저장 도중 추가 수정이 들어왔다면 같은 시트일 때만 최신 상태로 1회 이어서 저장
-      if (syncState.pendingResave && syncState.sheetIdA && syncState.sheetIdA === targetSheetIdA) {
-        syncState.pendingResave = false;
-        setTimeout(() => saveNow(ctx, { silent: true }), 300);
-      }
+      ta.remove();
     }
+    return ok;
   }
 
-  function hasUnsavedChanges() {
-    return Boolean(syncState.sheetIdA && (syncState.dirty || syncState.saving));
+  function encodeBase64Url(str) {
+    const bytes = new TextEncoder().encode(String(str == null ? '' : str));
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) {
+      bin += String.fromCharCode(bytes[i]);
+    }
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   }
 
-  // =========================================================================
-  // 6. 구글시트 불러오기 & 단축 생성 모달 UI 컨트롤러 (1-2단계 이관)
-  // =========================================================================
-  function $id(id) {
-    return document.getElementById(id);
+  function decodeBase64Url(b64url) {
+    let b64 = String(b64url || '').trim().replace(/-/g, '+').replace(/_/g, '/');
+    while (b64.length % 4) b64 += '=';
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    return new TextDecoder().decode(bytes);
   }
 
-  function escHtml(s) {
-    return String(s == null ? '' : s)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
-  }
-
-  function resolveCtx(ctxOrGetter) {
-    return typeof ctxOrGetter === 'function' ? ctxOrGetter() : ctxOrGetter;
-  }
-
-  function buildSuggestedPairTitle(ctx) {
-    const m = (ctx && ctx.state && ctx.state.ws && ctx.state.ws.meta) || {};
-    if (m.mode === 'creative_auto_club') return '창체 자율동아리';
-    if (m.mode === 'creative_career') return '창체 진로';
-    if (m.mode === 'behavior') return '행동특성 종합의견';
-    const subj = m.subject || '교과';
-    const firstItem = (m.items && m.items[0] && m.items[0].name) ? m.items[0].name.slice(0, 10) : '수행평가';
-    return `${subj} ${firstItem}`.trim();
-  }
-
-  function updateCreatePairPreview(ctx) {
-    const nextNo = syncState.nextPairNo || 1;
-    const inp = $id('newPairTitleInput');
-    const title = (inp && inp.value.trim()) || buildSuggestedPairTitle(ctx);
-    const prevA = $id('createPairPreviewA');
-    const prevB = $id('createPairPreviewB');
-    if (prevA) prevA.textContent = `${nextNo}-A. ${title}`;
-    if (prevB) prevB.textContent = `${nextNo}-B. ${title}`;
-  }
-
-  async function openCreatePairModal(ctx) {
-    if (!ctx || !ctx.state || !ctx.state.conn || !ctx.state.conn.gasUrl) {
-      if (ctx && ctx.showToast) ctx.showToast('먼저 [🔑 GAS·AI 설정]에서 GAS URL을 입력해 주세요.', 'warn');
+  function openGoogleSheetSite(ctx) {
+    const rawUrl = resolveSpreadsheetUrl(ctx);
+    if (!rawUrl) {
       const connBtn = $id('openConnModalBtn');
       if (connBtn) connBtn.click();
-      return;
+      setTimeout(() => {
+        const inp = $id('connSpreadsheetUrlInput');
+        if (inp) {
+          inp.focus();
+          inp.select();
+        }
+      }, 30);
+      if (ctx && ctx.showToast) {
+        ctx.showToast('📊 구글 스프레드시트 주소를 한 번 입력해 저장하시면 바로 새 탭으로 열립니다.', 'info');
+      }
+      return false;
     }
-    const titleInp = $id('newPairTitleInput');
-    const seedChk = $id('seedCurrentRowsChk');
-    const modal = $id('createPairModal');
-    if (titleInp) titleInp.value = buildSuggestedPairTitle(ctx);
-    if (seedChk) seedChk.checked = false;
-    updateCreatePairPreview(ctx);
-    if (modal) modal.classList.remove('hidden');
 
-    // 최신 다음 순번(nextPairNo)을 GAS에서 조용히 동기화
-    const pingRes = await ping(ctx, { silent: true });
-    if (pingRes && pingRes.ok) updateCreatePairPreview(ctx);
-  }
-
-  function updateCurrentLinkBanner() {
-    const bar = $id('currentLinkInfoBar');
-    const txt = $id('currentLinkInfoText');
-    if (!bar || !txt) return;
+    let targetUrl = rawUrl;
     if (syncState.sheetIdA) {
-      bar.classList.remove('hidden');
-      txt.textContent = `A형(입력): [${syncState.nameA}]  ↔  B형(결과): [${syncState.nameB || '자동 생성'}]${syncState.lastSyncedAt ? ` · 마지막 저장: ${syncState.lastSyncedAt}` : ''}`;
-    } else {
-      bar.classList.add('hidden');
+      const baseWithoutHash = rawUrl.split('#')[0];
+      targetUrl = `${baseWithoutHash}#gid=${syncState.sheetIdA}`;
     }
+
+    const opened = global.open(targetUrl, '_blank', 'noopener,noreferrer');
+    if (!opened && ctx && ctx.showToast) {
+      ctx.showToast('팝업이 차단되었습니다. 브라우저 주소창 우측에서 팝업을 허용해 주세요.', 'warn');
+      return false;
+    }
+    return true;
   }
 
-  async function fetchAndRenderSheetList(ctx) {
-    const statusEl = $id('loadSheetStatusMsg');
-    const pairsEl = $id('matchedPairsList');
-    const schemaEl = $id('allSheetsSchemaList');
-    const selA = $id('manualSelectA');
-    const selB = $id('manualSelectB');
-    const hintEl = $id('spreadsheetNameHint');
+  function buildCrossPcPayload(ctx) {
+    const conn = (ctx && ctx.state && ctx.state.conn) || {};
+    const gasUrl = String(conn.gasUrl || '').trim();
+    if (!gasUrl) return null;
 
-    updateCurrentLinkBanner();
-    if (statusEl) {
-      statusEl.classList.remove('hidden');
-      statusEl.textContent = '☁️ 구글시트 목록과 양식을 분석하고 있습니다...';
-    }
-    if (pairsEl) pairsEl.innerHTML = '';
-    if (schemaEl) schemaEl.innerHTML = '';
+    // 개인 Gemini API Key는 보안상 제외하고 GAS·토큰·시트 정보만 안전하게 직렬화
+    return {
+      v: 1,
+      gasUrl,
+      token: String(conn.token || '').trim(),
+      spreadsheetUrl: resolveSpreadsheetUrl(ctx),
+      sheetIdA: syncState.sheetIdA || null,
+      sheetIdB: syncState.sheetIdB || null,
+      pairNo: syncState.pairNo || null,
+      title: syncState.title || ''
+    };
+  }
 
-    const res = await listSheets(ctx);
-    if (!res || !res.ok) {
-      if (statusEl) statusEl.textContent = `⚠️ 목록 조회 실패: ${(res && res.error) || 'GAS 설정을 확인해 주세요.'}`;
-      return;
-    }
-
-    if (statusEl) statusEl.classList.add('hidden');
-    if (hintEl) {
-      hintEl.textContent = res.spreadsheetName ? `파일: ${res.spreadsheetName} (다음 순번: ${res.nextPairNo}번)` : '';
-    }
-
-    const pairs = Array.isArray(res.pairs) ? res.pairs : [];
-    const sheets = Array.isArray(res.sheets) ? res.sheets : [];
-    const linkedIdA = syncState.sheetIdA;
-
-    // 1) 자동 매칭된 페어 목록
-    if (pairsEl) {
-      if (!pairs.length) {
-        pairsEl.innerHTML = '<div class="p-3 rounded-xl bg-slate-50 border border-dashed border-slate-300 text-slate-500">자동 매칭된 평가 페어가 아직 없습니다. 아래 [2. 자유 시트 연결] 또는 [➕ 새 평가 시트]를 이용해 보세요.</div>';
-      } else {
-        pairsEl.innerHTML = pairs.map((p) => {
-          const isCurrent = linkedIdA && Number(p.sheetIdA) === Number(linkedIdA);
-          const pairTag = p.pairNo ? `<span class="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 font-extrabold">${p.pairNo}번</span>` : '';
-          const curTag = isCurrent ? '<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-extrabold">연동 중</span>' : '';
-          return `<div class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl border ${isCurrent ? 'border-emerald-300 bg-emerald-50/40' : 'border-slate-200 bg-white'}">
-            <div class="space-y-0.5 min-w-0">
-              <div class="flex flex-wrap items-center gap-1.5 font-extrabold text-slate-900">
-                ${pairTag}<span>${escHtml(p.title || p.nameA || '평가')}</span>${curTag}
-              </div>
-              <div class="text-[11px] text-slate-500 truncate">
-                A: ${escHtml(p.nameA || '없음')} · B: ${escHtml(p.nameB || '자동 생성')} · 학생 ${p.rowCount || 0}명${p.updatedAt ? ` · ${escHtml(p.updatedAt)}` : ''}
-              </div>
-            </div>
-            <button type="button" data-sheet-a="${p.sheetIdA || ''}" data-sheet-b="${p.sheetIdB || ''}" ${!p.sheetIdA ? 'disabled' : ''} class="btn-load-pair shrink-0 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white font-extrabold">📂 불러오기</button>
-          </div>`;
-        }).join('');
+  function copyCrossPcShare(ctx, mode = 'link') {
+    const payload = buildCrossPcPayload(ctx);
+    if (!payload) {
+      if (ctx && ctx.showToast) {
+        ctx.showToast('먼저 [🔑 GAS·AI]에서 GAS 웹앱 URL을 입력해 주세요.', 'warn');
       }
+      return false;
     }
 
-    // 2) 자유 매칭 드롭다운 (양식이 맞는 A형/B형만 필터링)
-    const aSheets = sheets.filter((s) => s.kind === 'A');
-    const bSheets = sheets.filter((s) => s.kind === 'B');
-    if (selA) {
-      selA.innerHTML = aSheets.length
-        ? aSheets.map((s) => `<option value="${s.sheetId}">${escHtml(s.name)} (${s.rowCount}명 · ${escHtml(s.inferredMode)})</option>`).join('')
-        : '<option value="">양식에 맞는 A형(입력 표) 시트가 없습니다</option>';
-    }
-    if (selB) {
-      selB.innerHTML = '<option value="">자동 생성 (짝 결과 시트 새로 만들기)</option>' +
-        bSheets.map((s) => `<option value="${s.sheetId}">${escHtml(s.name)} (${s.rowCount}명)</option>`).join('');
+    const encoded = encodeBase64Url(JSON.stringify(payload));
+    if (mode === 'code') {
+      const code = `ELEM-SYNC:${encoded}`;
+      copyTextSafeLocal(code);
+      if (ctx && ctx.showToast) {
+        ctx.showToast('📋 다른 PC용 연동 코드(ELEM-SYNC:...)를 클립보드에 복사했습니다.', 'success');
+      }
+      return true;
     }
 
-    // 3) 전체 탭 양식 판별 목록
-    if (schemaEl) {
-      schemaEl.innerHTML = sheets.length
-        ? sheets.map((s) => {
-            const badgeCls = s.kind === 'A' ? 'bg-indigo-100 text-indigo-800'
-              : s.kind === 'B' ? 'bg-emerald-100 text-emerald-800'
-              : 'bg-slate-100 text-slate-500';
-            return `<div class="flex items-center justify-between gap-2 px-3 py-2">
-              <div class="truncate">
-                <span class="font-bold text-slate-800">${escHtml(s.name)}</span>
-                <span class="text-[10px] text-slate-400 ml-1.5">${s.rowCount}행</span>
-              </div>
-              <span class="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-extrabold ${badgeCls}">${escHtml(s.kindLabel)}</span>
-            </div>`;
-          }).join('')
-        : '<div class="p-3 text-slate-500">표시할 시트가 없습니다.</div>';
+    const baseHref = String(global.location.href || '').split('#')[0];
+    const shareUrl = `${baseHref}#sync=${encoded}`;
+    copyTextSafeLocal(shareUrl);
+    if (ctx && ctx.showToast) {
+      const sheetHint = payload.sheetIdA ? ` (현재 시트 '${syncState.nameA || payload.title}' 포함)` : '';
+      ctx.showToast(`🔗 다른 PC 원클릭 접속 링크를 복사했습니다${sheetHint}. 다른 컴퓨터 브라우저에 붙여넣어 열어 주세요.`, 'success');
+    }
+    return true;
+  }
+
+  function parseCrossPcSyncInput(rawInput) {
+    let raw = String(rawInput || '').trim();
+    if (!raw) return null;
+
+    let tokenPart = '';
+    const hashMatch = raw.match(/[#?&]sync=([A-Za-z0-9\-_]+)/);
+    if (hashMatch) {
+      tokenPart = hashMatch[1];
+    } else if (raw.startsWith('ELEM-SYNC:')) {
+      tokenPart = raw.slice('ELEM-SYNC:'.length).trim();
+    } else if (/^[A-Za-z0-9\-_]{20,}$/.test(raw)) {
+      tokenPart = raw;
+    }
+
+    if (!tokenPart) return null;
+    try {
+      const jsonStr = decodeBase64Url(tokenPart);
+      const parsed = JSON.parse(jsonStr);
+      if (!parsed || typeof parsed !== 'object' || !parsed.gasUrl) return null;
+      return parsed;
+    } catch (_) {
+      return null;
     }
   }
 
-  function openLoadSheetModal(ctx) {
-    if (!ctx || !ctx.state || !ctx.state.conn || !ctx.state.conn.gasUrl) {
-      if (ctx && ctx.showToast) ctx.showToast('먼저 [🔑 GAS·AI 설정]에서 GAS URL을 입력해 주세요.', 'warn');
-      const connBtn = $id('openConnModalBtn');
-      if (connBtn) connBtn.click();
-      return;
+  async function applyCrossPcSyncInput(ctx, rawInput, options = {}) {
+    if (!ctx || !ctx.state || !ctx.state.conn) return false;
+    const silentInvalid = Boolean(options.silentInvalid);
+    const parsed = parseCrossPcSyncInput(rawInput);
+
+    if (!parsed) {
+      if (!silentInvalid && ctx.showToast) {
+        ctx.showToast('올바른 연동 코드(ELEM-SYNC:...) 또는 접속 링크가 아닙니다.', 'error');
+      }
+      return false;
     }
-    const modal = $id('loadSheetModal');
-    if (modal) modal.classList.remove('hidden');
-    fetchAndRenderSheetList(ctx);
+
+    ctx.state.conn.gasUrl = String(parsed.gasUrl || '').trim();
+    ctx.state.conn.token = String(parsed.token || '').trim();
+    if (parsed.spreadsheetUrl) {
+      const cleanUrl = String(parsed.spreadsheetUrl).trim();
+      ctx.state.conn.spreadsheetUrl = cleanUrl;
+      syncState.spreadsheetUrl = cleanUrl;
+    }
+
+    if ($id('connGasUrlInput')) $id('connGasUrlInput').value = ctx.state.conn.gasUrl;
+    if ($id('connTokenInput')) $id('connTokenInput').value = ctx.state.conn.token;
+    if ($id('connSpreadsheetUrlInput')) $id('connSpreadsheetUrlInput').value = syncState.spreadsheetUrl || '';
+
+    if (typeof ctx.saveLocal === 'function') ctx.saveLocal();
+
+    // 모달 열려 있으면 닫기
+    if ($id('connModal')) $id('connModal').classList.add('hidden');
+    if ($id('loadSheetModal')) $id('loadSheetModal').classList.add('hidden');
+
+    if (parsed.sheetIdA) {
+      const res = await loadPair(ctx, {
+        sheetIdA: Number(parsed.sheetIdA),
+        sheetIdB: parsed.sheetIdB ? Number(parsed.sheetIdB) : null,
+        autoCreateB: true
+      });
+      return Boolean(res && res.ok);
+    }
+
+    const pingRes = await ping(ctx, { silent: false });
+    if (pingRes && pingRes.ok && ctx.showToast) {
+      ctx.showToast('☁️ 다른 PC 시트 연동을 불러왔습니다. [📂 시트 불러오기]에서 시트를 선택해 주세요.', 'success');
+    }
+    return Boolean(pingRes && pingRes.ok);
+  }
+
+  function checkAndApplyUrlSyncHash(ctxOrGetter) {
+    const hash = String(global.location.hash || '');
+    const search = String(global.location.search || '');
+    const combined = `${hash}&${search}`;
+    if (!/[#?&]sync=([A-Za-z0-9\-_]+)/.test(combined)) return;
+
+    const ctx = resolveCtx(ctxOrGetter);
+    if (!ctx) return;
+
+    // 주소창의 #sync=... 해시를 먼저 깔끔하게 정리하여 추후 새로고침 시 중복 덮어쓰기 방지
+    try {
+      if (global.history && typeof global.history.replaceState === 'function' && hash.includes('sync=')) {
+        const cleanUrl = global.location.href.split('#')[0];
+        global.history.replaceState(null, '', cleanUrl);
+      }
+    } catch (_) {}
+
+    applyCrossPcSyncInput(ctx, combined, { silentInvalid: true });
   }
 
   function bindModalEvents(ctxOrGetter) {
+    if (modalEventsBound) return;
+    modalEventsBound = true;
+
     const on = (id, ev, fn) => {
       const el = $id(id);
       if (el) el.addEventListener(ev, fn);
     };
+
+    // 구글 스프레드시트 사이트 바로 열기 (헤더 & 불러오기 모달)
+    on('openGoogleSheetSiteBtn', 'click', () => openGoogleSheetSite(resolveCtx(ctxOrGetter)));
+    on('modalOpenGoogleSheetBtn', 'click', () => openGoogleSheetSite(resolveCtx(ctxOrGetter)));
+
+    // GAS·AI 모달 열기/저장 시 구글 스프레드시트 주소 입력칸 동기화
+    on('openConnModalBtn', 'click', () => {
+      const ctx = resolveCtx(ctxOrGetter);
+      const inp = $id('connSpreadsheetUrlInput');
+      if (inp) inp.value = resolveSpreadsheetUrl(ctx);
+      if ($id('importSyncCodeWrap')) $id('importSyncCodeWrap').classList.add('hidden');
+    });
+
+    const persistSpreadsheetUrlFromModal = () => {
+      const ctx = resolveCtx(ctxOrGetter);
+      const inp = $id('connSpreadsheetUrlInput');
+      if (!ctx || !inp) return;
+      const val = inp.value.trim();
+      syncState.spreadsheetUrl = val;
+      if (ctx.state && ctx.state.conn) {
+        ctx.state.conn.spreadsheetUrl = val;
+      }
+      if (typeof ctx.saveLocal === 'function') ctx.saveLocal();
+    };
+    on('saveConnBtn', 'click', persistSpreadsheetUrlFromModal);
+    on('testConnBtn', 'click', persistSpreadsheetUrlFromModal);
+
+    // 다른 PC 원클릭 접속 링크 · 연동 코드 복사/불러오기 (GAS·AI 모달 + 시트 불러오기 모달)
+    on('copyCrossPcLinkBtn', 'click', () => copyCrossPcShare(resolveCtx(ctxOrGetter), 'link'));
+    on('copySyncCodeBtn', 'click', () => copyCrossPcShare(resolveCtx(ctxOrGetter), 'code'));
+    on('toggleImportSyncCodeBtn', 'click', () => {
+      const wrap = $id('importSyncCodeWrap');
+      if (!wrap) return;
+      wrap.classList.toggle('hidden');
+      if (!wrap.classList.contains('hidden') && $id('importSyncCodeInput')) {
+        $id('importSyncCodeInput').value = '';
+        $id('importSyncCodeInput').focus();
+      }
+    });
+    on('applyImportSyncCodeBtn', 'click', () => {
+      const inp = $id('importSyncCodeInput');
+      applyCrossPcSyncInput(resolveCtx(ctxOrGetter), inp ? inp.value : '');
+    });
+    on('importSyncCodeInput', 'keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        applyCrossPcSyncInput(resolveCtx(ctxOrGetter), e.target.value);
+      }
+    });
+
+    on('modalCopyCrossPcLinkBtn', 'click', () => copyCrossPcShare(resolveCtx(ctxOrGetter), 'link'));
+    on('modalCopySyncCodeBtn', 'click', () => copyCrossPcShare(resolveCtx(ctxOrGetter), 'code'));
+    on('modalToggleSyncCodeBtn', 'click', () => {
+      const wrap = $id('modalImportSyncCodeWrap');
+      if (!wrap) return;
+      wrap.classList.toggle('hidden');
+      if (!wrap.classList.contains('hidden') && $id('modalImportSyncCodeInput')) {
+        $id('modalImportSyncCodeInput').value = '';
+        $id('modalImportSyncCodeInput').focus();
+      }
+    });
+    on('modalApplySyncCodeBtn', 'click', () => {
+      const inp = $id('modalImportSyncCodeInput');
+      applyCrossPcSyncInput(resolveCtx(ctxOrGetter), inp ? inp.value : '');
+    });
+    on('modalImportSyncCodeInput', 'keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        applyCrossPcSyncInput(resolveCtx(ctxOrGetter), e.target.value);
+      }
+    });
 
     on('openLoadSheetModalBtn', 'click', () => openLoadSheetModal(resolveCtx(ctxOrGetter)));
     on('closeLoadSheetModalBtn', 'click', () => {
@@ -990,6 +1004,9 @@
       }
     });
     on('saveSheetNowBtn', 'click', () => saveNow(resolveCtx(ctxOrGetter), { silent: false }));
+
+    // 페이지 접속 시 #sync=... 해시가 포함되어 있으면 자동으로 다른 PC 시트 연동 복원
+    setTimeout(() => checkAndApplyUrlSyncHash(ctxOrGetter), 60);
   }
 
   global.SheetsSync = {
@@ -999,6 +1016,9 @@
     restoreLinkState,
     detachToLocal,
     refreshBadgeFromState,
+    openGoogleSheetSite,
+    copyCrossPcShare,
+    applyCrossPcSyncInput,
     buildHeadersA,
     buildHeadersB,
     ping,
