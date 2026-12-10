@@ -58,6 +58,8 @@
     guard: 270
   });
   const tab2ExpandedCells = {};
+  let tab2IssueJumpCursor = -1;
+  let tab2JumpFlashTimer = null;
 
   const $ = (id) => document.getElementById(id);
 
@@ -850,6 +852,130 @@
     }
   }
 
+  /**
+   * 탭 2에서 실제 평가문이 작성되어 있고 6중 검증 결과 '위반' 또는 '보완'인 행 목록 추출
+   */
+  function getTab2IssueRows(rows) {
+    return (rows || []).filter((r2) => {
+      const disp = String(r2['최종 출력본(교사 수정)'] || r2['AI 중간 결과값'] || '').trim();
+      const st = r2._guardDetail && r2._guardDetail.status;
+      return Boolean(disp) && (st === 'fail' || st === 'warn');
+    });
+  }
+
+  /**
+   * 탭 2 상단 검증 상태 요약 배지 및 빠른 점프 버튼 갱신 (행 숨김 없음)
+   */
+  function renderTab2GuardSummaryBar(rows) {
+    const badgesEl = $('tab2GuardSummaryBadges');
+    const jumpBtn = $('jumpNextIssueBtn');
+    const list = Array.isArray(rows) ? rows : [];
+
+    let passCount = 0;
+    let warnCount = 0;
+    let failCount = 0;
+    let waitCount = 0;
+
+    list.forEach((r2) => {
+      const disp = String(r2['최종 출력본(교사 수정)'] || r2['AI 중간 결과값'] || '').trim();
+      if (!disp || !r2._guardDetail) {
+        waitCount++;
+        return;
+      }
+      if (r2._guardDetail.status === 'pass') passCount++;
+      else if (r2._guardDetail.status === 'warn') warnCount++;
+      else failCount++;
+    });
+
+    const issueCount = warnCount + failCount;
+    if (tab2IssueJumpCursor >= issueCount) {
+      tab2IssueJumpCursor = -1;
+    }
+
+    if (badgesEl) {
+      if (!list.length) {
+        badgesEl.innerHTML = '<span class="text-slate-500">표시할 학생이 없습니다</span>';
+      } else {
+        const failBadgeCls = failCount > 0
+          ? 'bg-rose-100 text-rose-800 border-rose-200'
+          : 'bg-slate-100 text-slate-400 border-slate-200';
+        const warnBadgeCls = warnCount > 0
+          ? 'bg-amber-100 text-amber-800 border-amber-200'
+          : 'bg-slate-100 text-slate-400 border-slate-200';
+
+        badgesEl.innerHTML = `
+          <span class="px-2 py-0.5 rounded-full bg-white border border-slate-200 text-slate-700">전체 ${list.length}명</span>
+          <span class="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800">✅ 통과 ${passCount}</span>
+          <span class="px-2 py-0.5 rounded-full border ${warnBadgeCls}">⚠️ 보완 ${warnCount}</span>
+          <span class="px-2 py-0.5 rounded-full border ${failBadgeCls}">❌ 위반 ${failCount}</span>
+          ${waitCount > 0 ? `<span class="px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-slate-500">⏳ 대기 ${waitCount}</span>` : ''}
+        `;
+      }
+    }
+
+    if (jumpBtn) {
+      jumpBtn.disabled = issueCount === 0;
+      if (issueCount === 0) {
+        jumpBtn.textContent = list.length > 0 && waitCount === 0
+          ? '✅ 모든 학생 통과'
+          : '⚠️ 보완·위반 없음';
+      } else {
+        jumpBtn.textContent = `⚠️ 다음 보완·위반으로 이동 (${issueCount}명)`;
+      }
+    }
+  }
+
+  /**
+   * 탭 2에서 행을 숨기지 않고 다음 보완·위반 학생 행으로 부드럽게 중앙 스크롤 점프
+   */
+  function jumpToNextTab2Issue() {
+    const issueRows = getTab2IssueRows(state.ws.tab2Rows || []);
+    if (!issueRows.length) {
+      showToast('✅ 이동할 보완·위반 학생이 없습니다.', 'success');
+      return;
+    }
+
+    tab2IssueJumpCursor = (tab2IssueJumpCursor + 1) % issueRows.length;
+    const targetRowData = issueRows[tab2IssueJumpCursor];
+    const tbody = $('tab2Tbody');
+    const scrollBox = $('tab2ScrollBox');
+    if (!tbody || !targetRowData) return;
+
+    // CSS 속성 이스케이프 문제를 피하기 위해 dataset 비교로 행 탐색
+    const tr = Array.from(tbody.querySelectorAll('tr[data-t2-row-id]')).find(
+      (el) => el.dataset.t2RowId === targetRowData._id
+    );
+    if (!tr) return;
+
+    if (scrollBox) {
+      const thead = scrollBox.querySelector('thead');
+      const theadHeight = thead ? thead.offsetHeight : 0;
+      const visibleHeight = Math.max(80, scrollBox.clientHeight - theadHeight);
+      const desiredTop = tr.offsetTop - theadHeight - (visibleHeight - tr.offsetHeight) / 2;
+      scrollBox.scrollTo({
+        top: Math.max(0, desiredTop),
+        behavior: 'smooth'
+      });
+    } else {
+      tr.scrollIntoView({ block: 'center', inline: 'nearest' });
+    }
+
+    // 이동 대상 행 1.4초 하이라이트 강조
+    tbody.querySelectorAll('tr.tab2-jump-flash').forEach((el) => el.classList.remove('tab2-jump-flash'));
+    void tr.offsetWidth;
+    tr.classList.add('tab2-jump-flash');
+    if (tab2JumpFlashTimer) clearTimeout(tab2JumpFlashTimer);
+    tab2JumpFlashTimer = setTimeout(() => {
+      tr.classList.remove('tab2-jump-flash');
+      tab2JumpFlashTimer = null;
+    }, 1400);
+
+    const jumpBtn = $('jumpNextIssueBtn');
+    if (jumpBtn) {
+      jumpBtn.textContent = `⚠️ 다음 보완·위반 (${tab2IssueJumpCursor + 1}/${issueRows.length} · ${targetRowData['번호']}번 ${targetRowData['이름'] || ''})`;
+    }
+  }
+
   function renderTab2() {
     const tbody = $('tab2Tbody');
     if (!tbody) return;
@@ -861,6 +987,7 @@
 
     if (!rows.length) {
       tbody.innerHTML = `<tr><td colspan="7" class="px-4 py-8 text-center text-slate-400 font-semibold">표시할 학생 데이터가 없습니다. 탭 1에서 학생을 먼저 추가해 주세요.</td></tr>`;
+      renderTab2GuardSummaryBar([]);
       return;
     }
 
@@ -943,6 +1070,8 @@
         </td>
       </tr>`;
     }).join('');
+
+    renderTab2GuardSummaryBar(rows);
   }
 
   function switchView(tabName) {
@@ -1244,6 +1373,7 @@
 
     on('copyNeisAllBtn', 'click', copyNeisAll);
     on('exportExcelBtn', 'click', exportExcel);
+    on('jumpNextIssueBtn', 'click', jumpToNextTab2Issue);
 
     on('selectAllTab2Chk', 'change', (e) => {
       const checked = e.target.checked;
@@ -1414,6 +1544,19 @@
       saveLocal();
       if (global.SheetsSync) {
         await global.SheetsSync.ping(getSyncContext(), { silent: false });
+      }
+    });
+
+    // 미저장 구글시트 변경분 또는 AI 생성 진행 중 브라우저 닫기·새로고침 보호
+    global.addEventListener('beforeunload', (e) => {
+      const hasUnsaved = Boolean(
+        global.SheetsSync &&
+        typeof global.SheetsSync.hasUnsavedChanges === 'function' &&
+        global.SheetsSync.hasUnsavedChanges()
+      );
+      if (hasUnsaved || state.isGeneratingAi) {
+        e.preventDefault();
+        e.returnValue = '';
       }
     });
   }
