@@ -451,13 +451,28 @@
       return { ok: false, error: 'GAS URL 미설정' };
     }
 
+    // 이전 연동 시트에 미저장 변경분이 있으면 새 시트 생성 전 안전 저장(Flush)
+    if (syncState.sheetIdA && syncState.dirty && !options.skipFlushPrev) {
+      await saveNow(ctx, { silent: true });
+    }
+
+    // 직전 시트의 자동 저장 디바운스·예약 저장이 새 시트로 넘어와 덮어쓰지 않도록 즉시 차단
+    if (syncState.debounceTimer) {
+      clearTimeout(syncState.debounceTimer);
+      syncState.debounceTimer = null;
+    }
+    syncState.pendingResave = false;
+
     const title = String(options.title || '').trim();
     const seedCurrentRows = options.seedCurrentRows !== false;
+    const silent = Boolean(options.silent);
     const ws = ctx.state.ws;
     const headersA = buildHeadersA(ws.meta);
     const headersB = buildHeadersB();
 
-    if (typeof ctx.syncTab2RowsFromTab1 === 'function') ctx.syncTab2RowsFromTab1();
+    if (seedCurrentRows && typeof ctx.syncTab2RowsFromTab1 === 'function') {
+      ctx.syncTab2RowsFromTab1();
+    }
 
     updateBadge('saving', '☁️ 새 시트 생성 중...');
     try {
@@ -474,8 +489,22 @@
       if (!res || !res.ok) {
         syncState.lastError = (res && res.error) ? res.error : '시트 생성 실패';
         refreshBadgeFromState();
-        if (ctx.showToast) ctx.showToast(`시트 생성 실패: ${syncState.lastError}`, 'error');
+        if (!silent && ctx.showToast) ctx.showToast(`시트 생성 실패: ${syncState.lastError}`, 'error');
         return { ok: false, error: syncState.lastError };
+      }
+
+      // 빈 시트 생성 시 브라우저 메모리도 함께 비워 자동 저장으로 이전 데이터가 덮어써지는 현상 방지
+      if (!seedCurrentRows) {
+        ws.tab1Rows = [];
+        ws.tab2Rows = [];
+        ws.locked = false;
+        ctx.state.inlineEditId = null;
+        if (ctx.state.pendingRepairDiffs) ctx.state.pendingRepairDiffs = {};
+        if (ctx.state.repairUndoMap) ctx.state.repairUndoMap = {};
+      }
+
+      if (typeof ctx.state.workspaceEpoch === 'number') {
+        ctx.state.workspaceEpoch += 1;
       }
 
       syncState.connected = true;
@@ -487,19 +516,27 @@
       syncState.nameB = res.nameB;
       syncState.nextPairNo = Number(res.nextPairNo) || (syncState.nextPairNo + 1);
       syncState.dirty = false;
+      syncState.pendingResave = false;
       syncState.lastSyncedAt = res.updatedAt || '';
       syncState.lastError = '';
       refreshBadgeFromState();
 
+      if (!seedCurrentRows) {
+        if (typeof ctx.renderHeaderAndMeta === 'function') ctx.renderHeaderAndMeta();
+        if (typeof ctx.renderTab1 === 'function') ctx.renderTab1();
+        if (typeof ctx.revalidateAllTab2Rows === 'function') ctx.revalidateAllTab2Rows(true);
+        if (ctx.state.activeTab === 'tab2' && typeof ctx.renderTab2 === 'function') ctx.renderTab2();
+      }
+
       if (typeof ctx.saveLocal === 'function') ctx.saveLocal();
-      if (ctx.showToast) {
+      if (!silent && ctx.showToast) {
         ctx.showToast(`☁️ 새 시트 생성 및 연동 완료: [${res.nameA}] / [${res.nameB}]`, 'success');
       }
       return res;
     } catch (err) {
       syncState.lastError = err && err.message ? err.message : String(err);
       refreshBadgeFromState();
-      if (ctx.showToast) ctx.showToast(`시트 생성 오류: ${syncState.lastError}`, 'error');
+      if (!silent && ctx.showToast) ctx.showToast(`시트 생성 오류: ${syncState.lastError}`, 'error');
       return { ok: false, error: syncState.lastError };
     }
   }
@@ -524,33 +561,7 @@
       clearTimeout(syncState.debounceTimer);
       syncState.debounceTimer = null;
     }
-
-    updateBadge('connecting', '☁️ 시트 불러오는 중...');
-    try {
-      const res = await ctx.callGasApi('loadPair', {
-        sheetIdA: Number(options.sheetIdA),
-        sheetIdB: options.sheetIdB ? Number(options.sheetIdB) : null,
-        autoCreateB: options.autoCreateB !== false
-      });
-
-      if (!res || !res.ok) {
-        syncState.lastError = (res && res.error) ? res.error : '시트 불러오기 실패';
-        refreshBadgeFromState();
-        if (ctx.showToast) ctx.showToast(`불러오기 실패: ${syncState.lastError}`, 'error');
-        return { ok: false, error: syncState.lastError };
-      }
-
-      applyLoadedPairToWorkspace(res, ctx);
-
-      syncState.connected = true;
-      syncState.pairNo = res.pairNo || null;
-      syncState.title = res.title || res.nameA;
-      syncState.sheetIdA = res.sheetIdA;
-      syncState.nameA = res.nameA;
-      syncState.sheetIdB = res.sheetIdB;
-      syncState.nameB = res.nameB;
-      syncState.dirty = false;
-      syncState.pendingResave = false;
+    syncState.pendingResave = false;
       syncState.lastError = '';
       syncState.lastSyncedAt = (ctx.nowKst && ctx.nowKst()) || '';
       refreshBadgeFromState();
@@ -635,6 +646,8 @@
 
     syncState.saving = true;
     syncState.pendingResave = false;
+    const targetSheetIdA = syncState.sheetIdA;
+    const targetSheetIdB = syncState.sheetIdB;
     updateBadge('saving');
 
     try {
@@ -644,8 +657,8 @@
       const headersB = buildHeadersB();
 
       const res = await ctx.callGasApi('savePair', {
-        sheetIdA: syncState.sheetIdA,
-        sheetIdB: syncState.sheetIdB,
+        sheetIdA: targetSheetIdA,
+        sheetIdB: targetSheetIdB,
         pairNo: syncState.pairNo,
         title: syncState.title,
         meta: ws.meta,
@@ -655,6 +668,11 @@
         tab1Rows: serializeTab1Rows(ws, headersA),
         tab2Rows: serializeTab2Rows(ws, ctx)
       });
+
+      // 저장 도중 다른 시트로 전환·생성된 경우 이전 요청 결과가 새 시트 상태를 덮지 않도록 차단
+      if (syncState.sheetIdA !== targetSheetIdA) {
+        return res || { ok: false, stale: true };
+      }
 
       if (!res || !res.ok) {
         syncState.lastError = (res && res.error) ? res.error : '구글시트 저장 실패';
@@ -690,8 +708,8 @@
       syncState.saving = false;
       refreshBadgeFromState();
 
-      // 저장 도중 추가 수정이 들어왔다면 최신 상태로 1회 이어서 저장
-      if (syncState.pendingResave && syncState.sheetIdA) {
+      // 저장 도중 추가 수정이 들어왔다면 같은 시트일 때만 최신 상태로 1회 이어서 저장
+      if (syncState.pendingResave && syncState.sheetIdA && syncState.sheetIdA === targetSheetIdA) {
         syncState.pendingResave = false;
         setTimeout(() => saveNow(ctx, { silent: true }), 300);
       }
@@ -753,7 +771,7 @@
     const seedChk = $id('seedCurrentRowsChk');
     const modal = $id('createPairModal');
     if (titleInp) titleInp.value = buildSuggestedPairTitle(ctx);
-    if (seedChk) seedChk.checked = true;
+    if (seedChk) seedChk.checked = false;
     updateCreatePairPreview(ctx);
     if (modal) modal.classList.remove('hidden');
 
