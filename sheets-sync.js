@@ -37,6 +37,33 @@
   };
 
   let modalEventsBound = false;
+  let lastKnownCtx = null;
+
+  function $id(id) {
+    return document.getElementById(id);
+  }
+
+  function resolveCtx(ctxOrGetter) {
+    if (typeof ctxOrGetter === 'function') {
+      const resolved = ctxOrGetter();
+      if (resolved) lastKnownCtx = resolved;
+      return resolved;
+    }
+    if (ctxOrGetter) {
+      lastKnownCtx = ctxOrGetter;
+      return ctxOrGetter;
+    }
+    return lastKnownCtx;
+  }
+
+  function escapeHtml(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
 
   // =========================================================================
   // 1. 상단 동기화 상태 배지(#syncStatusBadge) 실시간 갱신
@@ -645,6 +672,341 @@
       if (ctx.showToast) ctx.showToast(`불러오기 오류: ${syncState.lastError}`, 'error');
       return { ok: false, error: syncState.lastError };
     }
+  }
+
+  // =========================================================================
+  // 5. 자동 저장 디바운스 & 즉시 저장 (scheduleAutoSave / saveNow / hasUnsavedChanges)
+  // =========================================================================
+  function hasUnsavedChanges() {
+    return Boolean(
+      syncState.sheetIdA &&
+      (syncState.dirty || syncState.saving || syncState.pendingResave || syncState.debounceTimer)
+    );
+  }
+
+  function scheduleAutoSave(ctxOrGetter, options = {}) {
+    const ctx = resolveCtx(ctxOrGetter);
+    if (ctx && typeof ctx.saveLocal === 'function') {
+      ctx.saveLocal();
+    }
+    if (!syncState.sheetIdA) return;
+
+    syncState.dirty = true;
+    refreshBadgeFromState();
+
+    if (syncState.debounceTimer) {
+      clearTimeout(syncState.debounceTimer);
+      syncState.debounceTimer = null;
+    }
+
+    if (options.immediate) {
+      saveNow(ctx, { silent: Boolean(options.silent) });
+      return;
+    }
+
+    syncState.debounceTimer = setTimeout(() => {
+      syncState.debounceTimer = null;
+      saveNow(resolveCtx(ctxOrGetter), { silent: true });
+    }, DEBOUNCE_MS);
+  }
+
+  async function saveNow(ctxOrGetter, options = {}) {
+    const ctx = resolveCtx(ctxOrGetter);
+    const silent = Boolean(options.silent);
+
+    if (syncState.debounceTimer) {
+      clearTimeout(syncState.debounceTimer);
+      syncState.debounceTimer = null;
+    }
+
+    if (!ctx || !ctx.state || !ctx.state.conn || !ctx.state.conn.gasUrl) {
+      if (ctx && typeof ctx.saveLocal === 'function') ctx.saveLocal();
+      if (!silent && ctx && ctx.showToast) {
+        ctx.showToast('GAS URL이 설정되지 않아 브라우저 로컬에만 저장했습니다.', 'warn');
+      }
+      return { ok: false, error: 'GAS URL 미설정' };
+    }
+
+    if (!syncState.sheetIdA) {
+      if (typeof ctx.saveLocal === 'function') ctx.saveLocal();
+      if (!silent && ctx.showToast) {
+        ctx.showToast('연동된 구글시트가 없어 로컬에 저장했습니다. [📂 시트 불러오기] 또는 [⚙️ 평가 설정·새 시트]로 연결해 주세요.', 'info');
+      }
+      return { ok: false, error: '연동 시트 없음' };
+    }
+
+    if (syncState.saving) {
+      syncState.pendingResave = true;
+      return { ok: true, queued: true };
+    }
+
+    const targetSheetIdA = syncState.sheetIdA;
+    const targetSheetIdB = syncState.sheetIdB;
+    const ws = ctx.state.ws;
+
+    if (typeof ctx.syncTab2RowsFromTab1 === 'function') {
+      ctx.syncTab2RowsFromTab1();
+    }
+
+    const headersA = buildHeadersA(ws.meta);
+    const headersB = buildHeadersB();
+
+    syncState.saving = true;
+    syncState.dirty = false;
+    syncState.pendingResave = false;
+    updateBadge('saving');
+
+    try {
+      const res = await ctx.callGasApi('savePair', {
+        sheetIdA: targetSheetIdA,
+        sheetIdB: targetSheetIdB,
+        pairNo: syncState.pairNo,
+        title: syncState.title,
+        meta: ws.meta,
+        locked: Boolean(ws.locked),
+        headersA,
+        headersB,
+        tab1Rows: serializeTab1Rows(ws, headersA),
+        tab2Rows: serializeTab2Rows(ws, ctx)
+      });
+
+      // 저장 요청 도중 다른 시트로 전환된 경우 이전 시트 응답 무시
+      if (syncState.sheetIdA !== targetSheetIdA) {
+        return res || { ok: true, stale: true };
+      }
+
+      if (!res || !res.ok) {
+        syncState.dirty = true;
+        syncState.lastError = (res && res.error) ? res.error : '구글시트 저장 실패';
+        if (!silent && ctx.showToast) {
+          ctx.showToast(`시트 저장 실패: ${syncState.lastError}`, 'error');
+        }
+        return { ok: false, error: syncState.lastError };
+      }
+
+      if (res.nameA) syncState.nameA = res.nameA;
+      if (res.sheetIdB) syncState.sheetIdB = res.sheetIdB;
+      if (res.nameB) syncState.nameB = res.nameB;
+      syncState.lastSyncedAt = res.updatedAt || (ctx.nowKst && ctx.nowKst()) || '';
+      syncState.lastError = '';
+
+      if (typeof ctx.saveLocal === 'function') ctx.saveLocal();
+      if (!silent && ctx.showToast) {
+        ctx.showToast(`☁️ 구글시트 저장 완료 (${syncState.nameA || getShortLinkLabel()})`, 'success');
+      }
+      return res;
+    } catch (err) {
+      if (syncState.sheetIdA === targetSheetIdA) {
+        syncState.dirty = true;
+        syncState.lastError = err && err.message ? err.message : String(err);
+        if (!silent && ctx.showToast) {
+          ctx.showToast(`시트 저장 오류: ${syncState.lastError}`, 'error');
+        }
+      }
+      return { ok: false, error: syncState.lastError };
+    } finally {
+      syncState.saving = false;
+      refreshBadgeFromState();
+      if (syncState.pendingResave && syncState.sheetIdA === targetSheetIdA) {
+        syncState.pendingResave = false;
+        setTimeout(() => saveNow(resolveCtx(ctxOrGetter), { silent: true }), 150);
+      }
+    }
+  }
+
+  // =========================================================================
+  // 6. 시트 불러오기 & 새 시트 생성 모달 UI 제어
+  // =========================================================================
+  function buildSuggestedPairTitle(ctx) {
+    const m = (ctx && ctx.state && ctx.state.ws && ctx.state.ws.meta) || {};
+    if (String(m.shortTitle || '').trim()) return String(m.shortTitle).trim();
+    if (m.mode === 'creative_auto_club') return '창체 자율동아리';
+    if (m.mode === 'creative_career') return '창체 진로';
+    if (m.mode === 'behavior') return '행동특성 종합의견';
+
+    const subj = String(m.subject || '교과').trim();
+    const dom = String(m.domain || '').trim();
+    const firstItem = (Array.isArray(m.items) && m.items[0] && m.items[0].name)
+      ? String(m.items[0].name).trim().slice(0, 12)
+      : '';
+    return [subj, dom || firstItem || '수행평가'].filter(Boolean).join(' ').slice(0, 26);
+  }
+
+  function updateCreatePairPreview(ctx) {
+    const inp = $id('newPairTitleInput');
+    const title = (inp && inp.value.trim()) || buildSuggestedPairTitle(ctx);
+    const nextNo = syncState.nextPairNo || 1;
+    const prevA = $id('createPairPreviewA');
+    const prevB = $id('createPairPreviewB');
+    if (prevA) prevA.textContent = `${nextNo}-A. ${title}`;
+    if (prevB) prevB.textContent = `${nextNo}-B. ${title}`;
+  }
+
+  function openCreatePairModal(ctxOrGetter) {
+    const ctx = resolveCtx(ctxOrGetter);
+    const modal = $id('createPairModal');
+    if (!modal) return;
+    if ($id('newPairTitleInput')) $id('newPairTitleInput').value = buildSuggestedPairTitle(ctx);
+    if ($id('seedCurrentRowsChk')) $id('seedCurrentRowsChk').checked = true;
+    updateCreatePairPreview(ctx);
+    modal.classList.remove('hidden');
+  }
+
+  function updateCurrentLinkBanner() {
+    const bar = $id('currentLinkInfoBar');
+    const txt = $id('currentLinkInfoText');
+    if (!bar || !txt) return;
+
+    if (!syncState.sheetIdA) {
+      bar.classList.add('hidden');
+      return;
+    }
+
+    bar.classList.remove('hidden');
+    const nameA = syncState.nameA || `시트 #${syncState.sheetIdA}`;
+    const nameB = syncState.nameB || '결과 시트 자동 연동';
+    const syncedHint = syncState.lastSyncedAt ? ` · 마지막 동기화: ${syncState.lastSyncedAt}` : '';
+    txt.textContent = `[${nameA}] ↔ [${nameB}]${syncedHint}`;
+  }
+
+  async function fetchAndRenderSheetList(ctxOrGetter) {
+    const ctx = resolveCtx(ctxOrGetter);
+    updateCurrentLinkBanner();
+
+    const statusEl = $id('loadSheetStatusMsg');
+    const pairsEl = $id('matchedPairsList');
+    const selA = $id('manualSelectA');
+    const selB = $id('manualSelectB');
+    const allListEl = $id('allSheetsSchemaList');
+    const spHintEl = $id('spreadsheetNameHint');
+
+    if (statusEl) {
+      statusEl.textContent = '🔄 구글 스프레드시트 탭 목록을 불러오는 중...';
+      statusEl.className = 'p-3 rounded-xl bg-sky-50 border border-sky-200 text-sky-800 font-semibold';
+      statusEl.classList.remove('hidden');
+    }
+
+    const res = await listSheets(ctx);
+    if (!res || !res.ok) {
+      if (statusEl) {
+        statusEl.textContent = `⚠️ ${(res && res.error) || '시트 목록을 불러오지 못했습니다.'}`;
+        statusEl.className = 'p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-semibold';
+        statusEl.classList.remove('hidden');
+      }
+      if (pairsEl) pairsEl.innerHTML = '';
+      if (selA) selA.innerHTML = '<option value="">시트 없음</option>';
+      if (selB) selB.innerHTML = '<option value="">(자동 생성)</option>';
+      if (allListEl) allListEl.innerHTML = '';
+      return;
+    }
+
+    if (statusEl) statusEl.classList.add('hidden');
+    if (spHintEl) {
+      spHintEl.textContent = res.spreadsheetName ? `📄 ${res.spreadsheetName}` : '';
+    }
+
+    const allSheets = Array.isArray(res.sheets)
+      ? res.sheets
+      : (Array.isArray(res.allSheets) ? res.allSheets : []);
+    let pairs = Array.isArray(res.pairs)
+      ? res.pairs
+      : (Array.isArray(res.matchedPairs) ? res.matchedPairs : []);
+
+    // 서버 응답에 pairs 배열이 비어 있는 경우 schemaType A/B를 기준으로 자동 매칭 보조
+    if (!pairs.length && allSheets.length) {
+      const aList = allSheets.filter((s) => (s.schemaType || s.type) === 'A');
+      const bList = allSheets.filter((s) => (s.schemaType || s.type) === 'B');
+      pairs = aList.map((a) => {
+        const matchedB = bList.find((b) =>
+          (a.pairNo && b.pairNo && Number(a.pairNo) === Number(b.pairNo)) ||
+          (a.title && b.title && a.title === b.title)
+        );
+        return {
+          pairNo: a.pairNo || null,
+          title: a.title || a.name,
+          sheetIdA: a.sheetId,
+          nameA: a.name,
+          sheetIdB: matchedB ? matchedB.sheetId : null,
+          nameB: matchedB ? matchedB.name : '',
+          rowCountA: a.rowCount || 0
+        };
+      });
+    }
+
+    if (pairsEl) {
+      if (!pairs.length) {
+        pairsEl.innerHTML = '<div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-500">감지된 평가 시트 페어가 없습니다. 상단의 <strong>[⚙️ 평가 설정·새 시트]</strong>로 새 시트를 만들거나 아래 자유 시트 연결을 이용해 주세요.</div>';
+      } else {
+        pairsEl.innerHTML = pairs.map((p) => {
+          const isCurrent = Number(syncState.sheetIdA) === Number(p.sheetIdA);
+          const cardCls = isCurrent
+            ? 'border-emerald-300 bg-emerald-50/60'
+            : 'border-slate-200 bg-white hover:border-indigo-300';
+          const bLabel = p.nameB ? `↔ ${escapeHtml(p.nameB)}` : '(결과 시트 자동 생성)';
+          const rowHint = typeof p.rowCountA === 'number' ? ` · ${p.rowCountA}명` : '';
+          return `<div class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl border ${cardCls} transition">
+            <div class="space-y-0.5 min-w-0">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="font-extrabold text-slate-900 truncate">${escapeHtml(p.nameA || `시트 #${p.sheetIdA}`)}</span>
+                <span class="text-[11px] font-bold text-slate-500">${bLabel}${rowHint}</span>
+                ${isCurrent ? '<span class="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-extrabold">현재 연동 중</span>' : ''}
+              </div>
+            </div>
+            <button type="button" data-sheet-a="${escapeHtml(p.sheetIdA)}" data-sheet-b="${escapeHtml(p.sheetIdB || '')}" class="btn-load-pair px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold shrink-0">📂 불러오기</button>
+          </div>`;
+        }).join('');
+      }
+    }
+
+    const nonMetaSheets = allSheets.filter((s) => (s.schemaType || s.type) !== 'META' && s.name !== '_APP_META');
+    const sheetsA = nonMetaSheets.filter((s) => (s.schemaType || s.type) === 'A');
+    const sheetsB = nonMetaSheets.filter((s) => (s.schemaType || s.type) === 'B');
+    const listForA = sheetsA.length ? sheetsA : nonMetaSheets;
+    const listForB = sheetsB.length ? sheetsB : nonMetaSheets;
+
+    if (selA) {
+      selA.innerHTML = listForA.length
+        ? listForA.map((s) => `<option value="${escapeHtml(s.sheetId)}">${escapeHtml(s.name)} (${s.rowCount || 0}행)</option>`).join('')
+        : '<option value="">선택 가능한 A형 시트 없음</option>';
+    }
+    if (selB) {
+      selB.innerHTML = '<option value="">(선택 안 함 · B형 결과 시트 자동 생성)</option>' +
+        listForB.map((s) => `<option value="${escapeHtml(s.sheetId)}">${escapeHtml(s.name)} (${s.rowCount || 0}행)</option>`).join('');
+    }
+
+    if (allListEl) {
+      if (!allSheets.length) {
+        allListEl.innerHTML = '<div class="p-3 text-slate-400">표시할 시트 탭이 없습니다.</div>';
+      } else {
+        allListEl.innerHTML = allSheets.map((s) => {
+          const st = s.schemaType || s.type || 'UNKNOWN';
+          const badge = st === 'A'
+            ? '<span class="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[10px] font-extrabold">A형 · 입력 표</span>'
+            : st === 'B'
+              ? '<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-extrabold">B형 · 평가 결과</span>'
+              : st === 'META' || s.name === '_APP_META'
+                ? '<span class="px-2 py-0.5 rounded-full bg-slate-200 text-slate-600 text-[10px] font-bold">숨김 메타</span>'
+                : '<span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 text-[10px] font-bold">일반 탭</span>';
+          return `<div class="px-3 py-2 flex items-center justify-between gap-2 text-[11px]">
+            <span class="font-bold text-slate-800 truncate">${escapeHtml(s.name)}</span>
+            <div class="flex items-center gap-2 shrink-0">
+              <span class="text-slate-400 tabular-nums">${s.rowCount || 0}행</span>
+              ${badge}
+            </div>
+          </div>`;
+        }).join('');
+      }
+    }
+  }
+
+  function openLoadSheetModal(ctxOrGetter) {
+    const ctx = resolveCtx(ctxOrGetter);
+    const modal = $id('loadSheetModal');
+    if (!modal) return;
+    updateCurrentLinkBanner();
+    if ($id('modalImportSyncCodeWrap')) $id('modalImportSyncCodeWrap').classList.add('hidden');
+    modal.classList.remove('hidden');
+    fetchAndRenderSheetList(ctx);
   }
 
   // =========================================================================
