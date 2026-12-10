@@ -24,6 +24,19 @@
   const FALLBACK_MID_CLAUSE_END_RE = /(?:[가-힣]{1,3}\s+(?:감|함|임|됨|봄|옴|냄|씀)|(?!(?:사물함|보관함|우편함|교구함|준비물함|도서함|포함),)[가-힣]*(?:[가-힣]함|[가-힣]됨|나감|보임|지님|읽음|여김|익힘|이룸|갖춤|돋보임|기대됨|뛰어남|우수함|두드러짐|알아냄|나타냄|드러냄|있음|없음|높음|낮음|많음|적음|좋음|깊음|넓음|바름|다름|같음)),\s+/;
   const FALLBACK_VALID_END_NO_DOT_RE = /[가-힣](?:함|임|음|짐|됨|봄|감|옴|냄|씀|읽음|보임|지님|나감|참여함|노력함|수행함|여김|익힘|나타냄|드러냄)$/;
 
+  // 100% 확정 오타 7종 사전 (ai-engine.js와 동기화)
+  const DEFINITE_TYPO_MAP = Object.freeze({
+    '역활': '역할',
+    '되요': '돼요',
+    '않됨': '안 됨',
+    '어떻해': '어떻게',
+    '문안하': '무난하',
+    '금새': '금세',
+    '몇일': '며칠'
+  });
+
+  const DUPLICATE_PUNCT_OR_SPACE_RE = /\s{2,}|\.\.+|,,+|\.,|,\./;
+
   // 5-2단계: 상시 AI 다듬기 4종 모드 메타 정의
   const POLISH_MODES = Object.freeze({
     shorten: {
@@ -200,6 +213,34 @@
       }
     });
 
+    // 확정 오타 7종 즉시 규칙 교정 등록
+    Object.keys(DEFINITE_TYPO_MAP).forEach((badWord, idx) => {
+      if (t.includes(badWord)) {
+        issues.push({
+          id: `warn_typo_${idx}`,
+          severity: 'warn',
+          fixType: 'rule',
+          ruleKey: 'fix_typo',
+          span: badWord,
+          replacement: DEFINITE_TYPO_MAP[badWord],
+          message: `확정 오타 '${badWord}' → '${DEFINITE_TYPO_MAP[badWord]}'`,
+          btnLabel: '⚡ 즉시 교정'
+        });
+      }
+    });
+
+    // 기계적 중복 부호·공백 즉시 규칙 교정 등록
+    if (DUPLICATE_PUNCT_OR_SPACE_RE.test(t)) {
+      issues.push({
+        id: 'warn_dup_punct',
+        severity: 'warn',
+        fixType: 'rule',
+        ruleKey: 'fix_dup_punct',
+        message: '중복 부호·공백 감지 (.. / ,, / 이중 공백)',
+        btnLabel: '⚡ 부호 정리'
+      });
+    }
+
     errors.forEach((msg, idx) => {
       if (msg.includes('중간 절 종결형') || msg.includes("'이는~' 시작 금지")) return;
       issues.push({
@@ -214,7 +255,9 @@
     warnings.forEach((msg, idx) => {
       const coveredByRule = issues.some((it) => it.fixType === 'rule' && (
         (msg.includes('기재 지양 특수기호') && it.ruleKey === 'strip_symbols') ||
-        (msg.includes('겹말/번역투') && it.ruleKey === 'replace_phrase' && msg.includes(it.span || ''))
+        (msg.includes('겹말/번역투') && it.ruleKey === 'replace_phrase' && msg.includes(it.span || '')) ||
+        (msg.includes('확정 오타') && it.ruleKey === 'fix_typo' && msg.includes(`'${it.span || ''}'`)) ||
+        (msg.includes('중복 부호·공백') && it.ruleKey === 'fix_dup_punct')
       ));
       if (!coveredByRule) {
         issues.push({
@@ -287,6 +330,23 @@
       const target = phraseMap[issue.span];
       const revised = src.split(issue.span).join(target);
       return { revised, changeNote: `겹말/번역투 '${issue.span}' → '${target}'(으)로 다듬었습니다.` };
+    }
+
+    if (issue.ruleKey === 'fix_typo' && issue.span && DEFINITE_TYPO_MAP[issue.span]) {
+      const target = DEFINITE_TYPO_MAP[issue.span];
+      const revised = src.split(issue.span).join(target);
+      return { revised, changeNote: `확정 오타 '${issue.span}' → '${target}'(으)로 즉시 교정했습니다.` };
+    }
+
+    if (issue.ruleKey === 'fix_dup_punct') {
+      const revised = src
+        .replace(/,\s*\./g, '.')
+        .replace(/\.\s*,/g, '.')
+        .replace(/\.{2,}/g, '.')
+        .replace(/,{2,}/g, ',')
+        .replace(/\s{2,}/g, ' ')
+        .trim();
+      return { revised, changeNote: '중복된 문장부호와 연속 공백을 깔끔하게 정리했습니다.' };
     }
 
     return null;
