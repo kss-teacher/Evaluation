@@ -12,6 +12,7 @@
   <script src="./sheets-sync.js"></script>
   <script src="./eval-setup.js"></script>
   <script src="./frame.js"></script>
+  <script src="./find-replace.js"></script>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
   <style>
     * { font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, system-ui, sans-serif; }
@@ -175,6 +176,7 @@
           <button type="button" id="goTab2QuickBtn" class="px-3 py-1.5 rounded-xl font-extrabold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm">✨ 탭 2 AI 생성으로 이동 →</button>
         </div>
         <div class="flex flex-wrap items-center gap-2.5 text-xs">
+          <button type="button" id="openFindReplaceTab1Btn" title="프레임 전용 찾기·바꾸기 (Ctrl+F / Ctrl+H)" class="px-2.5 py-1 rounded-xl border border-indigo-200 bg-indigo-50/70 hover:bg-indigo-100 text-indigo-800 font-extrabold">🔍 찾기·바꾸기</button>
           <label class="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-violet-50 border border-violet-200 font-bold text-violet-800 cursor-pointer">
             <input type="checkbox" id="toggleGeneralMemoColChk" checked class="accent-violet-600" />
             <span>종합 관찰 메모 열</span>
@@ -220,6 +222,7 @@
           <button type="button" id="clearSelectedResultsBtn" class="px-3 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold">🗑️ 선택 결과 지우기</button>
         </div>
         <div class="flex flex-wrap items-center gap-2">
+          <button type="button" id="openFindReplaceTab2Btn" title="프레임 전용 찾기·바꾸기 (Ctrl+F / Ctrl+H)" class="px-2.5 py-2 rounded-xl border border-indigo-200 bg-indigo-50/70 hover:bg-indigo-100 text-indigo-800 font-extrabold">🔍 찾기·바꾸기</button>
           <button type="button" id="toggleAiColBtn" class="px-2.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-bold">👁️ AI 결과 열 숨기기</button>
           <button type="button" id="resetTab2ColWidthBtn" class="px-2.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-bold" title="드래그로 조절한 열 너비를 기본 비율로 복원">↔ 열 너비 초기화</button>
           <button type="button" id="copyNeisAllBtn" class="px-3 py-2 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-extrabold">📋 나이스 일괄 복사</button>
@@ -1361,41 +1364,8 @@
         } else if (tabName === 'backup' && window.AppFrame && typeof window.AppFrame.renderBackupTab === 'function') {
           window.AppFrame.renderBackupTab(getFrameContext());
         }
-      }
-
-      async function callGasApi(action, payload = {}) {
-        const conn = state.conn || {};
-        if (action === 'callGemini' && conn.aiEngine === 'gemini_direct_key') {
-          if (!conn.apiKey) {
-            return { ok: false, error: '직접 입력 Gemini API Key가 비어 있습니다. [🔑 GAS·AI]에서 키를 입력해 주세요.' };
-          }
-          return await callGeminiDirect(conn.apiKey, payload);
-        }
-
-        if (!conn.gasUrl) {
-          return { ok: false, error: 'GAS 웹앱 URL이 설정되지 않았습니다. [🔑 GAS·AI]에서 URL을 입력해 주세요.' };
-        }
-
-        const mergedPayload = { ...payload };
-        if (action === 'callGemini' && conn.apiKey && !mergedPayload.apiKey) {
-          mergedPayload.apiKey = conn.apiKey;
-        }
-
-        const res = await fetch(conn.gasUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({
-            action,
-            token: conn.token || '',
-            payload: mergedPayload
-          })
-        });
-
-        const text = await res.text();
-        try {
-          return JSON.parse(text);
-        } catch (_) {
-          return { ok: false, error: `GAS 응답 파싱 오류: ${text.slice(0, 180)}` };
+        if (window.FindReplace && typeof window.FindReplace.refresh === 'function') {
+          window.FindReplace.refresh();
         }
       }
 
@@ -1447,6 +1417,81 @@
           }
         }
         return { ok: false, error: lastErr || 'Gemini 직접 호출에 실패했습니다.' };
+      }
+
+      // GAS 웹앱 통신 및 Gemini API 키 직접 호출·자동 폴백 통합 함수
+      async function callGasApi(action, payload = {}) {
+        const safePayload = (payload && typeof payload === 'object') ? payload : {};
+        const gasUrl = String((state.conn && state.conn.gasUrl) || '').trim();
+        const token = String((state.conn && state.conn.token) || '').trim();
+        const apiKey = String((state.conn && state.conn.apiKey) || '').trim();
+        const aiEngine = (state.conn && state.conn.aiEngine) || 'gemini_gas';
+
+        // 1) AI 호출 시 직접 입력 API 키 모드이거나 GAS URL이 없을 때 즉시 직접 호출
+        if (action === 'callGemini') {
+          if (aiEngine === 'gemini_direct_key') {
+            if (!apiKey) {
+              return { ok: false, error: '직접 입력 Gemini API Key가 비어 있습니다. [🔑 GAS·AI]에서 입력해 주세요.' };
+            }
+            return await callGeminiDirect(apiKey, safePayload);
+          }
+          if (!gasUrl && apiKey) {
+            return await callGeminiDirect(apiKey, safePayload);
+          }
+        }
+
+        if (!gasUrl) {
+          return { ok: false, error: 'GAS 웹앱 URL이 설정되지 않았습니다. [🔑 GAS·AI]에서 입력해 주세요.' };
+        }
+
+        try {
+          const reqBody = {
+            ...safePayload,
+            action,
+            token,
+            payload: safePayload
+          };
+
+          const res = await fetch(gasUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify(reqBody)
+          });
+
+          const rawText = await res.text();
+          let data = null;
+          try {
+            data = JSON.parse(rawText);
+          } catch (_) {
+            data = {
+              ok: false,
+              error: `GAS 응답을 해석할 수 없습니다. (HTTP ${res.status})`
+            };
+          }
+
+          if (!res.ok) {
+            const errMsg = (data && data.error) || `GAS HTTP 오류 (${res.status})`;
+            if (action === 'callGemini' && apiKey) {
+              return await callGeminiDirect(apiKey, safePayload);
+            }
+            return { ok: false, error: errMsg };
+          }
+
+          // GAS 내장 키가 없거나 실패했을 때 직접 입력된 Gemini API Key가 있으면 자동 폴백
+          if (action === 'callGemini' && (!data || !data.ok) && apiKey) {
+            return await callGeminiDirect(apiKey, safePayload);
+          }
+
+          return data || { ok: false, error: 'GAS 응답이 비어 있습니다.' };
+        } catch (err) {
+          if (action === 'callGemini' && apiKey) {
+            return await callGeminiDirect(apiKey, safePayload);
+          }
+          return {
+            ok: false,
+            error: `GAS 통신 오류: ${(err && err.message) ? err.message : String(err)}`
+          };
+        }
       }
 
       function addStudentRow() {
@@ -1956,6 +2001,9 @@
         initTab2LayoutControls();
         if (window.AppFrame && typeof window.AppFrame.bindEvents === 'function') {
           window.AppFrame.bindEvents(getFrameContext);
+        }
+        if (window.FindReplace && typeof window.FindReplace.init === 'function') {
+          window.FindReplace.init(getFrameContext);
         }
         if (window.SheetsSync) {
           if (typeof window.SheetsSync.bindModalEvents === 'function') {
