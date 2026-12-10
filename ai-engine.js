@@ -6,6 +6,7 @@
  * - 2022 개정 교육과정·2026 기재요령·교사 서술어 변주 풀·성장 순화 가이드 동적 프롬프트 조립
  * - 문장 설계(Blueprint: 하한 80 / 기본 100 / 상한 120자, ±10자 완충), 수업 활동 배정, 메모 키워드 추출
  * - 학급 유사도 정밀 계산(공백·구두점 정규화 후 100% 동일 판별 및 유사 대상 학생 번호·이름 명시)
+ * - 확정 오타 7종·중복 부호·공백 검수 및 타 학생 전체 성명(3글자 이상) 혼입 차단
  * - 학생별 순차 AI 일괄 생성 루프(runBatchGeneration) 및 응답 정제(extractCleanNarrative)
  */
 (function (global) {
@@ -70,6 +71,19 @@
       GUARDRAILS_2026: guardrails
     };
   }
+
+  // 100% 확정 오타 7종 사전 (표준어에 존재하지 않는 명백한 오타만 포함)
+  const DEFINITE_TYPO_MAP = Object.freeze({
+    '역활': '역할',
+    '되요': '돼요',
+    '않됨': '안 됨',
+    '어떻해': '어떻게',
+    '문안하': '무난하',
+    '금새': '금세',
+    '몇일': '며칠'
+  });
+
+  const DUPLICATE_PUNCT_OR_SPACE_RE = /\s{2,}|\.\.+|,,+|\.,|,\./;
 
   // =========================================================================
   // 2. 메모·활동·문장 설계·유사도 유틸리티
@@ -190,6 +204,7 @@
     // 80~120자 분량에서는 1~2문장 모두 자연스러운 정상 범위로 허용
     const minSentences = sentences >= 3 ? 2 : 1;
     const maxSentences = sentences >= 3 ? 3 : 2;
+    const sentRangeText = minSentences !== maxSentences ? `${minSentences}~${maxSentences}` : `${sentences}`;
 
     // writing-rules.js의 문장 수별 묶음·연결 기준([2,2], [3,2], [3,3], '-고,' + '-며') 반영
     const groupingSpec = typeof WR.getSentenceGroupingSpec === 'function'
@@ -198,11 +213,15 @@
           sentenceCount: sentences,
           mode: sentences <= 3 ? 'go_myeo_chain' : (sentences === 4 ? 'grouped_2_2' : (sentences === 5 ? 'grouped_3_2' : 'grouped_3_3')),
           groups: sentences <= 3 ? [sentences] : (sentences === 4 ? [2, 2] : (sentences === 5 ? [3, 2] : [3, 3])),
-          label: sentences <= 3 ? `${sentences}문장 ('~고, ~며' 자연 연결)` : `${sentences}문장 묶음 연결`,
+          label: sentences <= 3 ? `${sentRangeText}문장 ('~고, ~며' 자연 연결)` : `${sentences}문장 묶음 연결`,
           guide: sentences <= 3
             ? "1~3문장 구간이므로 '-고' 뒤에 쉼표(,)를 붙여 '-고,' 형태로 이어 주고 '-며'와 함께 자연스럽게 연결하되 한 문장 내 '-고,' 중복은 피함"
             : `${sentences}문장을 의미 단락 묶음으로 나누어 자연스럽게 연결`
         };
+
+    const resolvedGroupingLabel = sentences <= 3
+      ? `${sentRangeText}문장 ('~고, ~며' 자연 연결)`
+      : groupingSpec.label;
 
     // 제안서 합의 기준: 하한 80자 · 기본값(권장 기준) 100자 · 상한 120자 (±10자 경고 완충)
     const minChars = Number(rule.minChars || LENGTH_BOUNDS.minChars) || 80;
@@ -216,9 +235,9 @@
       maxSentences,
       groups: [...groupingSpec.groups],
       mode: groupingSpec.mode,
-      groupingLabel: groupingSpec.label,
+      groupingLabel: resolvedGroupingLabel,
       groupingGuide: groupingSpec.guide,
-      pattern: groupingSpec.label,
+      pattern: resolvedGroupingLabel,
       minChars,
       defaultChars,
       maxChars,
@@ -315,6 +334,16 @@
     }
     if (GUARDRAILS_2026.forbiddenSymbolsRegex && GUARDRAILS_2026.forbiddenSymbolsRegex.test(t)) {
       warnings.push('[A] 기재 지양 특수기호 포함');
+    }
+
+    // [A] 100% 확정 오타 7종 및 기계적 중복 부호·공백 검수
+    Object.keys(DEFINITE_TYPO_MAP).forEach((badWord) => {
+      if (t.includes(badWord)) {
+        warnings.push(`[A] 확정 오타 '${badWord}' → '${DEFINITE_TYPO_MAP[badWord]}' 수정 필요`);
+      }
+    });
+    if (DUPLICATE_PUNCT_OR_SPACE_RE.test(t)) {
+      warnings.push('[A] 중복 부호·공백 감지 (.. / ,, / 이중 공백 정리 필요)');
     }
 
     const memos = collectMemos(ws, r1);
@@ -416,14 +445,12 @@
         const minSents = bp.minSentences || 1;
         const maxSents = bp.maxSentences || Math.max(2, bp.sentences || 2);
 
-        if (t.length >= 140 && sents.length === 1) {
-          warnings.push('[D] 한 문장이 너무 깁니다 (140자 이상 · 2문장 분리 권장)');
-        } else if (t.length <= 130) {
+        if (t.length <= 130) {
           // 80~120자(완충 포함 130자 이하) 분량에서는 1~2문장 모두 정상 통과
           if (sents.length > maxSents) {
             warnings.push(`[D] 문장이 너무 잘게 나뉨 (${sents.length}문장 · ${minSents}~${maxSents}문장 권장)`);
           }
-        } else if (sents.length < minSents || sents.length > maxSents) {
+        } else if (t.length < 140 && (sents.length < minSents || sents.length > maxSents)) {
           warnings.push(`[D] 권장 ${minSents}~${maxSents}문장 ≠ 실제 ${sents.length}문장`);
         }
       }
@@ -435,8 +462,8 @@
     let maxSim = 0;
     let matchedPeer = null;
     const normalizedPeers = (peerEntries || []).map((entry, i) => {
-      if (typeof entry === 'string') return { text: entry, label: `${i + 1}번 학생` };
-      return entry || { text: '', label: `${i + 1}번 학생` };
+      if (typeof entry === 'string') return { text: entry, label: `${i + 1}번 학생`, name: '' };
+      return entry || { text: '', label: `${i + 1}번 학생`, name: '' };
     });
 
     normalizedPeers.forEach((peer) => {
@@ -461,13 +488,27 @@
       warnings.push(`[E] ${peerName}와(과) 유사도 높음 (${simPct}%)`);
     }
 
-    // [F] 미입력 직책/수상 환각 의심
+    // [F] 미입력 직책/수상 환각 의심 & 타 학생 전체 성명(3글자 이상) 혼입 검수
     if (r1) {
       const inpStr = buildSummary(ws, r1);
       HALLUCINATION_ROLES.forEach((w) => {
         if (t.includes(w) && !inpStr.includes(w)) errors.push(`[F] 미입력 직책/수상('${w}') 환각 의심`);
       });
     }
+
+    const ownNameClean = r1 && r1['이름'] ? String(r1['이름']).replace(/\s+/g, '').trim() : '';
+    const peerFullNames = new Set();
+    normalizedPeers.forEach((peer) => {
+      const rawPeerName = String(peer.name || '').replace(/\s+/g, '').trim();
+      if (/^[가-힣]{3,}$/.test(rawPeerName) && rawPeerName !== ownNameClean) {
+        peerFullNames.add(rawPeerName);
+      }
+    });
+    peerFullNames.forEach((otherFullName) => {
+      if (t.includes(otherFullName)) {
+        errors.push(`[F] 타 학생 성명('${otherFullName}') 혼입 의심`);
+      }
+    });
 
     const status = errors.length ? 'fail' : warnings.length ? 'warn' : 'pass';
     const statusLabel = status === 'pass'
@@ -505,9 +546,11 @@
     const collectMemos = ctx.collectStudentMemos || defaultCollectStudentMemos;
     const peerEntries = (ws.tab2Rows || []).map((r2, i) => {
       const no = r2['번호'] !== undefined && r2['번호'] !== '' ? r2['번호'] : (i + 1);
-      const name = String(r2['이름'] || '').trim() || '이름 없음';
+      const rawName = String(r2['이름'] || '').trim();
+      const name = rawName || '이름 없음';
       return {
         id: r2._id,
+        name: rawName,
         label: `${no}번 ${name}`,
         text: String(r2['최종 출력본(교사 수정)'] || r2['AI 중간 결과값'] || '').trim()
       };
