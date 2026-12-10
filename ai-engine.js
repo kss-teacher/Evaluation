@@ -187,6 +187,10 @@
       sentences = 1;
     }
 
+    // 80~120자 분량에서는 1~2문장 모두 자연스러운 정상 범위로 허용
+    const minSentences = sentences >= 3 ? 2 : 1;
+    const maxSentences = sentences >= 3 ? 3 : 2;
+
     // writing-rules.js의 문장 수별 묶음·연결 기준([2,2], [3,2], [3,3], '-고,' + '-며') 반영
     const groupingSpec = typeof WR.getSentenceGroupingSpec === 'function'
       ? WR.getSentenceGroupingSpec(sentences)
@@ -208,6 +212,8 @@
 
     return {
       sentences,
+      minSentences,
+      maxSentences,
       groups: [...groupingSpec.groups],
       mode: groupingSpec.mode,
       groupingLabel: groupingSpec.label,
@@ -361,11 +367,17 @@
 
     let sourceCopyHigh = false;
     if (m.mode === 'subject' && cleanItems.length) {
-      const srcTokens = cleanItems.map((x) => x.name).join(' ').replace(/[^가-힣\s]/g, '').split(/\s+/).filter((w) => w.length >= 2);
-      if (srcTokens.length >= 6) {
-        const uniq = Array.from(new Set(srcTokens));
+      const srcTokens = cleanItems
+        .map((x) => x.name)
+        .join(' ')
+        .replace(/[^가-힣\s]/g, '')
+        .split(/\s+/)
+        .filter((w) => w.length >= 2);
+      const uniq = Array.from(new Set(srcTokens));
+      // 짧은 교과 핵심어(덧셈·뺄셈·계산·원리 등) 오탐을 막기 위해 고유 단어 12개 이상의 긴 문장형 기준일 때만 검사
+      if (uniq.length >= 12) {
         const hitCnt = uniq.filter((w) => t.includes(w)).length;
-        if (hitCnt / uniq.length >= 0.65) {
+        if (hitCnt / uniq.length >= 0.75) {
           sourceCopyHigh = true;
           warnings.push('[D] 원문 복사율 과다 (핵심어 압축 필요)');
         }
@@ -400,8 +412,20 @@
       }
       if (GUARDRAILS_2026.duplicateGoRegex.test(t)) warnings.push('[D] 한 문장 내 ~고, 중복');
       if (bp) {
-        const sents = t.split(/\.\s*/).filter(Boolean);
-        if (sents.length !== bp.sentences) warnings.push(`[D] 목표 ${bp.sentences}문장 ≠ 실제 ${sents.length}문장`);
+        const sents = t.split(/[.!?]+/).map((s) => s.trim()).filter(Boolean);
+        const minSents = bp.minSentences || 1;
+        const maxSents = bp.maxSentences || Math.max(2, bp.sentences || 2);
+
+        if (t.length >= 140 && sents.length === 1) {
+          warnings.push('[D] 한 문장이 너무 깁니다 (140자 이상 · 2문장 분리 권장)');
+        } else if (t.length <= 130) {
+          // 80~120자(완충 포함 130자 이하) 분량에서는 1~2문장 모두 정상 통과
+          if (sents.length > maxSents) {
+            warnings.push(`[D] 문장이 너무 잘게 나뉨 (${sents.length}문장 · ${minSents}~${maxSents}문장 권장)`);
+          }
+        } else if (sents.length < minSents || sents.length > maxSents) {
+          warnings.push(`[D] 권장 ${minSents}~${maxSents}문장 ≠ 실제 ${sents.length}문장`);
+        }
       }
     }
 
@@ -660,7 +684,10 @@
     if (acts.length) promptParts.push(`[참고 수업 활동] ${acts.join(', ')}`);
     if (gradeLevelGuidance) promptParts.push(`[학년·성취수준 서술 가이드] ${gradeLevelGuidance}`);
     if (bp) {
-      promptParts.push(`[목표 문장 설계] 총 ${bp.sentences}문장 · 연결 구조(${bp.groupingLabel}) · ${bp.groupingGuide} · 기본 ${bp.defaultChars}자(하한 ${bp.minChars}자 ~ 상한 ${bp.maxChars}자, ±10자 완충) 범위 내로 간결하게 작성`);
+      const sentRangeLabel = bp.minSentences && bp.maxSentences && bp.minSentences !== bp.maxSentences
+        ? `${bp.minSentences}~${bp.maxSentences}문장(흐름에 맞게 자연 선택)`
+        : `총 ${bp.sentences}문장`;
+      promptParts.push(`[목표 문장 설계] ${sentRangeLabel} · 연결 구조(${bp.groupingLabel}) · ${bp.groupingGuide} · 기본 ${bp.defaultChars}자(하한 ${bp.minChars}자 ~ 상한 ${bp.maxChars}자, ±10자 완충) 범위 내로 간결하게 작성`);
     } else {
       promptParts.push(`[분량 가이드] 기본 ${defaultChars}자 내외(하한 ${minChars}자 ~ 상한 ${maxChars}자, ±10자 완충)로 짧고 간결하게 작성`);
     }
