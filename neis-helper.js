@@ -148,6 +148,8 @@
       const name = String(r2['이름'] || '').trim() || '(이름 없음)';
       const rawText = String(r2['최종 출력본(교사 수정)'] || r2['AI 중간 결과값'] || '');
       const text = normalizeNeisSingleLine(rawText);
+      const bytes = calcNeisBytes(text);
+      const guardStatus = r2._guardDetail && r2._guardDetail.status;
       return {
         idx,
         no,
@@ -155,7 +157,9 @@
         text,
         isEmpty: text.length === 0,
         chars: text.length,
-        bytes: calcNeisBytes(text)
+        bytes,
+        hasFail: text.length > 0 && guardStatus === 'fail',
+        overBytes: bytes > 1500
       };
     });
   }
@@ -764,13 +768,26 @@
     const total = entries.length;
     const totalFilled = entries.filter((e) => !e.isEmpty).length;
     const totalEmpty = total - totalFilled;
+    const failEntries = entries.filter((e) => e.hasFail);
+    const overByteEntries = entries.filter((e) => e.overBytes);
 
     const badgesEl = $('neisSummaryBadges');
     if (badgesEl) {
+      const failTip = escapeHtml(failEntries.map((e) => `${e.no}번 ${e.name}`).join(', '));
+      const byteTip = escapeHtml(overByteEntries.map((e) => `${e.no}번 ${e.name}(${e.bytes}B)`).join(', '));
+      const failBadgeHtml = failEntries.length > 0
+        ? `<span title="위반 학생: ${failTip}" class="px-2 py-0.5 rounded-full bg-rose-100 border border-rose-300 text-rose-800 font-extrabold">❌ 위반 ${failEntries.length}명</span>`
+        : '';
+      const byteBadgeHtml = overByteEntries.length > 0
+        ? `<span title="1,500B 초과 학생: ${byteTip}" class="px-2 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-amber-900 font-extrabold">⚠️ 1,500B 초과 ${overByteEntries.length}명</span>`
+        : '';
+
       badgesEl.innerHTML = `
         <span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">전체 ${total}명</span>
         <span class="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700">작성 ${totalFilled}명</span>
         ${totalEmpty > 0 ? `<span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800">빈 칸 ${totalEmpty}명</span>` : ''}
+        ${failBadgeHtml}
+        ${byteBadgeHtml}
       `;
     }
 
@@ -882,6 +899,10 @@
     const ctx = resolveCtx(ctxOrGetter);
     if (!ctx) return;
     bindEvents(ctxOrGetter);
+
+    if (typeof ctx.revalidateAllTab2Rows === 'function') {
+      ctx.revalidateAllTab2Rows(true);
+    }
 
     helperState.startIndex = 0;
     if ($('neisTabCountSelect')) $('neisTabCountSelect').value = String(helperState.tabCount);
