@@ -210,6 +210,13 @@
     '해결함', '탐구함', '실천함', '표현함', '협력함', '소통함', '경청함'
   ]);
 
+  // 1음절 본용언·보조용언 명사형 종결 허용 목록 (예: '읽고 씀.', '다져 감.', '알게 됨.', '문제를 풂.')
+  const SINGLE_CHAR_EUMSEUM_ENDINGS = Object.freeze([
+    '함', '임', '됨', '짐', '감', '옴', '봄', '냄', '씀', '줌', '둠', '남',
+    '앎', '듦', '끎', '풂', '뜀', '쥼', '섬', '탐', '쉼', '폄', '켬', '끔',
+    '침', '낌', '띰', '걺', '돎', '붊', '욺', '놂'
+  ]);
+
   // 종성이 ㅁ/ㄻ이지만 문장 끝 단독 종결 시 용언 명사형이 아닌 순수 체언(명사) 예외 목록
   const NON_PREDICATE_M_NOUNS = Object.freeze([
     '마음', '이름', '그림', '모음', '자음', '사물함', '보관함', '우편함', '교구함',
@@ -307,6 +314,7 @@
   // =========================================================================
   // 7. 형태론적 판별·정제 엔진 및 공용 도우미 함수
   // =========================================================================
+  const SINGLE_CHAR_EUMSEUM_SET = new Set(SINGLE_CHAR_EUMSEUM_ENDINGS);
   const NON_PREDICATE_NOUN_SET = new Set(NON_PREDICATE_M_NOUNS);
   const NON_CONNECTIVE_GO_SET = new Set(NON_CONNECTIVE_GO_WORDS);
 
@@ -325,7 +333,8 @@
   /**
    * 표준국어대사전 명사형 전성어미(-(으)ㅁ) 기반 문장 종결 유효성 검사
    * - 모든 문장 단위가 마침표(.)로 끝나며 마지막 음절 종성이 'ㅁ'(16) 또는 'ㄻ'(10)인지 확인
-   * - 순수 체언(명사) 단독 종결('마음.', '이름.', '그림.' 등) 및 하십시오/해요체('다.', '요.') 차단
+   * - 1음절 어절은 실제 서술어 명사형('씀.', '감.', '됨.', '앎.' 등)만 허용하고 '밤.', '꿈.', '힘.' 등은 차단
+   * - 2음절 이상은 순수 체언(명사) 단독 종결('마음.', '이름.', '그림.' 등) 및 하십시오/해요체('다.', '요.') 차단
    */
   function isValidEumseumEnding(text) {
     const src = String(text || '').trim();
@@ -342,7 +351,10 @@
       const words = seg.split(/\s+/).filter(Boolean);
       const lastWord = words[words.length - 1] || '';
       const cleanWord = lastWord.replace(/[^가-힣]/g, '');
-      if (cleanWord.length < 2) return false;
+      if (!cleanWord) return false;
+      if (cleanWord.length === 1) {
+        return SINGLE_CHAR_EUMSEUM_SET.has(cleanWord);
+      }
       if (NON_PREDICATE_NOUN_SET.has(cleanWord)) return false;
       return hasEumseumJongseong(cleanWord);
     });
@@ -585,6 +597,7 @@
     MODE_LENGTH_GUIDES,
     MEMO_STOPWORDS,
     EUMSEUM_ENDINGS,
+    SINGLE_CHAR_EUMSEUM_ENDINGS,
     NON_PREDICATE_M_NOUNS,
     NON_CONNECTIVE_GO_WORDS,
     TIGHT_PARALLEL_GO_PAIRS,
