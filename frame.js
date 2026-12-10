@@ -2,7 +2,7 @@
  * 초등 수행평가·창체·행발 올인원 AI 워크스페이스 - 프레임·모달·시각화 모듈 (frame.js)
  *
  * [역할 - 4-1 ~ 4-5단계 통합]
- * - 4-1: 평가 설정 마법사 모달(#evalSetupModal), 헤더 시트명 배지, 3색 분포 바, 행 높이 제어
+ * - 4-1: 평가 설정 마법사 모달(#evalSetupModal), 새 시트 데이터 격리·초기화, 헤더 시트명 배지, 3색 분포 바, 행 높이 제어
  * - 4-3: 일괄 선택·원클릭 일괄 적용 툴바(#frameBatchBarMount), Shift+클릭 범위 선택, 되돌리기
  * - 4-4: 명단 일괄 붙여넣기, 우리 반 명단 저장/불러오기, 샘플 5명, 장문 상세 메모장(⤢), 행 삭제
  * - 4-5: 백업·가이드 탭(#frameBackupTabMount) — JSON 백업/미리보기 복원 & 단축키·연동 가이드
@@ -27,6 +27,12 @@
     { value: '성장', label: '🌱 성장', activeCls: 'bg-amber-500 text-white border-amber-500 shadow-sm', idleCls: 'bg-white text-amber-700 border-amber-200 hover:bg-amber-50' },
     { value: '지원', label: '💛 지원', activeCls: 'bg-rose-500 text-white border-rose-500 shadow-sm', idleCls: 'bg-white text-rose-700 border-rose-200 hover:bg-rose-50' }
   ];
+
+  const NEW_SHEET_DATA_MODE_LABELS = Object.freeze({
+    roster_only: '👥 명단만 유지 · 이전 평가·AI 결과 초기화',
+    empty: '📄 완전히 빈 시트로 시작 (명단 포함 전체 비우기)',
+    clone_current: '📋 현재 화면 입력·결과 그대로 복제'
+  });
 
   const setupDraft = {
     items: [],
@@ -100,7 +106,7 @@
   }
 
   // =========================================================================
-  // 2. 평가 설정 마법사 모달 (4-1단계)
+  // 2. 평가 설정 마법사 모달 (4-1단계 + 새 시트 이전 데이터 격리·초기화)
   // =========================================================================
   function buildEvalSetupModalHtml() {
     return `
@@ -228,21 +234,103 @@
           </div>
           <div id="setupActivitiesChips" class="flex flex-wrap gap-1.5 min-h-[28px]"></div>
         </section>
+
+        <section id="setupDataIsolationSection" class="space-y-2.5 pt-2 border-t border-slate-100">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3 class="text-sm font-extrabold text-slate-800">5. 새 시트 생성 시 데이터 준비 방식</h3>
+            <span class="text-[11px] text-slate-500 font-semibold">[현재 시트에 설정만 적용] 버튼에는 영향을 주지 않습니다.</span>
+          </div>
+
+          <div id="setupLocalDataHint" class="hidden p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-800">
+            💡 아직 구글시트에 연동되지 않은 로컬 입력 자료가 있습니다. 지금 화면의 자료를 그대로 새 시트에 저장하려면 <strong>3번(복제)</strong>을 선택해 주세요.
+          </div>
+
+          <div class="grid grid-cols-1 gap-2">
+            <label class="flex items-start gap-2.5 p-3 rounded-2xl border border-indigo-200 bg-indigo-50/50 hover:bg-indigo-50 cursor-pointer transition">
+              <input type="radio" name="setupNewSheetDataMode" value="roster_only" checked class="mt-0.5 accent-indigo-600" />
+              <div class="space-y-0.5">
+                <div class="font-extrabold text-slate-900">1. 👥 명단(번호·이름)만 유지하고 이전 평가·AI 결과 초기화 <span class="ml-1 px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[10px]">기본 추천</span></div>
+                <div class="text-[11px] text-slate-600">같은 반에서 다른 과목·새 평가를 시작할 때 권장합니다. 이전 성취도·관찰메모·AI 결과·최종 출력본을 모두 비워 섞임을 원천 차단합니다.</div>
+              </div>
+            </label>
+
+            <label class="flex items-start gap-2.5 p-3 rounded-2xl border border-slate-200 bg-white hover:bg-slate-50 cursor-pointer transition">
+              <input type="radio" name="setupNewSheetDataMode" value="empty" class="mt-0.5 accent-indigo-600" />
+              <div class="space-y-0.5">
+                <div class="font-extrabold text-slate-900">2. 📄 완전히 빈 시트로 시작 (명단 포함 전체 비우기)</div>
+                <div class="text-[11px] text-slate-600">학생 행을 0명으로 비운 백지 시트를 만듭니다. 새 학기나 다른 학급 명단을 새로 붙여넣을 때 적합합니다.</div>
+              </div>
+            </label>
+
+            <label class="flex items-start gap-2.5 p-3 rounded-2xl border border-slate-200 bg-white hover:bg-slate-50 cursor-pointer transition">
+              <input type="radio" name="setupNewSheetDataMode" value="clone_current" class="mt-0.5 accent-indigo-600" />
+              <div class="space-y-0.5">
+                <div class="font-extrabold text-slate-900">3. 📋 현재 화면의 입력·결과 그대로 복제해 새 시트로 저장</div>
+                <div class="text-[11px] text-slate-600">로컬에서 먼저 작업해 둔 입력·AI 결과를 처음으로 구글시트에 저장하거나 현재 시트를 복제 백업할 때 사용합니다.</div>
+              </div>
+            </label>
+          </div>
+        </section>
       </div>
 
       <div class="px-6 py-4 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
-        <label class="flex items-center gap-2 text-xs font-bold text-slate-600 cursor-pointer">
-          <input type="checkbox" id="setupSeedRowsChk" checked class="accent-indigo-600" />
-          <span>새 시트 준비 시 현재 학생 데이터 함께 담기</span>
-        </label>
+        <div id="setupDataModeFooterHint" class="text-[11px] font-extrabold text-indigo-700">
+          새 시트 방식: 👥 명단만 유지 · 이전 평가·AI 결과 초기화
+        </div>
         <div class="flex flex-wrap items-center gap-2">
           <button type="button" id="cancelEvalSetupBtn" class="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold">취소</button>
-          <button type="button" id="applyEvalSetupLocalBtn" class="px-4 py-2 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-extrabold">설정만 적용</button>
-          <button type="button" id="confirmEvalSetupCreateBtn" class="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm">✅ 확인 및 단축 시트 준비</button>
+          <button type="button" id="applyEvalSetupLocalBtn" class="px-4 py-2 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-extrabold">현재 시트에 설정만 적용</button>
+          <button type="button" id="confirmEvalSetupCreateBtn" class="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm">✅ 확인 및 새 시트 만들기</button>
         </div>
       </div>
     </div>
   </div>`;
+  }
+
+  function getSelectedNewSheetDataMode() {
+    const checked = document.querySelector('input[name="setupNewSheetDataMode"]:checked');
+    return (checked && checked.value) || 'roster_only';
+  }
+
+  function setSelectedNewSheetDataMode(mode) {
+    const target = document.querySelector(`input[name="setupNewSheetDataMode"][value="${mode}"]`);
+    if (target) target.checked = true;
+    updateSetupDataModeFooterHint();
+  }
+
+  function updateSetupDataModeFooterHint() {
+    const el = $('setupDataModeFooterHint');
+    if (!el) return;
+    const mode = getSelectedNewSheetDataMode();
+    el.textContent = `새 시트 방식: ${NEW_SHEET_DATA_MODE_LABELS[mode] || NEW_SHEET_DATA_MODE_LABELS.roster_only}`;
+  }
+
+  function hasMeaningfulWorkspaceContent(ctx) {
+    const ws = ctx && ctx.state && ctx.state.ws;
+    if (!ws) return false;
+    const rows1 = Array.isArray(ws.tab1Rows) ? ws.tab1Rows : [];
+    const rows2 = Array.isArray(ws.tab2Rows) ? ws.tab2Rows : [];
+    const hasTab2Text = rows2.some((r) =>
+      String(r['AI 중간 결과값'] || '').trim() || String(r['최종 출력본(교사 수정)'] || '').trim()
+    );
+    if (hasTab2Text) return true;
+    const items = (ws.meta && Array.isArray(ws.meta.items)) ? ws.meta.items : [];
+    return rows1.some((r) => {
+      if (String(r['종합관찰메모'] || '').trim()) return true;
+      return items.some((it) => {
+        const lv = String(r[it.name] || '').trim();
+        const memo = typeof ctx.getItemMemo === 'function' ? ctx.getItemMemo(r, it.name).trim() : '';
+        return Boolean(lv || memo);
+      });
+    });
+  }
+
+  function updateSetupLocalDataHint(ctx) {
+    const hintEl = $('setupLocalDataHint');
+    if (!hintEl) return;
+    const isLinked = Boolean(global.SheetsSync && typeof global.SheetsSync.isLinked === 'function' && global.SheetsSync.isLinked());
+    const showHint = !isLinked && hasMeaningfulWorkspaceContent(ctx);
+    hintEl.classList.toggle('hidden', !showHint);
   }
 
   function computeSetupShortTitle(ctx) {
@@ -387,6 +475,10 @@
 
     setupDraft.activities = Array.isArray(m.activities) ? [...m.activities] : [];
 
+    // 모달을 열 때마다 안전 기본값(명단만 유지 · 이전 평가 초기화)으로 재설정
+    setSelectedNewSheetDataMode('roster_only');
+    updateSetupLocalDataHint(ctx);
+
     renderSetupSubjectsAndDomains(m.subject || '국어');
     renderSetupItemsList();
     renderSetupActivitiesChips();
@@ -403,9 +495,27 @@
     }
   }
 
-  function applyEvalSetupDraftToMeta(ctx) {
+  function validateEvalSetupDraft(ctx) {
+    const m = (ctx && ctx.state && ctx.state.ws && ctx.state.ws.meta) || {};
+    if (m.mode === 'subject') {
+      const cleanedItems = setupDraft.items
+        .map((it) => ({ ...it, name: String(it.name || '').trim() }))
+        .filter((it) => it.name);
+      if (!cleanedItems.length) {
+        if (ctx.showToast) ctx.showToast('평가항목 이름을 최소 1개 이상 입력해 주세요.', 'warn');
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function applyEvalSetupDraftToMeta(ctx, options = {}) {
+    const migrateItems = options.migrateItems !== false;
+    const skipRender = Boolean(options.skipRender);
     const ws = ctx.state.ws;
     const m = ws.meta;
+
+    if (!validateEvalSetupDraft(ctx)) return false;
 
     m.year = Number($('setupYearSelect') ? $('setupYearSelect').value : m.year) || new Date().getFullYear();
     m.semester = Number($('setupSemesterSelect') ? $('setupSemesterSelect').value : m.semester) || 2;
@@ -418,28 +528,25 @@
         .map((it) => ({ ...it, name: String(it.name || '').trim() }))
         .filter((it) => it.name);
 
-      if (!cleanedItems.length) {
-        if (ctx.showToast) ctx.showToast('평가항목 이름을 최소 1개 이상 입력해 주세요.', 'warn');
-        return false;
+      // 현재 시트 수정(또는 복제) 시에만 항목명 변경에 따른 기존 학생 성취도·메모 이관 수행
+      if (migrateItems) {
+        cleanedItems.forEach((it) => {
+          if (it.oldName && it.oldName !== it.name) {
+            (ws.tab1Rows || []).forEach((row) => {
+              if (Object.prototype.hasOwnProperty.call(row, it.oldName) && !Object.prototype.hasOwnProperty.call(row, it.name)) {
+                row[it.name] = row[it.oldName];
+                delete row[it.oldName];
+              }
+              const oldMemoKey = `${it.oldName}_메모`;
+              const newMemoKey = `${it.name}_메모`;
+              if (Object.prototype.hasOwnProperty.call(row, oldMemoKey) && !Object.prototype.hasOwnProperty.call(row, newMemoKey)) {
+                row[newMemoKey] = row[oldMemoKey];
+                delete row[oldMemoKey];
+              }
+            });
+          }
+        });
       }
-
-      // 항목명이 바뀐 경우 기존 학생 성취도·메모 데이터를 새 키로 안전 이전
-      cleanedItems.forEach((it) => {
-        if (it.oldName && it.oldName !== it.name) {
-          (ws.tab1Rows || []).forEach((row) => {
-            if (Object.prototype.hasOwnProperty.call(row, it.oldName) && !Object.prototype.hasOwnProperty.call(row, it.name)) {
-              row[it.name] = row[it.oldName];
-              delete row[it.oldName];
-            }
-            const oldMemoKey = `${it.oldName}_메모`;
-            const newMemoKey = `${it.name}_메모`;
-            if (Object.prototype.hasOwnProperty.call(row, oldMemoKey) && !Object.prototype.hasOwnProperty.call(row, newMemoKey)) {
-              row[newMemoKey] = row[oldMemoKey];
-              delete row[oldMemoKey];
-            }
-          });
-        }
-      });
 
       m.subject = $('setupSubjectSelect') ? $('setupSubjectSelect').value : m.subject;
       m.domain = $('setupDomainInput') ? $('setupDomainInput').value.trim() : '';
@@ -453,10 +560,57 @@
       m.clubActivityDesc = ($('setupClubDescInput') ? $('setupClubDescInput').value.trim() : '') || cd.clubActivityDesc;
     }
 
-    if (typeof ctx.renderHeaderAndMeta === 'function') ctx.renderHeaderAndMeta();
-    if (typeof ctx.renderTab1 === 'function') ctx.renderTab1();
-    if (typeof ctx.revalidateAllTab2Rows === 'function') ctx.revalidateAllTab2Rows(true);
+    if (!skipRender) {
+      if (typeof ctx.renderHeaderAndMeta === 'function') ctx.renderHeaderAndMeta();
+      if (typeof ctx.renderTab1 === 'function') ctx.renderTab1();
+      if (typeof ctx.revalidateAllTab2Rows === 'function') ctx.revalidateAllTab2Rows(true);
+    }
     return true;
+  }
+
+  /**
+   * 새 시트 준비 모드(roster_only | empty | clone_current)에 따라 브라우저 메모리를 깨끗하게 격리·초기화
+   */
+  function resetWorkspaceRowsForNewSheet(ctx, dataMode) {
+    const ws = ctx.state.ws;
+    const prevRows = Array.isArray(ws.tab1Rows) ? ws.tab1Rows : [];
+    let keptRosterCount = prevRows.length;
+
+    if (dataMode === 'roster_only') {
+      ws.tab1Rows = prevRows.map((r, idx) => {
+        const no = r['번호'] !== undefined && r['번호'] !== '' ? r['번호'] : idx + 1;
+        const name = String(r['이름'] || '').trim();
+        return createEmptyStudentRow(ctx, no, name, idx);
+      });
+      ws.tab2Rows = [];
+      keptRosterCount = ws.tab1Rows.length;
+    } else if (dataMode === 'empty') {
+      ws.tab1Rows = [];
+      ws.tab2Rows = [];
+      keptRosterCount = 0;
+    }
+
+    // 새 평가 시트는 잠금 해제 및 이전 비동기·교정·편집 임시 상태 완전 격리
+    ws.locked = false;
+    if (typeof ctx.state.workspaceEpoch === 'number') {
+      ctx.state.workspaceEpoch += 1;
+    }
+    ctx.state.inlineEditId = null;
+    if (ctx.state.pendingRepairDiffs) ctx.state.pendingRepairDiffs = {};
+    if (ctx.state.repairUndoMap) ctx.state.repairUndoMap = {};
+    batchState.undoStack = [];
+    batchState.lastCheckedIdx = -1;
+
+    return keptRosterCount;
+  }
+
+  function switchToTab1AfterNewSheet(ctx) {
+    const tab1Btn = $('switchTab1Btn');
+    if (tab1Btn) {
+      tab1Btn.click();
+    } else if (ctx && typeof ctx.renderTab1 === 'function') {
+      ctx.renderTab1();
+    }
   }
 
   // =========================================================================
@@ -814,11 +968,11 @@
     return out;
   }
 
-  function createEmptyStudentRow(ctx, no, name) {
+  function createEmptyStudentRow(ctx, no, name, seq = 0) {
     const m = (ctx.state && ctx.state.ws && ctx.state.ws.meta) || {};
     const cd = getCreativeDefaults(ctx);
     return {
-      _id: `stu_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      _id: `stu_${Date.now()}_${seq}_${Math.random().toString(36).slice(2, 7)}`,
       _checked: true,
       '번호': no,
       '이름': name,
@@ -871,8 +1025,8 @@
       { no: 5, name: '김은우', lvs: ['상', '상', '상'], memos: ['', '', ''], gen: '한글 규칙에 대한 이해도가 높고 친구를 잘 도움' }
     ];
 
-    ctx.state.ws.tab1Rows = samples.map((s) => {
-      const row = createEmptyStudentRow(ctx, s.no, s.name);
+    ctx.state.ws.tab1Rows = samples.map((s, idx) => {
+      const row = createEmptyStudentRow(ctx, s.no, s.name, idx);
       row['종합관찰메모'] = s.gen;
       items.forEach((it, i) => {
         row[it.name] = s.lvs[i % s.lvs.length];
@@ -1235,6 +1389,12 @@
       if ($('evalSetupModal')) $('evalSetupModal').classList.add('hidden');
     });
 
+    on('setupDataIsolationSection', 'change', (e) => {
+      if (e.target && e.target.name === 'setupNewSheetDataMode') {
+        updateSetupDataModeFooterHint();
+      }
+    });
+
     ['setupYearSelect', 'setupSemesterSelect', 'setupClassInput', 'setupShortTitleInput'].forEach((id) => {
       on(id, 'input', () => updateSetupTabPreview(resolveCtx()));
       on(id, 'change', () => updateSetupTabPreview(resolveCtx()));
@@ -1336,51 +1496,111 @@
       renderSetupActivitiesChips();
     });
 
+    // [현재 시트에 설정만 적용] — 현재 열려 있는 시트 수정용 (기존 학생 데이터 및 항목명 이관 유지)
     on('applyEvalSetupLocalBtn', 'click', () => {
       const ctx = resolveCtx();
       if (!ctx) return;
       if (typeof ctx.guardLocked === 'function' && ctx.guardLocked('평가 설정 변경')) return;
-      if (!applyEvalSetupDraftToMeta(ctx)) return;
+      if (!applyEvalSetupDraftToMeta(ctx, { migrateItems: true, skipRender: false })) return;
       if ($('evalSetupModal')) $('evalSetupModal').classList.add('hidden');
       if (typeof ctx.markDirtyAndScheduleSync === 'function') ctx.markDirtyAndScheduleSync(false);
-      if (ctx.showToast) ctx.showToast('✅ 평가 설정을 현재 워크스페이스에 반영했습니다.', 'success');
+      if (ctx.showToast) ctx.showToast('✅ 평가 설정을 현재 시트에 반영했습니다.', 'success');
     });
 
+    // [✅ 확인 및 새 시트 만들기] — 이전 시트 안전 마감 + 선택 방식에 따른 완전 격리·초기화 + 탭 1 자동 전환
     on('confirmEvalSetupCreateBtn', 'click', async () => {
       const ctx = resolveCtx();
       if (!ctx) return;
-      if (typeof ctx.guardLocked === 'function' && ctx.guardLocked('새 평가 시트 준비')) return;
-      if (!applyEvalSetupDraftToMeta(ctx)) return;
+      if (!validateEvalSetupDraft(ctx)) return;
 
       const shortTitle = computeSetupShortTitle(ctx);
-      const seedChk = $('setupSeedRowsChk');
-      const seedCurrentRows = seedChk ? seedChk.checked : true;
+      const dataMode = getSelectedNewSheetDataMode();
+      const hasGas = Boolean(global.SheetsSync && ctx.state.conn && ctx.state.conn.gasUrl);
 
-      if (!global.SheetsSync || !ctx.state.conn || !ctx.state.conn.gasUrl) {
-        if ($('evalSetupModal')) $('evalSetupModal').classList.add('hidden');
-        if (typeof ctx.saveLocal === 'function') ctx.saveLocal();
-        if (ctx.showToast) {
-          ctx.showToast('✅ 평가 설정을 적용했습니다. (구글시트 생성은 [🔑 GAS·AI] 연결 후 가능합니다.)', 'info');
-        }
-        return;
-      }
+      // 로컬 전용 모드에서 잠긴 워크스페이스를 직접 덮어쓰려는 경우에만 잠금 보호
+      if (!hasGas && typeof ctx.guardLocked === 'function' && ctx.guardLocked('새 평가 시작')) return;
 
       const btn = $('confirmEvalSetupCreateBtn');
       if (btn) {
         btn.disabled = true;
-        btn.textContent = '☁️ 시트 준비 중...';
+        btn.textContent = '☁️ 새 시트 준비 중...';
       }
+
+      const prevWsSnapshot = JSON.stringify(ctx.state.ws);
       try {
         const syncCtx = typeof ctx.getSyncContext === 'function' ? ctx.getSyncContext() : ctx;
-        const res = await global.SheetsSync.createPair(syncCtx, { title: shortTitle, seedCurrentRows });
+
+        // 1) 직전 연동 시트(예: 국어)에 미저장 변경분이 있으면 메타·행 변경 전에 먼저 안전 저장(Flush)
+        if (hasGas && typeof global.SheetsSync.hasUnsavedChanges === 'function' && global.SheetsSync.hasUnsavedChanges()) {
+          await global.SheetsSync.saveNow(syncCtx, { silent: true });
+        }
+
+        // 2) 새 평가 메타 적용 (복제 모드일 때만 항목명 이관 허용, 초기화 모드에서는 이관 차단)
+        if (!applyEvalSetupDraftToMeta(ctx, { migrateItems: dataMode === 'clone_current', skipRender: true })) {
+          return;
+        }
+
+        // 3) 선택 모드에 따라 메모리 격리·초기화 수행
+        const keptRosterCount = resetWorkspaceRowsForNewSheet(ctx, dataMode);
+
+        // 4) GAS 미연결 시 로컬 워크스페이스에 즉시 반영
+        if (!hasGas) {
+          if ($('evalSetupModal')) $('evalSetupModal').classList.add('hidden');
+          if (typeof ctx.renderHeaderAndMeta === 'function') ctx.renderHeaderAndMeta();
+          if (typeof ctx.revalidateAllTab2Rows === 'function') ctx.revalidateAllTab2Rows(true);
+          switchToTab1AfterNewSheet(ctx);
+          if (typeof ctx.saveLocal === 'function') ctx.saveLocal();
+
+          if (ctx.showToast) {
+            const msg = dataMode === 'roster_only'
+              ? `✨ 새 평가(${shortTitle})를 준비했습니다. 명단 ${keptRosterCount}명만 유지하고 이전 평가·AI 결과를 초기화했습니다.`
+              : dataMode === 'empty'
+                ? `✨ 새 빈 평가(${shortTitle})를 준비했습니다. (명단·평가 전체 초기화)`
+                : `✨ 현재 입력·결과를 유지해 새 평가(${shortTitle}) 설정을 적용했습니다.`;
+            ctx.showToast(msg, 'success');
+          }
+          return;
+        }
+
+        // 5) 깨끗하게 정제된 메모리 상태로 구글시트 새 페어(N-A / N-B) 생성
+        const res = await global.SheetsSync.createPair(syncCtx, {
+          title: shortTitle,
+          seedCurrentRows: dataMode !== 'empty',
+          skipFlushPrev: true
+        });
+
         if (res && res.ok) {
           if ($('evalSetupModal')) $('evalSetupModal').classList.add('hidden');
+          if (typeof ctx.renderHeaderAndMeta === 'function') ctx.renderHeaderAndMeta();
+          if (typeof ctx.revalidateAllTab2Rows === 'function') ctx.revalidateAllTab2Rows(true);
+          switchToTab1AfterNewSheet(ctx);
           renderHeaderSheetBadge(ctx);
+          if (typeof ctx.saveLocal === 'function') ctx.saveLocal();
+
+          if (ctx.showToast) {
+            const msg = dataMode === 'roster_only'
+              ? `✨ 새 시트 [${res.nameA}] 준비 완료! 명단 ${keptRosterCount}명만 유지하고 이전 평가·AI 결과를 모두 초기화했습니다.`
+              : dataMode === 'empty'
+                ? `✨ 새 빈 시트 [${res.nameA}] 준비 완료! (명단·평가 전체 초기화)`
+                : `✨ 현재 데이터를 복제해 새 시트 [${res.nameA}]를 준비했습니다.`;
+            ctx.showToast(msg, 'success');
+          }
+        } else {
+          // 네트워크·GAS 생성 실패 시 이전 워크스페이스 상태 완전 복구(유실 방지)
+          ctx.state.ws = JSON.parse(prevWsSnapshot);
+          if (typeof ctx.renderHeaderAndMeta === 'function') ctx.renderHeaderAndMeta();
+          if (typeof ctx.renderTab1 === 'function') ctx.renderTab1();
+          if (typeof ctx.revalidateAllTab2Rows === 'function') ctx.revalidateAllTab2Rows(true);
         }
+      } catch (err) {
+        ctx.state.ws = JSON.parse(prevWsSnapshot);
+        if (typeof ctx.renderHeaderAndMeta === 'function') ctx.renderHeaderAndMeta();
+        if (typeof ctx.renderTab1 === 'function') ctx.renderTab1();
+        if (ctx.showToast) ctx.showToast(`새 시트 준비 중 오류: ${(err && err.message) || err}`, 'error');
       } finally {
         if (btn) {
           btn.disabled = false;
-          btn.textContent = '✅ 확인 및 단축 시트 준비';
+          btn.textContent = '✅ 확인 및 새 시트 만들기';
         }
       }
     });
@@ -1489,10 +1709,10 @@
         saveRosterList(parsed);
       }
       if (replaceMode) {
-        ctx.state.ws.tab1Rows = parsed.map((p) => createEmptyStudentRow(ctx, p.no, p.name));
+        ctx.state.ws.tab1Rows = parsed.map((p, idx) => createEmptyStudentRow(ctx, p.no, p.name, idx));
       } else {
         const baseNo = (ctx.state.ws.tab1Rows || []).length;
-        parsed.forEach((p, i) => ctx.state.ws.tab1Rows.push(createEmptyStudentRow(ctx, baseNo + i + 1, p.name)));
+        parsed.forEach((p, i) => ctx.state.ws.tab1Rows.push(createEmptyStudentRow(ctx, baseNo + i + 1, p.name, i)));
       }
       if ($('rosterPasteModal')) $('rosterPasteModal').classList.add('hidden');
       if (typeof ctx.renderTab1 === 'function') ctx.renderTab1();
@@ -1533,10 +1753,10 @@
         return;
       }
       if (replaceMode) {
-        ctx.state.ws.tab1Rows = list.map((p) => createEmptyStudentRow(ctx, p.no, p.name));
+        ctx.state.ws.tab1Rows = list.map((p, idx) => createEmptyStudentRow(ctx, p.no, p.name, idx));
       } else {
         const baseNo = (ctx.state.ws.tab1Rows || []).length;
-        list.forEach((p, i) => ctx.state.ws.tab1Rows.push(createEmptyStudentRow(ctx, baseNo + i + 1, p.name)));
+        list.forEach((p, i) => ctx.state.ws.tab1Rows.push(createEmptyStudentRow(ctx, baseNo + i + 1, p.name, i)));
       }
       if ($('savedRosterModal')) $('savedRosterModal').classList.add('hidden');
       if (typeof ctx.renderTab1 === 'function') ctx.renderTab1();
