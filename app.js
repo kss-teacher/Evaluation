@@ -172,6 +172,10 @@
   }
 
   function copyNeisAll() {
+    if (global.NeisHelper && typeof global.NeisHelper.open === 'function') {
+      global.NeisHelper.open(getFrameContext);
+      return;
+    }
     if (typeof API.copyNeisAll === 'function') {
       API.copyNeisAll({ state, syncTab2RowsFromTab1, showToast });
     } else {
@@ -221,7 +225,7 @@
     box.addEventListener('wheel', (e) => {
       try {
         const target = e.target;
-        if (target && target.closest && target.closest('.modal-open, #connModal:not(.hidden), #loadSheetModal:not(.hidden), #createPairModal:not(.hidden), #evalSetupModal:not(.hidden), #rosterPasteModal:not(.hidden), #savedRosterModal:not(.hidden), #detailMemoModal:not(.hidden)')) {
+        if (target && target.closest && target.closest('.modal-open, #connModal:not(.hidden), #loadSheetModal:not(.hidden), #createPairModal:not(.hidden), #evalSetupModal:not(.hidden), #rosterPasteModal:not(.hidden), #savedRosterModal:not(.hidden), #detailMemoModal:not(.hidden), #neisHelperModal:not(.hidden)')) {
           return;
         }
         const canScrollY = box.scrollHeight > box.clientHeight + 1;
@@ -1431,6 +1435,9 @@
     }
     if (global.FindReplace && typeof global.FindReplace.init === 'function') {
       global.FindReplace.init(getFrameContext);
+    }
+    if (global.NeisHelper && typeof global.NeisHelper.bindEvents === 'function') {
+      global.NeisHelper.bindEvents(getFrameContext);
     }
     if (global.SheetsSync) {
       if (typeof global.SheetsSync.bindModalEvents === 'function') {
