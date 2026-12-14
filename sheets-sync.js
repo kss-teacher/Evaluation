@@ -227,7 +227,7 @@
     const cols = ['번호', '이름'];
     if (mode === 'subject') {
       const nonItemSet = new Set([
-        '번호', '이름', '학년', '반', '개별고정활동', '종합관찰메모',
+        '번호', '이름', '학년', '반', '개별고정활동', '개별고정활동_메모', '종합관찰메모',
         '최종동기화', '최종동기화일시', '최종 수정일시', '동기화일시'
       ]);
       const rawItems = (meta && Array.isArray(meta.items) && meta.items.length)
@@ -244,6 +244,7 @@
         cols.push(name);
         cols.push(`${name}_메모`);
       });
+      cols.push('개별고정활동', '개별고정활동_메모');
     } else if (mode === 'creative_auto_club') {
       cols.push('자율·자치 활동', '자율·자치 참여도', '자율·자치 역할·메모', '동아리명');
     } else if (mode === 'creative_career') {
@@ -275,6 +276,10 @@
       headersA.forEach((col) => {
         if (col === '번호') {
           obj[col] = r['번호'] !== undefined && r['번호'] !== '' ? r['번호'] : idx + 1;
+          return;
+        }
+        if (col === '개별고정활동_메모') {
+          obj[col] = r['개별고정활동_메모'] == null ? '' : String(r['개별고정활동_메모']);
           return;
         }
         if (/_메모$/.test(col)) {
@@ -323,7 +328,7 @@
     const loadedMeta = res.meta || {};
     const prevMeta = ws.meta || {};
     const nonItemSet = new Set([
-      '번호', '이름', '학년', '반', '개별고정활동', '종합관찰메모',
+      '번호', '이름', '학년', '반', '개별고정활동', '개별고정활동_메모', '종합관찰메모',
       '최종동기화', '최종동기화일시', '최종 수정일시', '동기화일시',
       '자율·자치 활동', '자율·자치 참여도', '자율·자치 역할·메모', '동아리명',
       '진로 흥미·특기', '진로 활동', '진로 역할·메모',
@@ -368,7 +373,7 @@
     const rawB = Array.isArray(res.tab2Rows) ? res.tab2Rows : [];
     const nowStamp = Date.now();
 
-    // 1) A형 시트 행 복원 (구버전 '메모(항목명)' → '항목명_메모' 자동 정규화)
+    // 1) A형 시트 행 복원 (구버전 '메모(항목명)' → '항목명_메모' 자동 정규화 및 개별고정활동·메모 기본값 보장)
     ws.tab1Rows = rawA.map((src, idx) => {
       const row = {
         _id: `stu_${nowStamp}_${idx}`,
@@ -387,6 +392,8 @@
       });
       if (row['번호'] === undefined || row['번호'] === '') row['번호'] = idx + 1;
       if (row['이름'] === undefined) row['이름'] = '';
+      if (row['개별고정활동'] === undefined) row['개별고정활동'] = '';
+      if (row['개별고정활동_메모'] === undefined) row['개별고정활동_메모'] = '';
       if (row['종합관찰메모'] === undefined) row['종합관찰메모'] = '';
       return row;
     });
