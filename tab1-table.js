@@ -4,7 +4,7 @@
  * [역할]
  * - 탭 1 고속 입력 테이블(renderTab1) 및 입력칸 자동 높이 조절(autoResizeTa / resizeAllTab1Textareas)
  * - 4색 성취수준 칩(상/중/성장/지원), 항목별·종합 관찰 메모, 창체·행발 입력 셀 렌더링
- * - '개별고정활동' 다중 선택 칩 & 스크롤 잘림 없는 공용 플로팅 체크 팝오버(openFixedActPopover)
+ * - '개별고정활동' 다중 선택 칩 & 스크롤 잘림 없는 공용 플로팅 체크 팝오버(전체 선택/해제 포함)
  * - 학생 1명 추가(addStudentRow) 및 탭 1 전용 클릭·입력·키보드(Tab/Enter/Alt+방향키) 이벤트 관리
  */
 (function (global) {
@@ -257,7 +257,7 @@
   }
 
   // =========================================================================
-  // 3. '개별고정활동' 다중 선택 칩 & 공용 플로팅 체크 팝오버
+  // 3. '개별고정활동' 다중 선택 칩 & 공용 플로팅 체크 팝오버 (전체 선택/해제 포함)
   // =========================================================================
   function parseFixedActivities(rawVal) {
     const raw = String(rawVal == null ? '' : rawVal).trim();
@@ -310,6 +310,13 @@
         <span id="fixedActPopTitle" class="font-extrabold text-slate-800">수업 활동 다중 선택</span>
         <span id="fixedActPopWarnBadge" class="hidden px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-extrabold">120자 기준 1~2개 권장</span>
       </div>
+      <div id="fixedActPopSelectAllBar" class="hidden flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200/80">
+        <label class="inline-flex items-center gap-2 cursor-pointer font-extrabold text-slate-700 select-none">
+          <input type="checkbox" id="fixedActPopSelectAllChk" class="accent-indigo-600" />
+          <span id="fixedActPopSelectAllLabel">전체 선택</span>
+        </label>
+        <span id="fixedActPopSelectAllCount" class="text-[11px] font-bold text-slate-500 tabular-nums">(0 / 0)</span>
+      </div>
       <div id="fixedActPopList" class="max-h-48 overflow-y-auto space-y-1 pr-0.5"></div>
       <div class="flex items-center justify-between gap-1.5 pt-2 border-t border-slate-100">
         <button type="button" id="fixedActPopResetBtn" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold">🔄 자동 배정으로 초기화</button>
@@ -318,7 +325,35 @@
     `;
     document.body.appendChild(pop);
 
-    // 팝오버 내부 체크박스 토글
+    // 상단 [전체 선택 / 해제] 3단 상태 체크박스 토글
+    const selectAllChk = $('fixedActPopSelectAllChk');
+    if (selectAllChk) {
+      selectAllChk.addEventListener('change', () => {
+        if (!fixedActPopoverState.rowId) return;
+        const ctx = resolveCtx(ctxOrGetter);
+        if (!ctx || !ctx.state || !ctx.state.ws) return;
+        const row = (ctx.state.ws.tab1Rows || []).find((x) => x._id === fixedActPopoverState.rowId);
+        if (!row) return;
+
+        if (checkLocked(ctx, '개별고정활동 일괄 선택')) {
+          syncFixedActCellAndPopoverHeader(row);
+          return;
+        }
+
+        const itemChks = Array.from(pop.querySelectorAll('.fixed-act-pop-chk'));
+        const shouldSelectAll = Boolean(selectAllChk.checked);
+        itemChks.forEach((c) => { c.checked = shouldSelectAll; });
+
+        const nextNames = shouldSelectAll
+          ? itemChks.map((c) => c.dataset.actName || '').filter(Boolean)
+          : [];
+        row['개별고정활동'] = formatFixedActivities(nextNames);
+        syncFixedActCellAndPopoverHeader(row);
+        scheduleSync(ctx, false);
+      });
+    }
+
+    // 팝오버 내부 개별 체크박스 토글
     pop.addEventListener('change', (e) => {
       const chk = e.target.closest('.fixed-act-pop-chk');
       if (!chk || !fixedActPopoverState.rowId) return;
@@ -399,13 +434,41 @@
     if (warnEl) {
       warnEl.classList.toggle('hidden', selected.length < 3);
     }
+
+    // 전체 선택 / 해제 바 3단 상태 동기화
+    const pop = $('fixedActPopover');
+    const selectAllBar = $('fixedActPopSelectAllBar');
+    const selectAllChk = $('fixedActPopSelectAllChk');
+    const selectAllLabel = $('fixedActPopSelectAllLabel');
+    const selectAllCount = $('fixedActPopSelectAllCount');
+
+    if (pop && selectAllBar && selectAllChk && selectAllLabel && selectAllCount) {
+      const itemChks = Array.from(pop.querySelectorAll('.fixed-act-pop-chk'));
+      const totalCount = itemChks.length;
+
+      if (totalCount === 0) {
+        selectAllBar.classList.add('hidden');
+        selectAllChk.checked = false;
+        selectAllChk.indeterminate = false;
+      } else {
+        const checkedCount = itemChks.filter((c) => c.checked).length;
+        const isAllSelected = checkedCount === totalCount;
+        const isPartialSelected = checkedCount > 0 && checkedCount < totalCount;
+
+        selectAllBar.classList.remove('hidden');
+        selectAllChk.checked = isAllSelected;
+        selectAllChk.indeterminate = isPartialSelected;
+        selectAllLabel.textContent = isAllSelected ? '전체 해제' : '전체 선택';
+        selectAllCount.textContent = `(${checkedCount} / ${totalCount})`;
+      }
+    }
   }
 
   function positionFixedActPopover(pop, triggerEl) {
     if (!pop || !triggerEl) return;
     const rect = triggerEl.getBoundingClientRect();
     const popW = 256;
-    const popH = pop.offsetHeight || 240;
+    const popH = pop.offsetHeight || 275;
     const margin = 8;
 
     let left = rect.left;
@@ -511,7 +574,7 @@
     } else if (m.mode === 'creative_auto_club') {
       headHtml += `
         <th class="px-2.5 py-2 min-w-[160px] text-left border-r border-slate-200">자율·자치 활동</th>
-        <th class="px-2 py-2 min-w-[118px] text-left border-r border-slate-200">참여도</th>
+        <th class="px-2.5 py-2 min-w-[118px] text-left border-r border-slate-200">참여도</th>
         <th class="px-2.5 py-2 min-w-[185px] text-left border-r border-slate-200">역할·메모</th>
         <th class="px-2 py-2 min-w-[132px] text-left border-r border-slate-200">동아리명</th>`;
     } else if (m.mode === 'creative_career') {
@@ -729,12 +792,12 @@
         const targetAct = removeChipBtn.dataset.removeFixedAct || '';
         const nextList = parseFixedActivities(row['개별고정활동']).filter((x) => x !== targetAct);
         row['개별고정활동'] = formatFixedActivities(nextList);
-        syncFixedActCellAndPopoverHeader(row);
         if (fixedActPopoverState.rowId === row._id && $('fixedActPopover') && !$('fixedActPopover').classList.contains('hidden')) {
           $('fixedActPopover').querySelectorAll('.fixed-act-pop-chk').forEach((chk) => {
             chk.checked = nextList.includes(chk.dataset.actName || '');
           });
         }
+        syncFixedActCellAndPopoverHeader(row);
         scheduleSync(ctx, false);
         return;
       }
