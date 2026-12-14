@@ -245,6 +245,7 @@
         });
       } else {
         target.scrollIntoView({ block: 'center', inline: 'nearest' });
+      }
       return true;
     }
     return false;
