@@ -346,6 +346,10 @@
         const txt = getItemMemo(r1, it.name).trim();
         if (txt) out.push({ label: `${it.name} 메모`, text: txt });
       });
+      const actMemo = String(r1['개별고정활동_메모'] || '').trim();
+      if (actMemo) {
+        out.push({ label: '수업 활동 관찰 메모', text: actMemo });
+      }
     } else if (m.mode === 'creative_auto_club') {
       const t1 = String(r1['자율·자치 역할·메모'] || '').trim();
       if (t1) out.push({ label: '자율·자치 역할·메모', text: t1 });
@@ -374,6 +378,13 @@
         const memo = getItemMemo(r1, it.name).trim();
         return `${it.name}:${r1[it.name] || '미입력'}${memo ? `(${memo})` : ''}`;
       });
+      const fixedAct = String(r1['개별고정활동'] || '').trim();
+      const fixedActMemo = String(r1['개별고정활동_메모'] || '').trim();
+      if (fixedAct && fixedAct !== '(자동 배정)') {
+        parts.push(`활동:${fixedAct}${fixedActMemo ? `(${fixedActMemo})` : ''}`);
+      } else if (fixedActMemo) {
+        parts.push(`활동메모:${fixedActMemo}`);
+      }
       if (String(r1['종합관찰메모'] || '').trim()) parts.push(`종합:${String(r1['종합관찰메모']).trim()}`);
       return parts.join(' | ');
     }
