@@ -191,6 +191,7 @@
       isSystemLimit: false,
       note: '교과 서술 권장 기준: 하한 80자 · 기본값 100자 · 상한 120자 (±10자 경고 완충)'
     },
+    creative: { recommendedMin: 80, recommendedDefault: 100, recommendedMax: 120, warnBuffer: 10, isSystemLimit: false, note: '창의적 체험활동 권장 기준: 80~120자 (±10자 경고 완충)' },
     creative_auto_club: { recommendedMin: 80, recommendedDefault: 100, recommendedMax: 120, warnBuffer: 10, isSystemLimit: false, note: '창체(자율·동아리) 권장 기준: 80~120자 (±10자 경고 완충)' },
     creative_career: { recommendedMin: 80, recommendedDefault: 100, recommendedMax: 120, warnBuffer: 10, isSystemLimit: false, note: '창체(진로) 권장 기준: 80~120자 (±10자 경고 완충)' },
     behavior: { recommendedMin: 80, recommendedDefault: 100, recommendedMax: 120, warnBuffer: 10, isSystemLimit: false, note: '행동특성·종합의견 권장 기준: 80~120자 (±10자 경고 완충)' }
@@ -265,9 +266,13 @@
     '영어': ['기초 표현을 듣고 의미를 바르게 이해함', '상황에 맞는 낱말과 문장으로 자신 있게 말함', '흥미를 가지고 짝 활동에 적극적으로 참여함'],
     '통합교과': ['주변 환경에 호기심을 가지고 즐겁게 탐색함', '친구와 어울리며 바른 생활 습관을 다져 감', '몸과 마음으로 느낀 점을 풍부하게 표현함'],
     '창체': ['맡은 역할을 끝까지 책임감 있게 수행함', '모둠원과 의견을 조율하며 협력적 분위기를 이끌어 냄', '자신의 흥미와 적성을 꾸준히 탐색해 나감'],
+    '자율·자치': ['학급 회의에서 친구의 의견을 경청하며 합리적인 대안을 제시함', '학급 규칙과 공동체 약속을 스스로 실천하며 모범을 보임', '학교 행사와 계기교육의 의미를 이해하고 적극적으로 참여함'],
+    '동아리': ['동아리 활동 주제에 호기심을 가지고 친구들과 협력하여 탐구함', '자신의 재능과 흥미를 살려 동아리 활동에 꾸준히 참여함', '모둠원과 역할을 나누어 창의적인 결과물을 완성함'],
+    '진로': ['자신의 강점과 흥미를 탐색하며 미래의 꿈을 구체화해 나감', '다양한 직업의 세계를 이해하고 자신의 적성과 연결 지어 생각함', '진로 체험 활동에 적극적으로 참여하며 배운 점을 성실히 정리함'],
     '행발': ['또래를 배려하며 원만한 교우 관계를 형성함', '스스로 할 일을 계획하고 성실히 실천함', '어려운 과제에도 포기하지 않고 도전하는 태도가 돋보임']
   });
 
+  // 하위 호환용 참고 상수 (기존 모듈 전환 완료 시까지 유지)
   const CREATIVE_DEFAULTS = Object.freeze({
     clubName: '창의탐구동아리',
     clubActivityDesc: '주제 탐구 및 협력 활동 참여',
@@ -278,97 +283,93 @@
   });
 
   // =========================================================================
-  // 6-2. 문장 수·연결 방식 규칙 (1~3문장 '~고, ~며' / 4문장 2+2 / 5문장 3+2 / 6+문장 3+3)
+  // 6-1. 2022 개정 창의적 체험활동 3영역(자율·자치 / 동아리 / 진로) & 행발 프리셋
   // =========================================================================
-  const SENTENCE_CONNECTION_RULES = Object.freeze({
-    shortChainMaxSentences: 3,
-    shortChainConnectors: Object.freeze(['~고,', '~며']),
-    groupingByCount: Object.freeze({
-      4: Object.freeze([2, 2]),
-      5: Object.freeze([3, 2]),
-      6: Object.freeze([3, 3])
+  const CREATIVE_2022_AREAS = Object.freeze({
+    autonomy: Object.freeze({
+      id: 'autonomy',
+      label: '자율·자치활동',
+      shortLabel: '자율·자치',
+      icon: '🌱',
+      recommendedDomains: Object.freeze([
+        '자치·적응활동',
+        '주제 탐구활동',
+        '행사·안전·계기교육',
+        '프로젝트 봉사활동'
+      ]),
+      defaultItems: Object.freeze([
+        Object.freeze({ name: '학급 자치·역할 수행', category: '가치·태도' }),
+        Object.freeze({ name: '학급 행사·계기교육 참여', category: '과정·기능' })
+      ]),
+      neisOutputOptions: Object.freeze([
+        '자율·자치 단독 서술',
+        '동아리활동과 통합 서술'
+      ]),
+      topicLabel: '학기 중점 주제 · 학급 특색 목표 (선택)',
+      topicPlaceholder: '예: 서로 존중하는 학급 문화 만들기, 안전·생명존중 계기교육'
     }),
-    defaultLongGroup: Object.freeze([3, 3]),
-    guidanceByGradeBand: Object.freeze({
-      '1-2': '1~2학년 저학년군: 구체적 감각·활동·기초 습관 중심의 쉽고 따뜻한 교사 관찰 언어 사용',
-      '3-4': '3~4학년 중학년군: 활동 과정과 이해·표현의 연결, 모둠 협력 모습을 균형 있게 서술',
-      '5-6': '5~6학년 고학년군: 탐구 과정·근거 활용·자기주도적 역할 수행과 성장 맥락을 자연스럽게 서술'
+    club: Object.freeze({
+      id: 'club',
+      label: '동아리활동',
+      shortLabel: '동아리',
+      icon: '🎨',
+      recommendedDomains: Object.freeze([
+        '예술·문화·스포츠',
+        '학술·과학·탐구',
+        '생활실습·노작',
+        '정보통신·AI·디지털',
+        '교내·지역사회 봉사'
+      ]),
+      defaultItems: Object.freeze([
+        Object.freeze({ name: '동아리 주제 탐구·실습', category: '과정·기능' }),
+        Object.freeze({ name: '모둠 협력 및 역할 수행', category: '가치·태도' })
+      ]),
+      clubTypes: Object.freeze([
+        '교육과정 내 동아리',
+        '자율동아리'
+      ]),
+      clubIntroMaxChars: 30, // 2026 초등 NEIS 기재요령: 동아리명 및 소개 30자 이내 권장
+      topicLabel: '동아리명 (빈칸 기본 · 필요 시 입력)',
+      topicPlaceholder: '동아리명을 입력하세요 (미입력 시 활동 내용 중심으로 서술)',
+      introLabel: '동아리 활동 소개 (NEIS 30자 이내 권장)',
+      introPlaceholder: '예: 생활 속 과학 원리를 실험으로 탐구하는 활동'
     }),
-    guidanceByLevel: Object.freeze({
-      '상': '성취수준 상: 핵심 내용의 안정적 이해·적용과 심화·확장 모습을 강조',
-      '중': '성취수준 중: 주요 학습 내용 이해와 활동 수행의 꾸준함을 균형 있게 서술',
-      '성장': '성취수준 성장: 배워 가는 과정에서의 긍정적 변화와 시도·노력을 중심으로 서술',
-      '지원': '성취수준 지원: 구체적 안내·도움 속에서의 참여와 기초 다지기 과정을 비난 없이 성장 언어로 서술'
+    career: Object.freeze({
+      id: 'career',
+      label: '진로활동',
+      shortLabel: '진로',
+      icon: '🧭',
+      recommendedDomains: Object.freeze([
+        '자기 이해 활동',
+        '진로 인식·탐색',
+        '진로 체험·계획'
+      ]),
+      defaultItems: Object.freeze([
+        Object.freeze({ name: '자기 이해·흥미 탐색', category: '지식·이해' }),
+        Object.freeze({ name: '진로 체험·직업 탐색', category: '과정·기능' })
+      ]),
+      topicLabel: '진로 중점 활동 · 학년 진로 목표 (선택)',
+      topicPlaceholder: '예: 나의 강점과 가치관 탐색, 다양한 직업 세계 이해'
     })
   });
 
-  // 구문 통제 정규식 및 2026 기재요령 가드레일 (index.html & repair-engine.js 공용 SSOT)
-  const RECORD_GUARDRAILS_2026 = Object.freeze({
-    awardAndInstitutionTerms: CAUTION_TERMS_2026,
-    forbiddenSymbolsRegex: /[①-⑮★☆♥♡※◆◇■□●○▲△▶▷☞☎]/,
-    midClauseEndingRegex: /(?:[가-힣]{1,3}\s+(?:감|함|임|됨|봄|옴|냄|씀|남|듦|끎|풂)|(?!(?:사물함|보관함|우편함|교구함|준비물함|도서함|포함),)[가-힣]*(?:[가-힣]함|[가-힣]됨|나감|보임|지님|읽음|여김|익힘|이룸|갖춤|돋보임|기대됨|뛰어남|우수함|두드러짐|알아냄|나타냄|드러냄|자라남|나눔|살핌|만듦|이끎|가꿈|빛남|있음|없음|높음|낮음|많음|적음|좋음|깊음|넓음|바름|다름|같음)),\s+/,
-    validEndNoDotRegex: new RegExp(`[가-힣](?:${EUMSEUM_ENDINGS.join('|')})$`),
-    validEndWithDotRegex: new RegExp(`[가-힣](?:${EUMSEUM_ENDINGS.join('|')})\\.$`),
-    pastTenseEndingRegex: /(?:이었음|였음|했음|되었음|보였음|나타냈음)(?:[.,\s]|$)/,
-    politeEndingRegex: /(?:합니다|습니다|해요|이에요|예요|입니다)(?:[.!?\s]|$)/,
-    negativePhraseRegex: /(?:못함|부족함|미흡함)/,
-    duplicateGoRegex: /고,\s*[^.]+고,/
-  });
+  // 행동특성 및 종합의견 추천 행동영역 프리셋 칩 (클릭 시 가변 관찰항목에 즉시 추가/해제)
+  const BEHAVIOR_DOMAIN_PRESETS = Object.freeze([
+    '기본 생활 습관',
+    '기초 학습 습관',
+    '기초 학습 능력',
+    '수업 태도·발표',
+    '교우 관계·배려',
+    '공동체·책임감',
+    '성장·변화',
+    '앞으로의 기대'
+  ]);
 
-  // =========================================================================
-  // 7. 형태론적 판별·정제 엔진 및 공용 도우미 함수
-  // =========================================================================
-  const SINGLE_CHAR_EUMSEUM_SET = new Set(SINGLE_CHAR_EUMSEUM_ENDINGS);
-  const NON_PREDICATE_NOUN_SET = new Set(NON_PREDICATE_M_NOUNS);
-  const NON_CONNECTIVE_GO_SET = new Set(NON_CONNECTIVE_GO_WORDS);
-
-  /**
-   * 한글 음절의 받침(종성)이 명사형 전성어미 'ㅁ'(16) 또는 'ㄻ'(10)인지 유니코드 수학 분해로 판별
-   */
-  function hasEumseumJongseong(charOrStr) {
-    const s = String(charOrStr || '').trim();
-    if (!s) return false;
-    const code = s.charCodeAt(s.length - 1);
-    if (code < 0xac00 || code > 0xd7a3) return false;
-    const jong = (code - 0xac00) % 28;
-    return jong === 16 || jong === 10; // 16: ㅁ, 10: ㄻ
-  }
-
-  /**
-   * 표준국어대사전 명사형 전성어미(-(으)ㅁ) 기반 문장 종결 유효성 검사
-   * - 모든 문장 단위가 마침표(.)로 끝나며 마지막 음절 종성이 'ㅁ'(16) 또는 'ㄻ'(10)인지 확인
-   * - 1음절 어절은 실제 서술어 명사형('씀.', '감.', '됨.', '앎.' 등)만 허용하고 '밤.', '꿈.', '힘.' 등은 차단
-   * - 2음절 이상은 순수 체언(명사) 단독 종결('마음.', '이름.', '그림.' 등) 및 하십시오/해요체('다.', '요.') 차단
-   */
-  function isValidEumseumEnding(text) {
-    const src = String(text || '').trim();
-    if (!src || !/\.$/.test(src)) return false;
-
-    const segments = src
-      .split(/\.+/)
-      .map((seg) => seg.trim())
-      .filter(Boolean);
-
-    if (!segments.length) return false;
-
-    return segments.every((seg) => {
-      const words = seg.split(/\s+/).filter(Boolean);
-      const lastWord = words[words.length - 1] || '';
-      const cleanWord = lastWord.replace(/[^가-힣]/g, '');
-      if (!cleanWord) return false;
-      if (cleanWord.length === 1) {
-        return SINGLE_CHAR_EUMSEUM_SET.has(cleanWord);
-      }
-      if (NON_PREDICATE_NOUN_SET.has(cleanWord)) return false;
-      return hasEumseumJongseong(cleanWord);
-    });
-  }
-
-  /**
-   * 한글 맞춤법(쉼표 규정) 및 표준국어대사전 기반 '-고'/'-며' 정밀 쉼표 보정 함수
-   * - 비연결어미('그리고', '하고', '참고', '학교' 등) 및 짧은 밀착 병렬구('읽고 쓰며' 등) 보호
-   * - 긴 절 경계의 '-고' 뒤에만 '-고,'를 보완하고 한 문장 내 중복 '고,' 및 중복 쉼표(',,') 방지
-   */
+  const BEHAVIOR_DEFAULT_ITEMS = Object.freeze([
+    Object.freeze({ name: '기본 생활 습관', category: '가치·태도' }),
+    Object.freeze({ name: '수업 태도·발표', category: '과정·기능' }),
+    Object.freeze({ name: '교우 관계·배려', category: '가치·태도' })
+  ]);
   function normalizeGoMyeoComma(rawText) {
     let text = String(rawText || '').trim();
     if (!text) return '';
@@ -473,9 +474,51 @@
     if (subjectOrMode === '바른 생활' || subjectOrMode === '슬기로운 생활' || subjectOrMode === '즐거운 생활' || subjectOrMode === '건강한 생활') {
       return [...TEACHER_VERB_BANK['통합교과']];
     }
-    if (subjectOrMode === 'creative_auto_club' || subjectOrMode === 'creative_career') {
+    if (subjectOrMode === 'autonomy') {
+      return [...TEACHER_VERB_BANK['자율·자치']];
+    }
+    if (subjectOrMode === 'club') {
+      return [...TEACHER_VERB_BANK['동아리']];
+    }
+    if (subjectOrMode === 'career' || subjectOrMode === 'creative_career') {
+      return [...TEACHER_VERB_BANK['진로']];
+    }
+    if (subjectOrMode === 'creative' || subjectOrMode === 'creative_auto_club') {
       return [...TEACHER_VERB_BANK['창체']];
     }
+    if (subjectOrMode === 'behavior') {
+      return [...TEACHER_VERB_BANK['행발']];
+    }
+    return [...TEACHER_VERB_BANK['창체']];
+  }
+
+  /**
+   * 창의적 체험활동 3영역('autonomy' | 'club' | 'career') 규격 및 기본 프리셋 반환
+   */
+  function getCreativeAreaSpec(areaKey) {
+    const key = Object.prototype.hasOwnProperty.call(CREATIVE_2022_AREAS, areaKey)
+      ? areaKey
+      : 'autonomy';
+    const raw = CREATIVE_2022_AREAS[key];
+    return {
+      ...raw,
+      recommendedDomains: [...raw.recommendedDomains],
+      defaultItems: raw.defaultItems.map((it, idx) => ({
+        id: `it_${key}_${idx + 1}`,
+        name: it.name,
+        category: it.category || '과정·기능'
+      })),
+      neisOutputOptions: raw.neisOutputOptions ? [...raw.neisOutputOptions] : [],
+      clubTypes: raw.clubTypes ? [...raw.clubTypes] : []
+    };
+  }
+
+  /**
+   * 행동특성 및 종합의견 추천 행동영역 프리셋 목록 반환
+   */
+  function getBehaviorDomainPresets() {
+    return [...BEHAVIOR_DOMAIN_PRESETS];
+  }
     if (subjectOrMode === 'behavior') {
       return [...TEACHER_VERB_BANK['행발']];
     }
@@ -607,6 +650,9 @@
     TIGHT_PARALLEL_GO_PAIRS,
     TEACHER_VERB_BANK,
     CREATIVE_DEFAULTS,
+    CREATIVE_2022_AREAS,
+    BEHAVIOR_DOMAIN_PRESETS,
+    BEHAVIOR_DEFAULT_ITEMS,
     SENTENCE_CONNECTION_RULES,
     RECORD_GUARDRAILS_2026,
     hasEumseumJongseong,
@@ -618,6 +664,8 @@
     findMidClauseEnding,
     getGrowthAlternative,
     getTeacherVerbs,
+    getCreativeAreaSpec,
+    getBehaviorDomainPresets,
     getSentenceGroupingSpec,
     buildGradeAndLevelGuidance,
     polishTeacherNarrative
