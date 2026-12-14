@@ -483,6 +483,7 @@
       '번호': no,
       '이름': name,
       '개별고정활동': '',
+      '개별고정활동_메모': '',
       '자율·자치 참여도': cd.autonomyLevels[0] || '적극 참여',
       '동아리명': m.clubName || cd.clubName,
       '성장·변화 유형': cd.growthTypes[0] || '없음',
