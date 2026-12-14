@@ -247,10 +247,18 @@
   }
 
   function assignActivitiesForStudent(meta, r1, idx) {
-    // 개별고정활동이 지정되어 있으면 최우선 배정
-    const fixedAct = r1 && String(r1['개별고정활동'] || '').trim();
-    if (fixedAct && fixedAct !== '(자동 배정)') {
-      return [fixedAct];
+    // 개별고정활동이 지정되어 있으면 최우선 배정 (쉼표 구분 복수 활동 지원)
+    const rawFixed = r1 && String(r1['개별고정활동'] || '').trim();
+    if (rawFixed && rawFixed !== '(자동 배정)') {
+      const parsedFixed = Array.from(new Set(
+        rawFixed
+          .split(',')
+          .map((s) => s.trim())
+          .filter((s) => s && s !== '(자동 배정)')
+      ));
+      if (parsedFixed.length > 0) {
+        return parsedFixed;
+      }
     }
     const pool = (meta && Array.isArray(meta.activities)) ? meta.activities.filter(Boolean) : [];
     if (!pool.length) return [];
