@@ -60,6 +60,10 @@
   const tab2ExpandedCells = {};
   let tab2IssueJumpCursor = -1;
   let tab2JumpFlashTimer = null;
+  const fixedActPopoverState = {
+    rowId: null,
+    triggerEl: null
+  };
 
   const $ = (id) => document.getElementById(id);
 
@@ -380,6 +384,223 @@
   }
 
   // =========================================================================
+  // 3-2. 탭 1 개별고정활동 다중 선택 파싱 · 칩 렌더링 · 공용 플로팅 팝오버
+  // =========================================================================
+  function parseFixedActivities(rawVal) {
+    const raw = String(rawVal == null ? '' : rawVal).trim();
+    if (!raw || raw === '(자동 배정)') return [];
+    return Array.from(new Set(
+      raw
+        .split(',')
+        .map((s) => s.trim())
+        .filter((s) => s && s !== '(자동 배정)')
+    ));
+  }
+
+  function formatFixedActivities(list) {
+    return Array.from(new Set(
+      (Array.isArray(list) ? list : [])
+        .map((s) => String(s == null ? '' : s).trim())
+        .filter((s) => s && s !== '(자동 배정)')
+    )).join(', ');
+  }
+
+  function buildFixedActivityTriggerInnerHtml(rawVal) {
+    const selected = parseFixedActivities(rawVal);
+    if (!selected.length) {
+      return `<div class="flex items-center justify-between gap-1 text-slate-500 font-semibold">
+        <span class="truncate">(자동 배정)</span>
+        <span class="text-[10px] text-slate-400 shrink-0">▾</span>
+      </div>`;
+    }
+    const chips = selected.map((act) => `
+      <span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-indigo-50 border border-indigo-200 text-indigo-800 text-[11px] font-bold max-w-[138px]">
+        <span class="truncate" title="${escapeHtml(act)}">${escapeHtml(act)}</span>
+        <span role="button" tabindex="-1" data-remove-fixed-act="${escapeHtml(act)}" title="이 활동 해제" class="t1-remove-fixed-chip text-indigo-400 hover:text-rose-600 font-extrabold px-0.5 cursor-pointer">×</span>
+      </span>
+    `).join('');
+    return `<div class="flex flex-wrap items-center gap-1 pr-3.5 relative">
+      ${chips}
+      <span class="absolute right-0 top-0.5 text-[10px] text-slate-400">▾</span>
+    </div>`;
+  }
+
+  function ensureFixedActPopover() {
+    let pop = $('fixedActPopover');
+    if (pop) return pop;
+
+    pop = document.createElement('div');
+    pop.id = 'fixedActPopover';
+    pop.className = 'hidden fixed z-50 w-64 bg-white rounded-2xl shadow-2xl border border-indigo-200 p-3 text-xs space-y-2.5';
+    pop.innerHTML = `
+      <div class="flex items-center justify-between gap-1.5 pb-1.5 border-b border-slate-100">
+        <span id="fixedActPopTitle" class="font-extrabold text-slate-800">수업 활동 다중 선택</span>
+        <span id="fixedActPopWarnBadge" class="hidden px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-extrabold">120자 기준 1~2개 권장</span>
+      </div>
+      <div id="fixedActPopList" class="max-h-48 overflow-y-auto space-y-1 pr-0.5"></div>
+      <div class="flex items-center justify-between gap-1.5 pt-2 border-t border-slate-100">
+        <button type="button" id="fixedActPopResetBtn" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold">🔄 자동 배정으로 초기화</button>
+        <button type="button" id="fixedActPopCloseBtn" class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold">닫기</button>
+      </div>
+    `;
+    document.body.appendChild(pop);
+
+    // 팝오버 내부 체크박스 토글
+    pop.addEventListener('change', (e) => {
+      const chk = e.target.closest('.fixed-act-pop-chk');
+      if (!chk || !fixedActPopoverState.rowId) return;
+      if (guardLocked('개별고정활동 변경')) {
+        chk.checked = !chk.checked;
+        return;
+      }
+      const row = (state.ws.tab1Rows || []).find((x) => x._id === fixedActPopoverState.rowId);
+      if (!row) return;
+
+      const actName = chk.dataset.actName || '';
+      const current = parseFixedActivities(row['개별고정활동']);
+      const next = chk.checked
+        ? [...current, actName]
+        : current.filter((x) => x !== actName);
+
+      row['개별고정활동'] = formatFixedActivities(next);
+      syncFixedActCellAndPopoverHeader(row);
+      markDirtyAndScheduleSync(false);
+    });
+
+    // 활동 풀 미등록 시 설정 모달 바로 열기
+    pop.addEventListener('click', (e) => {
+      const openSetupBtn = e.target.closest('#fixedActOpenSetupBtn');
+      if (openSetupBtn) {
+        closeFixedActPopover();
+        const setupBtn = $('openEvalSetupModalBtn');
+        if (setupBtn) setupBtn.click();
+      }
+    });
+
+    const resetBtn = $('fixedActPopResetBtn');
+    if (resetBtn) {
+      resetBtn.addEventListener('click', () => {
+        if (!fixedActPopoverState.rowId) return;
+        if (guardLocked('개별고정활동 초기화')) return;
+        const row = (state.ws.tab1Rows || []).find((x) => x._id === fixedActPopoverState.rowId);
+        if (!row) return;
+        row['개별고정활동'] = '';
+        pop.querySelectorAll('.fixed-act-pop-chk').forEach((c) => { c.checked = false; });
+        syncFixedActCellAndPopoverHeader(row);
+        markDirtyAndScheduleSync(false);
+      });
+    }
+
+    const closeBtn = $('fixedActPopCloseBtn');
+    if (closeBtn) {
+      closeBtn.addEventListener('click', closeFixedActPopover);
+    }
+
+    return pop;
+  }
+
+  function syncFixedActCellAndPopoverHeader(row) {
+    if (!row) return;
+    const selected = parseFixedActivities(row['개별고정활동']);
+
+    // 1) 테이블 셀 내부 트리거 HTML 즉시 갱신 (스크롤·포커스 유지)
+    const tbody = $('tab1Tbody');
+    if (tbody) {
+      const tr = Array.from(tbody.querySelectorAll('tr[data-row-id]')).find((el) => el.dataset.rowId === row._id);
+      const trigger = tr && tr.querySelector('.t1-fixed-act-trigger');
+      if (trigger) {
+        trigger.innerHTML = buildFixedActivityTriggerInnerHtml(row['개별고정활동']);
+      }
+    }
+
+    // 2) 열려 있는 팝오버 헤더 카운트 및 3개 이상 권장 안내 배지 갱신
+    const titleEl = $('fixedActPopTitle');
+    const warnEl = $('fixedActPopWarnBadge');
+    if (titleEl) {
+      titleEl.textContent = selected.length > 0
+        ? `수업 활동 선택 (${selected.length}개)`
+        : '수업 활동 다중 선택';
+    }
+    if (warnEl) {
+      warnEl.classList.toggle('hidden', selected.length < 3);
+    }
+  }
+
+  function positionFixedActPopover(pop, triggerEl) {
+    if (!pop || !triggerEl) return;
+    const rect = triggerEl.getBoundingClientRect();
+    const popW = 256;
+    const popH = pop.offsetHeight || 240;
+    const margin = 8;
+
+    let left = rect.left;
+    if (left + popW > window.innerWidth - margin) {
+      left = Math.max(margin, window.innerWidth - popW - margin);
+    }
+
+    let top = rect.bottom + 4;
+    if (top + popH > window.innerHeight - margin && rect.top - popH - 4 >= margin) {
+      top = rect.top - popH - 4;
+    }
+
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(top)}px`;
+  }
+
+  function openFixedActPopover(rowId, triggerEl) {
+    if (!rowId || !triggerEl) return;
+    if (guardLocked('개별고정활동 선택')) return;
+
+    // 같은 셀을 다시 클릭하면 닫기(토글)
+    if (fixedActPopoverState.rowId === rowId && $('fixedActPopover') && !$('fixedActPopover').classList.contains('hidden')) {
+      closeFixedActPopover();
+      return;
+    }
+
+    const row = (state.ws.tab1Rows || []).find((x) => x._id === rowId);
+    if (!row) return;
+
+    const pop = ensureFixedActPopover();
+    const listEl = $('fixedActPopList');
+    const actPool = Array.isArray(state.ws.meta && state.ws.meta.activities)
+      ? state.ws.meta.activities.filter(Boolean)
+      : [];
+    const selected = parseFixedActivities(row['개별고정활동']);
+    // 기존 저장된 활동 중 현재 풀에 없는 항목도 체크 해제할 수 있도록 함께 표시
+    const mergedOptions = Array.from(new Set([...actPool, ...selected]));
+
+    if (listEl) {
+      if (!mergedOptions.length) {
+        listEl.innerHTML = `<div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600 space-y-2">
+          <div>등록된 수업 활동 풀이 없습니다.</div>
+          <button type="button" id="fixedActOpenSetupBtn" class="w-full py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-extrabold">⚙️ 수업 활동 풀 등록하러 가기</button>
+        </div>`;
+      } else {
+        listEl.innerHTML = mergedOptions.map((act) => {
+          const checked = selected.includes(act);
+          return `<label class="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-indigo-50/70 cursor-pointer font-bold text-slate-700">
+            <input type="checkbox" data-act-name="${escapeHtml(act)}" class="fixed-act-pop-chk accent-indigo-600" ${checked ? 'checked' : ''} />
+            <span class="truncate" title="${escapeHtml(act)}">${escapeHtml(act)}</span>
+          </label>`;
+        }).join('');
+      }
+    }
+
+    fixedActPopoverState.rowId = rowId;
+    fixedActPopoverState.triggerEl = triggerEl;
+    pop.classList.remove('hidden');
+    syncFixedActCellAndPopoverHeader(row);
+    positionFixedActPopover(pop, triggerEl);
+  }
+
+  function closeFixedActPopover() {
+    fixedActPopoverState.rowId = null;
+    fixedActPopoverState.triggerEl = null;
+    const pop = $('fixedActPopover');
+    if (pop) pop.classList.add('hidden');
+  }
+
+  // =========================================================================
   // 4. 모듈 컨텍스트 빌더 & 데이터 가공 유틸리티
   // =========================================================================
   function getSyncContext() {
@@ -481,7 +702,7 @@
       (m.items || []).forEach((it) => {
         const txt = getItemMemo(r1, it.name).trim();
         if (txt) out.push({ label: `${it.name} 메모`, text: txt });
-      });
+      headHtml += `<th class="px-2 py-2 min-w-[155px] text-left border-r border-slate-200">개별고정활동 <span class="text-[10px] font-semibold text-slate-400">(다중)</span></th>`;
     } else if (m.mode === 'creative_auto_club') {
       const t1 = String(r1['자율·자치 역할·메모'] || '').trim();
       if (t1) out.push({ label: '자율·자치 역할·메모', text: t1 });
@@ -712,10 +933,9 @@
 
         const fixedAct = String(r['개별고정활동'] || '');
         html += `<td class="px-1.5 ${rowPadCls} border-r border-slate-200">
-          <select data-field="개별고정활동" class="t1-nav-input w-full border border-slate-200 rounded-md px-1 py-0.5 text-xs font-semibold bg-white">
-            <option value="">(자동 배정)</option>
-            ${actPool.map((a) => `<option value="${escapeHtml(a)}" ${fixedAct === a ? 'selected' : ''}>${escapeHtml(a)}</option>`).join('')}
-          </select>
+          <button type="button" data-fixed-act-row-id="${escapeHtml(r._id)}" title="클릭하여 수업 활동 여러 개 선택" class="t1-fixed-act-trigger t1-nav-input w-full min-h-[28px] text-left border border-slate-200 hover:border-indigo-300 focus:border-indigo-400 rounded-md px-1.5 py-1 text-xs bg-white focus:outline-none transition">
+            ${buildFixedActivityTriggerInnerHtml(r['개별고정활동'])}
+          </button>
         </td>`;
       } else if (m.mode === 'creative_auto_club') {
         const partVal = String(r['자율·자치 참여도'] || cd.autonomyLevels[0] || '적극 참여');
@@ -1075,6 +1295,7 @@
   }
 
   function switchView(tabName) {
+    closeFixedActPopover();
     state.activeTab = tabName;
     const t1 = $('tab1Section');
     const t2 = $('tab2Section');
@@ -1257,6 +1478,32 @@
       const detailBtn = e.target.closest('.t1-detail-btn');
       if (detailBtn && global.AppFrame && typeof global.AppFrame.openDetailMemoModal === 'function') {
         global.AppFrame.openDetailMemoModal(getFrameContext(), detailBtn.dataset.detailRowId);
+        return;
+      }
+
+      const removeChipBtn = e.target.closest('.t1-remove-fixed-chip');
+      if (removeChipBtn) {
+        e.stopPropagation();
+        if (guardLocked('개별고정활동 해제')) return;
+        const tr = removeChipBtn.closest('tr');
+        const row = tr && (state.ws.tab1Rows || []).find((x) => x._id === tr.dataset.rowId);
+        if (!row) return;
+        const targetAct = removeChipBtn.dataset.removeFixedAct || '';
+        const nextList = parseFixedActivities(row['개별고정활동']).filter((x) => x !== targetAct);
+        row['개별고정활동'] = formatFixedActivities(nextList);
+        syncFixedActCellAndPopoverHeader(row);
+        if (fixedActPopoverState.rowId === row._id && $('fixedActPopover') && !$('fixedActPopover').classList.contains('hidden')) {
+          $('fixedActPopover').querySelectorAll('.fixed-act-pop-chk').forEach((chk) => {
+            chk.checked = nextList.includes(chk.dataset.actName || '');
+          });
+        }
+        markDirtyAndScheduleSync(false);
+        return;
+      }
+
+      const fixedTrigger = e.target.closest('.t1-fixed-act-trigger');
+      if (fixedTrigger) {
+        openFixedActPopover(fixedTrigger.dataset.fixedActRowId, fixedTrigger);
         return;
       }
 
@@ -1511,6 +1758,23 @@
       const ta = $('tab2Tbody') && $('tab2Tbody').querySelector(`[data-t2-edit-id="${activeId}"]`);
       commitInlineEdit(activeId, ta ? ta.value : '', null);
     });
+
+    // 개별고정활동 다중 선택 팝오버 바깥 클릭 · Esc · 스크롤 · 리사이즈 시 안전 닫기
+    document.addEventListener('mousedown', (e) => {
+      if (!fixedActPopoverState.rowId) return;
+      if (e.target.closest('#fixedActPopover') || e.target.closest('.t1-fixed-act-trigger')) return;
+      closeFixedActPopover();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && fixedActPopoverState.rowId) {
+        e.preventDefault();
+        const prevTrigger = fixedActPopoverState.triggerEl;
+        closeFixedActPopover();
+        if (prevTrigger && typeof prevTrigger.focus === 'function') prevTrigger.focus();
+      }
+    });
+    on('tab1ScrollBox', 'scroll', closeFixedActPopover);
+    global.addEventListener('resize', closeFixedActPopover);
 
     // GAS · AI 연결 모달
     on('openConnModalBtn', 'click', () => {
