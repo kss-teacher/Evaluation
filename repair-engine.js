@@ -122,6 +122,78 @@
     return src.replace(/,\s*,+/g, ', ').replace(/\s+/g, ' ').trim();
   }
 
+  function normalizeModeLocal(rawMode) {
+    const wc = global.WorkspaceCommon;
+    if (wc && typeof wc.normalizeWorkspaceMode === 'function') {
+      return wc.normalizeWorkspaceMode(rawMode);
+    }
+    const m = String(rawMode || 'subject').trim();
+    if (m === 'creative' || m === 'creative_auto_club' || m === 'creative_career') return 'creative';
+    if (m === 'behavior') return 'behavior';
+    return 'subject';
+  }
+
+  /**
+   * 모드(교과 · 창체 · 행특) 및 서술 밀도별 교정·다듬기 목표 글자수·문장 수 규격 조회
+   * - 교과 · 창체: 기존 하한 80자 / 기본 100자 / 상한 120자 (±10자 완충) 유지
+   * - 행동특성·종합의견(행특): 하한 180자 / 기본 220자 / 상한 280자 (±20자 완충, 3~4문장) 연동
+   */
+  function resolveRepairLengthSpec(ws, spec = null) {
+    const m = (ws && ws.meta) || {};
+    const normMode = normalizeModeLocal(m.mode);
+    const density = String(m.narrativeDensity || 'standard').trim() || 'standard';
+    const bp = spec && spec.blueprint ? spec.blueprint : null;
+    const wr = global.WritingRules;
+
+    if (bp && (!bp.mode || bp.mode === normMode)) {
+      return {
+        mode: normMode,
+        density,
+        minChars: Number(bp.minChars) || (normMode === 'behavior' ? 180 : 80),
+        defaultChars: Number(bp.defaultChars) || (normMode === 'behavior' ? 220 : 100),
+        maxChars: Number(bp.maxChars) || (normMode === 'behavior' ? 280 : 120),
+        warnBuffer: Number(bp.warnBuffer) || (normMode === 'behavior' ? 20 : 10),
+        minSentences: Number(bp.minSentences) || (normMode === 'behavior' ? 3 : 1),
+        maxSentences: Number(bp.maxSentences) || (normMode === 'behavior' ? 4 : 2)
+      };
+    }
+
+    if (wr && typeof wr.getLengthBoundsForMode === 'function') {
+      const b = wr.getLengthBoundsForMode(normMode, density);
+      return {
+        mode: normMode,
+        density,
+        minChars: Number(b.minChars) || (normMode === 'behavior' ? 180 : 80),
+        defaultChars: Number(b.defaultChars) || (normMode === 'behavior' ? 220 : 100),
+        maxChars: Number(b.maxChars) || (normMode === 'behavior' ? 280 : 120),
+        warnBuffer: Number(b.warnBuffer) || (normMode === 'behavior' ? 20 : 10),
+        minSentences: Number(b.minSentences) || (normMode === 'behavior' ? 3 : 1),
+        maxSentences: Number(b.maxSentences) || (normMode === 'behavior' ? 4 : 2)
+      };
+    }
+
+    if (normMode === 'behavior') {
+      const byDensity = {
+        compact: { minChars: 150, defaultChars: 180, maxChars: 220, warnBuffer: 20, minSentences: 2, maxSentences: 3 },
+        standard: { minChars: 180, defaultChars: 220, maxChars: 280, warnBuffer: 20, minSentences: 3, maxSentences: 4 },
+        detailed: { minChars: 220, defaultChars: 260, maxChars: 320, warnBuffer: 20, minSentences: 3, maxSentences: 4 }
+      };
+      const picked = byDensity[density] || byDensity.standard;
+      return { mode: 'behavior', density, ...picked };
+    }
+
+    return {
+      mode: normMode,
+      density,
+      minChars: 80,
+      defaultChars: 100,
+      maxChars: density === 'compact' ? 110 : 120,
+      warnBuffer: 10,
+      minSentences: 1,
+      maxSentences: 2
+    };
+  }
+
   // =========================================================================
   // H-1. 구조화 진단(Structured Diagnostics) 생성
   // =========================================================================
@@ -361,6 +433,9 @@
     const acts = (spec && spec.assignedActivities) || [];
     const bp = spec && spec.blueprint ? spec.blueprint : null;
     const wr = global.WritingRules || {};
+    const lenSpec = resolveRepairLengthSpec(ws, spec);
+    const isBehavior = lenSpec.mode === 'behavior';
+    const isCreative = lenSpec.mode === 'creative';
 
     const issueLines = targetIssues.map((it, i) => `${i + 1}. ${it.message}`).join('\n');
     const memoLines = memos.length
@@ -384,13 +459,25 @@
       ? `\n- 성장 지향 순화 참고:\n${growthHints.join('\n')}`
       : '';
 
+    const lengthGuideline = isBehavior
+      ? `- 권장 분량 기준: 행동특성·종합의견 기준 기본 ${lenSpec.defaultChars}자(하한 ${lenSpec.minChars}자 ~ 상한 ${lenSpec.maxChars}자, ±${lenSpec.warnBuffer}자 완충, ${lenSpec.minSentences}~${lenSpec.maxSentences}문장) 범위 내에서 생활 태도·교우 관계·성장 변화가 균형 있게 드러나도록 서술하라.`
+      : `- 권장 분량 기준: 기본 ${lenSpec.defaultChars}자(하한 ${lenSpec.minChars}자 ~ 상한 ${lenSpec.maxChars}자, ±${lenSpec.warnBuffer}자 완충) 범위 내에서 간결하게 작성하라.`;
+
+    const modeExtraRule = (isBehavior || isCreative)
+      ? `\n- 창체·행발 작성 원칙: 결과 문장에 "상", "중", "등급", "수준" 같은 평가 등급 단어를 직접 쓰지 말고, 보완점은 낙인 없이 변화 가능성과 성장 방향을 담아 서술하라.`
+      : '';
+
     const systemInstruction = `당신은 대한민국 공립 초등학교 ${m.grade || '1'}학년 담임교사이자 생기부 문장 정밀 교정 전문가다.
 [핵심 원칙: 최소 편집(Minimal-Edit Surgical Repair)]
 - 기존 문장에서 잘 쓰인 구체적 사실, 관찰 내용, 활동은 최대한 그대로 보존하라.
 - 오직 [지적된 오류 목록]에 해당하는 구간만 외과적으로 최소 수정하라. (유사도 중복 지적 시 사실은 유지하되 서술어·문장 골격·표현을 새롭게 변주하라.)
 - 2026 초등 생기부 기재요령(기재금지어·낙인어·환각 금지, 표준국어대사전 명사형 전성어미 '-(으)ㅁ' 종결 '~함/~임/~남/~듦/~보임/~나감.', 현재형, 긍정 성장 표현)을 100% 준수하라.
-- 권장 분량 기준: 기본 100자(하한 80자 ~ 상한 120자, ±10자 완충) 범위 내에서 간결하게 작성하라.
+${lengthGuideline}${modeExtraRule}
 - 문장 수 및 연결 구조: 1~3문장은 긴 절 경계의 연결 구간마다 '-고'와 '-며'를 활용하되 '-고' 뒤에 쉼표(,)를 붙여 '-고,' 형태로 이어 주고('그리고·하고·참고' 및 '읽고 쓰며·듣고 말하며' 같은 짧은 밀착 구문 쉼표·중복 쉼표 ',,' 금지), 4문장은 2+2, 5문장은 3+2, 6문장 이상은 3+3 묶음 흐름을 유지하라.`;
+
+    const blueprintLine = bp
+      ? `\n- 목표 구문 설계도: 총 ${bp.sentences}문장, 연결 구조(${bp.groupingLabel || bp.groups.join('+')}), 패턴(${bp.pattern}), 기본 ${lenSpec.defaultChars}자(하한 ${lenSpec.minChars}자 ~ 상한 ${lenSpec.maxChars}자, ±${lenSpec.warnBuffer}자 완충)`
+      : `\n- 목표 분량: 기본 ${lenSpec.defaultChars}자(하한 ${lenSpec.minChars}자 ~ 상한 ${lenSpec.maxChars}자, ±${lenSpec.warnBuffer}자 완충)`;
 
     const prompt = `[현재 평가문 (보존 기반)]
 "${currentText}"
@@ -402,7 +489,7 @@ ${issueLines}
 - 입력 요약: ${ctx.buildRowInputSummary(ws, r1)}
 - 교사 관찰 메모:
 ${memoLines}
-- 배정 수업 활동: ${acts.length ? acts.join(', ') : '없음'}${bp ? `\n- 목표 구문 설계도: 총 ${bp.sentences}문장, 연결 구조(${bp.groupingLabel || bp.groups.join('+')}), 패턴(${bp.pattern}), 기본 ${bp.defaultChars || 100}자(하한 ${bp.minChars || 80}자 ~ 상한 ${bp.maxChars || 120}자, ±10자 완충)` : ''}${growthHintBlock}
+- 배정 수업 활동: ${acts.length ? acts.join(', ') : '없음'}${blueprintLine}${growthHintBlock}
 
 반드시 아래 JSON 형식으로만 응답하라:
 {"revised":"최소 편집으로 교정된 최종 평가문","changeNote":"무엇을 어떻게 고쳤는지 1줄 요약"}`;
@@ -453,51 +540,87 @@ ${memoLines}
     const acts = (spec && spec.assignedActivities) || [];
     const wr = global.WritingRules || {};
     const curLen = currentText.length;
+    const lenSpec = resolveRepairLengthSpec(ws, spec);
+    const isBehavior = lenSpec.mode === 'behavior';
+    const isCreative = lenSpec.mode === 'creative';
+    const upperWarnLimit = lenSpec.maxChars + lenSpec.warnBuffer;
+    const sentRangeHint = isBehavior ? `, ${lenSpec.minSentences}~${lenSpec.maxSentences}문장` : '';
 
     const memoLines = memos.length
       ? memos.map((x) => `- ${x.label}: "${x.text}"`).join('\n')
       : '없음';
+    const verbKey = lenSpec.mode === 'subject'
+      ? m.subject
+      : (isCreative ? (m.creativeArea || 'creative') : 'behavior');
     const verbs = typeof wr.getTeacherVerbs === 'function'
-      ? wr.getTeacherVerbs(m.mode === 'subject' ? m.subject : m.mode).slice(0, 4)
+      ? wr.getTeacherVerbs(verbKey).slice(0, 4)
       : [];
 
     let modeInstruction = '';
     if (modeKey === 'shorten') {
-      const targetMin = Math.max(75, Math.round(curLen * 0.72));
-      const targetMax = Math.min(105, Math.max(80, Math.round(curLen * 0.85)));
-      modeInstruction = `[작업 목표: ✂️ 핵심 압축 (줄이기)]
+      if (isBehavior) {
+        const targetMin = Math.max(lenSpec.minChars - 10, Math.round(curLen * 0.75));
+        const targetMax = Math.min(lenSpec.defaultChars, Math.max(lenSpec.minChars, Math.round(curLen * 0.88)));
+        modeInstruction = `[작업 목표: ✂️ 핵심 압축 (줄이기)]
+- 현재 ${curLen}자 행동특성·종합의견 문장을 하한 ${lenSpec.minChars}자~기본 ${lenSpec.defaultChars}자 수준(약 ${targetMin}~${targetMax}자, ${lenSpec.minSentences}문장 내외)으로 간결하게 압축하라.
+- 중복 수식어와 장황한 부연만 덜어내고, 관찰 메모에 담긴 핵심 사실과 학생의 강점·성장은 반드시 보존하라.`;
+      } else {
+        const targetMin = Math.max(75, Math.round(curLen * 0.72));
+        const targetMax = Math.min(105, Math.max(80, Math.round(curLen * 0.85)));
+        modeInstruction = `[작업 목표: ✂️ 핵심 압축 (줄이기)]
 - 현재 ${curLen}자 문장을 하한 80자~기본 100자 수준(약 ${targetMin}~${targetMax}자)으로 간결하게 압축하라.
 - 중복 수식어와 장황한 부연만 덜어내고, 관찰 메모에 담긴 핵심 사실과 학생의 강점·성장은 반드시 보존하라.`;
+      }
     } else if (modeKey === 'expand') {
-      const targetMin = Math.max(95, Math.min(110, Math.round(curLen * 1.2)));
-      const targetMax = Math.min(125, Math.max(105, Math.round(curLen * 1.35)));
-      modeInstruction = `[작업 목표: ➕ 사실 기반 풍부화 (늘리기)]
+      if (isBehavior) {
+        const targetMin = Math.max(lenSpec.defaultChars, Math.min(lenSpec.maxChars - 15, Math.round(curLen * 1.18)));
+        const targetMax = Math.min(upperWarnLimit - 5, Math.max(lenSpec.defaultChars + 20, Math.round(curLen * 1.32)));
+        modeInstruction = `[작업 목표: ➕ 사실 기반 풍부화 (늘리기)]
+- 현재 ${curLen}자 행동특성·종합의견 문장을 기본 ${lenSpec.defaultChars}자~상한 ${lenSpec.maxChars}자 권장 기준(약 ${targetMin}~${targetMax}자, 최대 ${upperWarnLimit}자 이내${sentRangeHint})에 맞추어 자연스럽게 확장하라.
+- [환각 절대 금지] 입력되지 않은 사건·대회·수상·직책·사교육 내용을 절대로 지어내지 마라.
+- 아래 [참고 원본 정보]의 관찰 메모, 행동 영역, 활동 사례를 바탕으로 생활 태도·교우 관계·성장 변화와 발전 방향을 구체적인 초등 교사 언어로 풀어써서 풍성하게 만들라.
+- 문장 수 증가 시 1~3문장은 '-고' 뒤에 쉼표(,)를 붙여 '-고,'로 잇고 '-며'와 함께 연결하며, 4문장은 2+2, 5문장은 3+2, 6문장 이상은 3+3 묶음 구조로 자연스럽게 이어 주라.`;
+      } else {
+        const targetMin = Math.max(95, Math.min(110, Math.round(curLen * 1.2)));
+        const targetMax = Math.min(125, Math.max(105, Math.round(curLen * 1.35)));
+        modeInstruction = `[작업 목표: ➕ 사실 기반 풍부화 (늘리기)]
 - 현재 ${curLen}자 문장을 기본 100자~상한 120자 권장 기준(약 ${targetMin}~${targetMax}자, 최대 130자 이내)에 맞추어 자연스럽게 확장하라.
 - [환각 절대 금지] 입력되지 않은 사건·대회·수상·직책·사교육 내용을 절대로 지어내지 마라.
 - 아래 [참고 원본 정보]의 관찰 메모, 성취기준, 평가기준, 배정 활동과 학습 과정(이해·탐구 → 표현·실천 → 태도·성장 맥락)을 구체적인 초등 교사 언어로 풀어써서 풍성하게 만들라.
 - 문장 수 증가 시 1~3문장은 '-고' 뒤에 쉼표(,)를 붙여 '-고,'로 잇고 '-며'와 함께 연결하며, 4문장은 2+2, 5문장은 3+2, 6문장 이상은 3+3 묶음 구조로 자연스럽게 이어 주라.`;
+      }
     } else if (modeKey === 'vary') {
       modeInstruction = `[작업 목표: 🔄 표현·문장 틀 변주]
-- 현재 문장의 사실과 권장 분량(하한 80자 ~ 기본 100자 ~ 상한 120자)을 유지하되, 학급 내 다른 학생과 겹치지 않도록 문장 시작 방식·연결 어미('-고,' + '-며' 또는 2+2/3+2/3+3 묶음 흐름)·종결 서술어를 새롭게 재구성하라.${verbs.length ? `\n- 참고 교사 관찰 서술어: ${verbs.join(' / ')}` : ''}`;
+- 현재 문장의 사실과 권장 분량(하한 ${lenSpec.minChars}자 ~ 기본 ${lenSpec.defaultChars}자 ~ 상한 ${lenSpec.maxChars}자${sentRangeHint})을 유지하되, 학급 내 다른 학생과 겹치지 않도록 문장 시작 방식·연결 어미('-고,' + '-며' 또는 2+2/3+2/3+3 묶음 흐름)·종결 서술어를 새롭게 재구성하라.${verbs.length ? `\n- 참고 교사 관찰 서술어: ${verbs.join(' / ')}` : ''}`;
     } else {
       modeInstruction = `[작업 목표: 🪄 어휘·문체 매끄럽게 다듬기]
-- 현재 문장의 핵심 사실과 권장 분량(하한 80자 ~ 기본 100자 ~ 상한 120자)을 유지하면서, 어색한 용어나 AI 번역투·겹말을 자연스러운 초등 담임교사 관찰 문체로 정밀 순화하라.`;
+- 현재 문장의 핵심 사실과 권장 분량(하한 ${lenSpec.minChars}자 ~ 기본 ${lenSpec.defaultChars}자 ~ 상한 ${lenSpec.maxChars}자${sentRangeHint})을 유지하면서, 어색한 용어나 AI 번역투·겹말을 자연스러운 초등 담임교사 관찰 문체로 정밀 순화하라.`;
     }
 
     const extraCriteria = [];
-    if (m.mode === 'subject' && String(m.achievementStandard || '').trim()) {
+    if (lenSpec.mode === 'subject' && String(m.achievementStandard || '').trim()) {
       extraCriteria.push(`- 성취기준: ${String(m.achievementStandard).trim()}`);
     }
-    if (m.mode === 'subject' && String(m.evalCriteria || '').trim()) {
+    if (lenSpec.mode === 'subject' && String(m.evalCriteria || '').trim()) {
       extraCriteria.push(`- 평가기준: ${String(m.evalCriteria).trim()}`);
     }
+    if (isBehavior && String(m.behaviorFocus || '').trim()) {
+      extraCriteria.push(`- 학급 생활지도 초점: ${String(m.behaviorFocus).trim()}`);
+    }
+
+    const polishLengthLine = isBehavior
+      ? `- 권장 분량 기준: 행동특성·종합의견 기준 기본 ${lenSpec.defaultChars}자(하한 ${lenSpec.minChars}자 ~ 상한 ${lenSpec.maxChars}자, ±${lenSpec.warnBuffer}자 완충, ${lenSpec.minSentences}~${lenSpec.maxSentences}문장) 범위를 지켜 생활 태도·교우 관계·성장 변화가 균형 있게 드러나도록 서술하라.`
+      : `- 권장 분량 기준: 기본 ${lenSpec.defaultChars}자(하한 ${lenSpec.minChars}자 ~ 상한 ${lenSpec.maxChars}자, ±${lenSpec.warnBuffer}자 완충) 범위를 지켜 간결하고 명확하게 서술하라.`;
+
+    const polishModeRule = (isBehavior || isCreative)
+      ? `\n- 창체·행발에서는 결과 문장에 "상", "중", "등급", "수준" 같은 평가 등급 단어를 직접 쓰지 말고, 보완점은 낙인 없이 변화 가능성과 성장 방향을 담아 서술하라.`
+      : `\n- 교과 세특에서는 문두 '이는 ' 시작과 '성취/학생/평가(자기평가·동료평가 예외)' 단어를 피하고, 중간 절 종결형+쉼표('~함, ')를 쓰지 마라.`;
 
     const systemInstruction = `당신은 대한민국 공립 초등학교 ${m.grade || '1'}학년 담임교사이자 생기부 문장 정밀 다듬기 전문가다.
 [필수 준수 규칙]
 - 2026 초등 생기부 기재요령(기재금지어·낙인어·환각·특수기호 금지, 표준국어대사전 명사형 종결 어미 '-(으)ㅁ' 기반 '~함/~임/~남/~듦/~보임/~나감.' 사용, 현재형, 긍정·성장 지향 표현)을 100% 준수하라.
-- 권장 분량 기준: 기본 100자(하한 80자 ~ 상한 120자, ±10자 완충) 범위를 지켜 간결하고 명확하게 서술하라.
-- 문장 수 및 연결 구조: 1~3문장은 긴 절 경계의 연결 구간마다 '-고'와 '-며'를 사용하고 '-고' 뒤에 쉼표(,)를 붙여 '-고,' 형태로 이어 주며('그리고·하고·참고' 및 '읽고 쓰며·듣고 말하며' 같은 짧은 밀착 구문 쉼표·중복 쉼표 ',,' 금지), 4문장은 2+2, 5문장은 3+2, 6문장 이상은 3+3 묶음으로 연결하라.
-- 교과 세특에서는 문두 '이는 ' 시작과 '성취/학생/평가(자기평가·동료평가 예외)' 단어를 피하고, 중간 절 종결형+쉼표('~함, ')를 쓰지 마라.`;
+${polishLengthLine}
+- 문장 수 및 연결 구조: 1~3문장은 긴 절 경계의 연결 구간마다 '-고'와 '-며'를 사용하고 '-고' 뒤에 쉼표(,)를 붙여 '-고,' 형태로 이어 주며('그리고·하고·참고' 및 '읽고 쓰며·듣고 말하며' 같은 짧은 밀착 구문 쉼표·중복 쉼표 ',,' 금지), 4문장은 2+2, 5문장은 3+2, 6문장 이상은 3+3 묶음으로 연결하라.${polishModeRule}`;
 
     const prompt = `[현재 평가문 (${curLen}자)]
 "${currentText}"
@@ -649,12 +772,28 @@ ${memoLines}
     const r2 = ctx.state.ws.tab2Rows[idx];
     const r1 = ctx.state.ws.tab1Rows[idx];
     const ws = ctx.state.ws;
+    const normMode = normalizeModeLocal(ws.meta && ws.meta.mode);
     const memos = ctx.collectStudentMemos(ws, r1);
     const totalMemoChars = memos.reduce((acc, x) => acc + x.text.length, 0);
-    const bp = ws.meta.mode === 'subject'
-      ? ctx.computeSentenceBlueprint((ws.meta.items || []).length, totalMemoChars, ws.meta.narrativeDensity || 'standard')
+    const wc = global.WorkspaceCommon;
+    const cleanItems = (wc && typeof wc.getEffectiveItems === 'function')
+      ? wc.getEffectiveItems(ws.meta)
+      : (Array.isArray(ws.meta && ws.meta.items) ? ws.meta.items : []);
+    const activeItemCount = normMode === 'subject'
+      ? Math.max(1, cleanItems.length)
+      : Math.max(1, cleanItems.filter((it) => {
+          const lv = String((r1 && r1[it.name]) || '').trim();
+          const mm = (wc && typeof wc.getItemMemo === 'function')
+            ? wc.getItemMemo(r1, it.name).trim()
+            : String((r1 && r1[`${it.name}_메모`]) || '').trim();
+          return Boolean(lv || mm);
+        }).length);
+    const bp = typeof ctx.computeSentenceBlueprint === 'function'
+      ? ctx.computeSentenceBlueprint(activeItemCount, totalMemoChars, (ws.meta && ws.meta.narrativeDensity) || 'standard', normMode)
       : null;
-    const acts = ws.meta.mode === 'subject' ? ctx.assignActivitiesForStudent(ws.meta, r1, idx, bp) : [];
+    const acts = typeof ctx.assignActivitiesForStudent === 'function'
+      ? ctx.assignActivitiesForStudent(ws.meta, r1, idx)
+      : [];
     const currentText = String(r2['최종 출력본(교사 수정)'] || r2['AI 중간 결과값'] || '').trim();
     return { idx, r1, r2, ws, spec: { blueprint: bp, assignedActivities: acts }, currentText };
   }
