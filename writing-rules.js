@@ -1,7 +1,7 @@
 /**
  * 초등 수행평가·창체·행발 한국어 규칙 및 교육과정 상수 모음 (writing-rules.js)
  * - 기준: 2022 개정 초등학교 교육과정(1~6학년 전 학년 적용, 국교위 고시 제2026-1호 수시개정 반영) & 2026학년도 초등학교 학교생활기록부 기재요령
- * - 규범: 국립국어원 표준국어대사전 · 한글 맞춤법(문장 부호 규정) 형태론적 판별·정제 엔진
+ * - 규범: 국립국어원 표준국어대사전 · 한글 맞춤법(문장 부호·보조용언 띄어쓰기 규정) 형태론적 판별·정제 엔진
  * - 역할: 화면·흐름 제어(index.html/app.js), 생성 엔진(ai-engine.js), 교정 엔진(repair-engine.js)이 공통 참조하는 단일 규칙 저장소(SSOT)
  */
 (function (global) {
@@ -215,7 +215,7 @@
     '해결함', '탐구함', '실천함', '표현함', '협력함', '소통함', '경청함'
   ]);
 
-  // 1음절 본용언·보조용언 명사형 종결 허용 목록 (예: '읽고 씀.', '다져 감.', '알게 됨.', '문제를 풂.')
+  // 1음절 본용언·보조용언 명사형 종결 허용 목록 (예: '깨달아 감.', '읽고 씀.', '알게 됨.', '살펴 봄.')
   const SINGLE_CHAR_EUMSEUM_ENDINGS = Object.freeze([
     '함', '임', '됨', '짐', '감', '옴', '봄', '냄', '씀', '줌', '둠', '남',
     '앎', '듦', '끎', '풂', '뜀', '쥼', '섬', '탐', '쉼', '폄', '켬', '끔',
@@ -227,7 +227,7 @@
     '마음', '이름', '그림', '모음', '자음', '사물함', '보관함', '우편함', '교구함',
     '준비물함', '도서함', '포함', '소감', '느낌', '기쁨', '슬픔', '아픔', '외로움',
     '즐거움', '고마움', '미안함', '어려움', '도움', '걸음', '음식', '사람', '바람',
-    '구름', '여름', '가을', '봄', '밤', '꿈', '힘', '몸', '점', '글감', '말씀', '삶'
+    '구름', '여름', '가을', '밤', '꿈', '힘', '몸', '점', '글감', '말씀', '삶'
   ]);
 
   // '-고'로 끝나지만 연결어미가 아닌 접속부사·조사·명사 목록 (뒤에 쉼표 삽입 금지)
@@ -424,7 +424,7 @@
     awardAndInstitutionTerms: CAUTION_TERMS_2026,
     forbiddenSymbolsRegex: /[①-⑮★☆♥♡※◆◇■□●○▲△▶▷☞☎]/,
     midClauseEndingRegex: /(?:[가-힣]{1,3}\s+(?:감|함|임|됨|봄|옴|냄|씀)|(?!(?:사물함|보관함|우편함|교구함|준비물함|도서함|포함),)[가-힣]*(?:[가-힣]함|[가-힣]됨|나감|보임|지님|읽음|여김|익힘|이룸|갖춤|돋보임|기대됨|뛰어남|우수함|두드러짐|알아냄|나타냄|드러냄|있음|없음|높음|낮음|많음|적음|좋음|깊음|넓음|바름|다름|같음)),\s+/,
-    validEndWithDotRegex: new RegExp(`[가-힣](?:${EUMSEUM_ENDINGS.join('|')})\\.$`),
+    validEndWithDotRegex: new RegExp(`(?:[가-힣]|\\s)(?:${EUMSEUM_ENDINGS.join('|')})\\.$`),
     pastTenseEndingRegex: /(?:이었음|였음|했음|되었음)(?:[.,\s]|$)/,
     politeEndingRegex: /(?:합니다|습니다|해요|이에요|예요|입니다)(?:[.!?\s]|$)/,
     negativePhraseRegex: /(?:못함|부족함|미흡함)/,
@@ -434,6 +434,184 @@
   // =========================================================================
   // 8. 형태론적 음슴체 종결 판별 · 구문 정제 · 교육과정 조회 함수
   // =========================================================================
+  /**
+   * 유니코드 한글 음절 분해: 종성이 'ㅁ'(16) 또는 'ㄻ'(10)인지 판별
+   */
+  function hasEumseumJongseong(ch) {
+    const s = String(ch || '');
+    if (!s) return false;
+    const code = s.charCodeAt(0) - 0xac00;
+    if (code < 0 || code > 11171) return false;
+    const jong = code % 28;
+    return jong === 16 || jong === 10;
+  }
+
+  /**
+   * 표준국어대사전 명사형 전성어미 '-(으)ㅁ' 기반 음슴체 문장 종결 판별
+   * - 본용언+보조용언 띄어쓰기 1음절 종결('깨달아 감.', '다져 감.', '알게 됨.', '살펴 봄.') 완벽 지원
+   */
+  function isValidEumseumEnding(text) {
+    const s = String(text || '').trim();
+    if (!s || !s.endsWith('.')) return false;
+    const body = s.slice(0, -1).trim();
+    if (!body) return false;
+
+    const m = body.match(/([가-힣]+)$/);
+    if (!m) return false;
+    const lastWord = m[1];
+    if (NON_PREDICATE_NOUN_SET.has(lastWord)) return false;
+
+    const lastChar = lastWord.charAt(lastWord.length - 1);
+    if (!hasEumseumJongseong(lastChar)) return false;
+
+    if (lastWord.length === 1) {
+      return SINGLE_CHAR_EUMSEUM_SET.has(lastChar);
+    }
+    if (/(?:이었음|였음|했음|되었음)$/.test(lastWord)) {
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * 3단 필터 기반 '-고,' 연결어미 쉼표 보정 (비연결어미·밀착 병렬구 보호 + 중복 쉼표 방지)
+   */
+  function normalizeGoMyeoComma(rawText) {
+    let text = String(rawText || '').trim();
+    if (!text) return '';
+
+    const tokens = [];
+    TIGHT_PARALLEL_GO_PAIRS.forEach((pair, idx) => {
+      if (text.includes(pair)) {
+        const marker = `\uE000${idx}\uE001`;
+        tokens.push({ marker, pair });
+        text = text.split(pair).join(marker);
+      }
+    });
+
+    text = text.replace(/([가-힣]{2,10}고)(?!,)\s+(?=[가-힣]{2,})/g, (match, conn, offset, fullStr) => {
+      const prevChar = offset > 0 ? fullStr[offset - 1] : '';
+      if (prevChar === ',' || NON_CONNECTIVE_GO_SET.has(conn)) {
+        return match;
+      }
+      return `${conn}, `;
+    });
+
+    tokens.forEach(({ marker, pair }) => {
+      text = text.split(marker).join(pair);
+    });
+
+    return text
+      .replace(/,\s*,+/g, ', ')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+  }
+
+  function getSubjectsForGrade(gradeNum) {
+    const g = Number(gradeNum) || 3;
+    const band = g <= 2 ? '1-2' : g <= 4 ? '3-4' : '5-6';
+    return [...(SUBJECTS_BY_GRADE[band] || SUBJECTS_BY_GRADE['3-4'])];
+  }
+
+  function getDomainsForSubjectAndGrade(subjectName, gradeNum) {
+    const g = Number(gradeNum) || 3;
+    const band = g <= 2 ? '1-2' : g <= 4 ? '3-4' : '5-6';
+    const subjMap = CURRICULUM_2022[String(subjectName || '').trim()];
+    if (!subjMap) return [];
+    const list = subjMap[band] || subjMap['3-4'] || subjMap['1-2'] || subjMap['5-6'] || [];
+    return [...list];
+  }
+
+  function findSubjectBannedWords(text) {
+    let src = String(text || '');
+    SUBJECT_BANNED_EXCEPTIONS.forEach((ex) => {
+      src = src.split(ex).join(' ');
+    });
+    return SUBJECT_BANNED_WORDS.filter((w) => src.includes(w));
+  }
+
+  function findMidClauseEnding(text) {
+    const src = String(text || '').trim();
+    const m = src.match(RECORD_GUARDRAILS_2026.midClauseEndingRegex);
+    if (!m) return null;
+    const token = m[0].replace(/,\s+$/, '').trim();
+    const lastWord = token.split(/\s+/).pop() || '';
+    if (NON_PREDICATE_NOUN_SET.has(lastWord)) return null;
+    return m;
+  }
+
+  function getGrowthAlternative(stigmaWord) {
+    const key = String(stigmaWord || '').trim();
+    return STIGMA_TO_GROWTH_MAP[key] || '';
+  }
+
+  function getTeacherVerbs(subjectOrMode) {
+    const raw = String(subjectOrMode || '국어').trim();
+    let key = raw;
+    if (raw === 'autonomy') key = '자율·자치';
+    else if (raw === 'club') key = '동아리';
+    else if (raw === 'career') key = '진로';
+    else if (raw === 'creative' || raw === 'creative_auto_club' || raw === 'creative_career') key = '창체';
+    else if (raw === 'behavior') key = '행발';
+    else if (raw === '바른 생활' || raw === '슬기로운 생활' || raw === '즐거운 생활' || raw === '건강한 생활') key = '통합교과';
+    const pool = TEACHER_VERB_BANK[key] || TEACHER_VERB_BANK['국어'] || [];
+    return [...pool];
+  }
+
+  function getCreativeAreaSpec(areaKey) {
+    const key = Object.prototype.hasOwnProperty.call(CREATIVE_2022_AREAS, areaKey) ? areaKey : 'autonomy';
+    const raw = CREATIVE_2022_AREAS[key];
+    return {
+      ...raw,
+      recommendedDomains: [...raw.recommendedDomains],
+      defaultItems: raw.defaultItems.map((it) => ({ ...it })),
+      neisOutputOptions: raw.neisOutputOptions ? [...raw.neisOutputOptions] : [],
+      clubTypes: raw.clubTypes ? [...raw.clubTypes] : []
+    };
+  }
+
+  function getBehaviorDomainPresets() {
+    return [...BEHAVIOR_DOMAIN_PRESETS];
+  }
+
+  function getSentenceGroupingSpec(sentenceCount) {
+    const n = Math.max(1, Math.min(6, Number(sentenceCount) || 1));
+    if (n <= 3) {
+      return {
+        sentenceCount: n,
+        mode: 'go_myeo_chain',
+        groups: [n],
+        label: `${n}문장 ('~고, ~며' 자연 연결)`,
+        guide: "1~3문장 구간이므로 '-고' 뒤에 쉼표(,)를 붙여 '-고,' 형태로 이어 주고 '-며'와 함께 자연스럽게 연결하되 한 문장 내 '-고,' 중복은 피함"
+      };
+    }
+    if (n === 4) {
+      return {
+        sentenceCount: 4,
+        mode: 'grouped_2_2',
+        groups: [2, 2],
+        label: '4문장 (2 + 2 묶음 연결)',
+        guide: '4문장을 앞 2문장 + 뒤 2문장 묶음으로 나누어 자연스럽게 연결'
+      };
+    }
+    if (n === 5) {
+      return {
+        sentenceCount: 5,
+        mode: 'grouped_3_2',
+        groups: [3, 2],
+        label: '5문장 (3 + 2 묶음 연결)',
+        guide: '5문장을 앞 3문장 + 뒤 2문장 묶음으로 나누어 자연스럽게 연결'
+      };
+    }
+    return {
+      sentenceCount: n,
+      mode: 'grouped_3_3',
+      groups: [3, 3],
+      label: `${n}문장 (3 + 3 묶음 연결)`,
+      guide: `${n}문장을 3문장 단위 의미 묶음으로 나누어 자연스럽게 연결`
+    };
+  }
+
   /**
    * 모드(교과 · 창체 · 행발)와 수준 칩(상·중·성장·지원)을 NEIS 안전 서술 의미로 변환
    */
