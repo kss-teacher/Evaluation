@@ -4,9 +4,9 @@
  * [역할]
  * - writing-rules.js(SSOT) 기반 6중 검증기(runSixGuards) 및 전체 재검증(revalidateAllTab2Rows)
  * - 2022 개정 교육과정·2026 기재요령·교사 서술어 변주 풀·성장 순화 가이드 동적 프롬프트 조립
- * - 교과 · 창의적 체험활동(자율·자치 / 동아리 / 진로) · 행동특성·종합의견 일원화 지원
+ * - 교과 · 창의적 체험활동(자율·자치 / 동아리 / 진로) · 행동특성·종합의견(기본 220자 · 180~280자 · 3~4문장) 일원화 지원
  * - 창체·행발 빈칸(미참여·미관찰) 셀 자동 제외 프롬프트 및 입력 요약 조립
- * - 문장 설계(Blueprint: 하한 80 / 기본 100 / 상한 120자, ±10자 완충), 수업 활동 배정, 메모 키워드 추출
+ * - 메모 내 '[지시: 내용]' 대괄호 AI 작성 지침 분리 및 6중 검증 키워드 오탐 제외
  * - 학급 유사도 정밀 계산, 확정 오타 7종·중복 부호·타 학생 성명(3글자 이상) 혼입 차단
  * - 학생별 순차 AI 일괄 생성 루프(runBatchGeneration) 및 응답 정제(extractCleanNarrative)
  */
@@ -23,6 +23,19 @@
 
   function getWC() {
     return global.WorkspaceCommon || null;
+  }
+
+  function calcNeisBytesLocal(text) {
+    const wc = getWC();
+    if (wc && typeof wc.calcNeisBytes === 'function') {
+      return wc.calcNeisBytes(text);
+    }
+    const s = String(text || '');
+    let bytes = 0;
+    for (let i = 0; i < s.length; i++) {
+      bytes += s.charCodeAt(i) <= 0x7f ? 1 : 3;
+    }
+    return bytes;
   }
 
   // =========================================================================
@@ -48,7 +61,7 @@
       SUBJECT_BANNED_WORDS: WR.SUBJECT_BANNED_WORDS || ['성취', '평가', '학생'],
       SUBJECT_BANNED_EXCEPTIONS: WR.SUBJECT_BANNED_EXCEPTIONS || ['자기평가', '동료평가'],
       STIGMA_WORDS: WR.STIGMA_WORDS || ['산만함', '부진함', '열등함', '무기력함', '문제행동'],
-      HALLUCINATION_ROLES: WR.HALLUCINATION_ROLES || ['학급회장', '부회장', '상장', '수상', '대표'],
+      HALLUCINATION_ROLES: WR.HALLUCINATION_ROLES || ['학급회장', '부회장', '상장', '수상', '표창', '최우수상', '우수상', '장려상'],
       REDUNDANT_PHRASES: WR.REDUNDANT_PHRASES || [
         '다양한 여러', '여러 다양한', '정확하게 바르게',
         '적극적으로 열심히', '충분히 잘', '하는 모습을 보임'
@@ -66,12 +79,27 @@
         standard: { label: '표준', minChars: 80, defaultChars: 100, maxChars: 120, warnBuffer: 10 },
         detailed: { label: '상세', minChars: 80, defaultChars: 100, maxChars: 120, warnBuffer: 10 }
       },
+      BEHAVIOR_LENGTH_BOUNDS: WR.BEHAVIOR_LENGTH_BOUNDS || {
+        minChars: 180,
+        defaultChars: 220,
+        maxChars: 280,
+        warnBuffer: 20,
+        warnMinChars: 160,
+        warnMaxChars: 300,
+        minSentences: 3,
+        maxSentences: 4
+      },
+      BEHAVIOR_DENSITY_RULES: WR.BEHAVIOR_DENSITY_RULES || {
+        compact: { label: '간결', minChars: 150, defaultChars: 180, maxChars: 220, warnBuffer: 20, minSentences: 2, maxSentences: 3 },
+        standard: { label: '표준', minChars: 180, defaultChars: 220, maxChars: 280, warnBuffer: 20, minSentences: 3, maxSentences: 4 },
+        detailed: { label: '상세', minChars: 220, defaultChars: 260, maxChars: 320, warnBuffer: 20, minSentences: 3, maxSentences: 4 }
+      },
       MODE_LENGTH_GUIDES: WR.MODE_LENGTH_GUIDES || {
         subject: { recommendedMin: 80, recommendedDefault: 100, recommendedMax: 120, warnBuffer: 10 },
         creative: { recommendedMin: 80, recommendedDefault: 100, recommendedMax: 120, warnBuffer: 10 },
         creative_auto_club: { recommendedMin: 80, recommendedDefault: 100, recommendedMax: 120, warnBuffer: 10 },
         creative_career: { recommendedMin: 80, recommendedDefault: 100, recommendedMax: 120, warnBuffer: 10 },
-        behavior: { recommendedMin: 80, recommendedDefault: 100, recommendedMax: 120, warnBuffer: 10 }
+        behavior: { recommendedMin: 180, recommendedDefault: 220, recommendedMax: 280, warnBuffer: 20, minSentences: 3, maxSentences: 4 }
       },
       MEMO_STOPWORDS: new Set(WR.MEMO_STOPWORDS || ['학생', '활동', '수업', '참여', '노력']),
       GUARDRAILS_2026: guardrails
@@ -313,20 +341,22 @@
       if (!parts.length) {
         if (String(r1['자율·자치 활동'] || '').trim() || String(r1['자율·자치 역할·메모'] || '').trim()) {
           const { memoText: autoMemo } = splitMemoAndDirectives(r1['자율·자치 역할·메모']);
-          parts.push(`자율[${r1['자율·자치 활동'] || '-'}/${r1['자율·자치 참여도'] || '-'}${autoMemo ? '/' + autoMemo : ''}]`);
+          const autoAct = String(r1['자율·자치 활동'] || '').trim();
+          const autoLvl = String(r1['자율·자치 참여도'] || '').trim();
+          parts.push(`자율·자치:${[autoAct, autoLvl, autoMemo].filter(Boolean).join(' ')}`);
         }
         if (String(r1['진로 흥미·특기'] || '').trim() || String(r1['진로 활동'] || '').trim() || String(r1['진로 역할·메모'] || '').trim()) {
           const { memoText: careerMemo } = splitMemoAndDirectives(r1['진로 역할·메모']);
-          parts.push(`진로[${r1['진로 흥미·특기'] || '-'} · ${r1['진로 활동'] || '-'}${careerMemo ? '/' + careerMemo : ''}]`);
+          parts.push(`진로:${[r1['진로 흥미·특기'], r1['진로 활동'], careerMemo].map((x) => String(x || '').trim()).filter(Boolean).join(' ')}`);
         }
         if (String(r1['구체적 행동 사례'] || '').trim() || String(r1['성장·변화 메모'] || '').trim()) {
-          const { memoText: behMemo } = splitMemoAndDirectives(r1['성장·변화 메모']);
-          parts.push(`행동[${r1['구체적 행동 사례'] || '-'} · ${behMemo}]`);
+          const { memoText: behCase } = splitMemoAndDirectives(r1['구체적 행동 사례']);
+          const { memoText: behGrow } = splitMemoAndDirectives(r1['성장·변화 메모']);
+          parts.push(`행동관찰:${[behCase, behGrow].filter(Boolean).join(' / ')}`);
         }
       }
     }
 
-    // 전 모드 공통: 개별고정활동(수동 선택 활동) 및 활동 메모 반영
     const fixedAct = String(r1['개별고정활동'] || '').trim();
     const { memoText: fixedActMemo } = splitMemoAndDirectives(r1['개별고정활동_메모']);
     if (fixedAct && !/^\(자동 배정/.test(fixedAct)) {
@@ -340,38 +370,106 @@
       parts.push(`종합:${genMemo}`);
     }
 
-    if (!useSemanticLevels) {
-      const directives = collectStudentDirectives(ws, r1);
-      if (directives.length) {
-        parts.push(`지시:${directives.join(' / ')}`);
-      }
-    }
-
     return parts.length ? parts.join(' | ') : '관찰 기록 없음';
   }
 
+  /**
+   * 관찰 메모에서 고유 핵심어 추출 ('[지시: ...]' 제외 · 불용어·항목명 제외)
+   */
   function extractMemoKeywords(memos, itemNames = []) {
     const { MEMO_STOPWORDS } = getRules();
-    const itemTokenSet = new Set(
-      (itemNames || []).join(' ').replace(/[^가-힣\s]/g, ' ').split(/\s+/).filter((w) => w.length >= 2)
-    );
-    const kws = new Set();
-    (memos || []).forEach((m) => {
-      const tokens = String(m.text || '').replace(/[^가-힣\s]/g, ' ').split(/\s+/);
-      tokens.forEach((tok) => {
-        const w = tok.trim();
-        if (w.length < 2 || MEMO_STOPWORDS.has(w) || itemTokenSet.has(w)) return;
-        kws.add(w);
-      });
+    const itemTokens = new Set();
+    (itemNames || []).forEach((n) => {
+      String(n || '')
+        .replace(/[^가-힣a-zA-Z0-9\s]/g, ' ')
+        .split(/\s+/)
+        .filter((w) => w.length >= 2)
+        .forEach((w) => itemTokens.add(w));
     });
-    return Array.from(kws);
+
+    const out = new Set();
+    (memos || []).forEach((m) => {
+      const { memoText } = splitMemoAndDirectives(m && m.text);
+      if (!memoText) return;
+      memoText
+        .replace(/[^가-힣a-zA-Z0-9\s]/g, ' ')
+        .split(/\s+/)
+        .filter((w) => w.length >= 2)
+        .forEach((w) => {
+          const stem = w.replace(/(?:을|를|이|가|은|는|에|에서|으로|로|와|과|의|도|만|까지|부터|하며|하고|하여|해서|함|임|됨|음)$/, '');
+          const cand = stem.length >= 2 ? stem : w;
+          if (!MEMO_STOPWORDS.has(cand) && !itemTokens.has(cand)) {
+            out.add(cand);
+          }
+        });
+    });
+
+    return Array.from(out).slice(0, 6);
   }
 
-  function computeSentenceBlueprint(itemCount, totalMemoChars, density = 'standard') {
-    const { WR, LENGTH_BOUNDS, DENSITY_RULES } = getRules();
-    const rule = DENSITY_RULES[density] || DENSITY_RULES.standard;
+  /**
+   * 모드 및 서술 밀도별 문장·글자수 설계도 계산
+   * - 교과(subject) · 창체(creative): 하한 80자 / 기본 100자 / 상한 120자 (±10자 완충)
+   * - 행동특성·종합의견(behavior): 하한 180자 / 기본 220자 / 상한 280자 (±20자 완충, 3~4문장)
+   */
+  function computeSentenceBlueprint(itemCount, totalMemoChars, density = 'standard', mode = 'subject') {
+    const { WR, LENGTH_BOUNDS, DENSITY_RULES, BEHAVIOR_DENSITY_RULES } = getRules();
+    const normMode = normalizeWorkspaceMode(mode);
     const count = Math.max(1, Number(itemCount) || 1);
     const chars = Math.max(0, Number(totalMemoChars) || 0);
+
+    // 행동특성·종합의견(행특) 전용 설계도: 기본 220자 (180~280자, ±20자 완충, 3~4문장)
+    if (normMode === 'behavior') {
+      const rule = (typeof WR.getLengthBoundsForMode === 'function')
+        ? WR.getLengthBoundsForMode('behavior', density)
+        : (BEHAVIOR_DENSITY_RULES[density] || BEHAVIOR_DENSITY_RULES.standard);
+
+      const minSentences = Number(rule.minSentences) || (density === 'compact' ? 2 : 3);
+      const maxSentences = Number(rule.maxSentences) || (density === 'compact' ? 3 : 4);
+      const sentences = density === 'compact'
+        ? (chars >= 90 || count >= 4 ? 3 : 2)
+        : (chars >= 140 || count >= 5 ? 4 : 3);
+      const sentRangeText = minSentences !== maxSentences ? `${minSentences}~${maxSentences}` : `${sentences}`;
+
+      const groupingSpec = typeof WR.getSentenceGroupingSpec === 'function'
+        ? WR.getSentenceGroupingSpec(sentences)
+        : {
+            sentenceCount: sentences,
+            mode: sentences <= 3 ? 'go_myeo_chain' : 'grouped_2_2',
+            groups: sentences <= 3 ? [sentences] : [2, 2],
+            label: sentences <= 3 ? `${sentRangeText}문장 ('~고, ~며' 자연 연결)` : '4문장 (2 + 2 묶음 연결)',
+            guide: sentences <= 3
+              ? "1~3문장 구간이므로 '-고' 뒤에 쉼표(,)를 붙여 '-고,' 형태로 이어 주고 '-며'와 함께 자연스럽게 연결하되 한 문장 내 '-고,' 중복은 피함"
+              : '4문장을 앞 2문장 + 뒤 2문장 묶음으로 나누어 자연스럽게 연결'
+          };
+
+      const resolvedGroupingLabel = sentences === 4
+        ? `${sentRangeText}문장 (2 + 2 의미 묶음 연결)`
+        : `${sentRangeText}문장 ('~고, ~며' 자연 연결)`;
+      const resolvedGroupingGuide = sentences === 4
+        ? '총 3~4문장으로 구성하되 앞 2문장(기본 생활·학습 태도) + 뒤 2문장(교우 관계·성장 변화 및 기대)의 2+2 묶음 흐름으로 자연스럽게 연결'
+        : groupingSpec.guide;
+
+      return {
+        mode: 'behavior',
+        sentences,
+        minSentences,
+        maxSentences,
+        groups: [...groupingSpec.groups],
+        groupingMode: groupingSpec.mode,
+        groupingLabel: resolvedGroupingLabel,
+        groupingGuide: resolvedGroupingGuide,
+        pattern: resolvedGroupingLabel,
+        minChars: Number(rule.minChars) || 180,
+        defaultChars: Number(rule.defaultChars) || 220,
+        maxChars: Number(rule.maxChars) || 280,
+        warnBuffer: Number(rule.warnBuffer) || 20,
+        densityLabel: rule.label || density
+      };
+    }
+
+    // 교과 · 창의적 체험활동 기존 설계도 (하한 80 / 기본 100 / 상한 120자, ±10자 완충)
+    const rule = DENSITY_RULES[density] || DENSITY_RULES.standard;
 
     let sentences = 1;
     if (chars >= 180 || count >= 6) {
@@ -408,11 +506,12 @@
     const warnBuffer = Number(rule.warnBuffer || LENGTH_BOUNDS.warnBuffer) || 10;
 
     return {
+      mode: normMode,
       sentences,
       minSentences,
       maxSentences,
       groups: [...groupingSpec.groups],
-      mode: groupingSpec.mode,
+      groupingMode: groupingSpec.mode,
       groupingLabel: resolvedGroupingLabel,
       groupingGuide: groupingSpec.guide,
       pattern: resolvedGroupingLabel,
@@ -531,7 +630,7 @@
       };
     }
 
-    // [A] 형식·어미·분량(하한 80 / 기본 100 / 상한 120, ±10자 완충 경고)·메모 반영
+    // [A] 형식·어미·분량·메모 반영
     const isValidEnding = typeof WR.isValidEumseumEnding === 'function'
       ? WR.isValidEumseumEnding(t)
       : GUARDRAILS_2026.validEndWithDotRegex.test(t);
@@ -554,13 +653,24 @@
     }
 
     const memos = collectMemos(ws, r1);
-    const bp = spec && spec.blueprint ? spec.blueprint : null;
+    const rawBp = spec && spec.blueprint ? spec.blueprint : null;
     const cleanItems = getCleanSubjectItems(m);
+    const bp = (normMode === 'behavior' && (!rawBp || rawBp.mode !== 'behavior'))
+      ? computeSentenceBlueprint(
+          Math.max(1, cleanItems.length),
+          memos.reduce((acc, x) => acc + x.text.length, 0),
+          m.narrativeDensity || 'standard',
+          'behavior'
+        )
+      : rawBp;
     const modeGuide = MODE_LENGTH_GUIDES[m.mode] || MODE_LENGTH_GUIDES[normMode] || MODE_LENGTH_GUIDES.subject;
-    const minChars = bp ? bp.minChars : (modeGuide.recommendedMin || LENGTH_BOUNDS.minChars || 80);
-    const defaultChars = bp ? bp.defaultChars : (modeGuide.recommendedDefault || LENGTH_BOUNDS.defaultChars || 100);
-    const maxChars = bp ? bp.maxChars : (modeGuide.recommendedMax || LENGTH_BOUNDS.maxChars || 120);
-    const warnBuffer = bp ? bp.warnBuffer : (modeGuide.warnBuffer || LENGTH_BOUNDS.warnBuffer || 10);
+    const boundsByMode = (!bp && typeof WR.getLengthBoundsForMode === 'function')
+      ? WR.getLengthBoundsForMode(normMode, m.narrativeDensity || 'standard')
+      : null;
+    const minChars = bp ? bp.minChars : (boundsByMode ? boundsByMode.minChars : (modeGuide.recommendedMin || LENGTH_BOUNDS.minChars || 80));
+    const defaultChars = bp ? bp.defaultChars : (boundsByMode ? boundsByMode.defaultChars : (modeGuide.recommendedDefault || LENGTH_BOUNDS.defaultChars || 100));
+    const maxChars = bp ? bp.maxChars : (boundsByMode ? boundsByMode.maxChars : (modeGuide.recommendedMax || LENGTH_BOUNDS.maxChars || 120));
+    const warnBuffer = bp ? bp.warnBuffer : (boundsByMode ? boundsByMode.warnBuffer : (modeGuide.warnBuffer || LENGTH_BOUNDS.warnBuffer || 10));
 
     if (t.length < minChars - warnBuffer) {
       errors.push(`[A] 글자수 부족 (${t.length}자 / 하한 ${minChars}자, 기본 ${defaultChars}자)`);
@@ -658,6 +768,13 @@
           warnings.push(`[D] 권장 ${minSents}~${maxSents}문장 ≠ 실제 ${sents.length}문장`);
         }
       }
+    } else if (normMode === 'behavior' && bp) {
+      const sents = t.split(/[.!?]+/).map((s) => s.trim()).filter(Boolean);
+      const minSents = bp.minSentences || 3;
+      const maxSents = bp.maxSentences || 4;
+      if (sents.length < minSents || sents.length > maxSents + 1) {
+        warnings.push(`[D] 행특 권장 ${minSents}~${maxSents}문장 ≠ 실제 ${sents.length}문장`);
+      }
     }
 
     // [E] 겹말/번역투 & 학급 유사도
@@ -695,9 +812,20 @@
     // [F] 미입력 직책/수상 환각 의심 & 타 학생 전체 성명(3글자 이상) 혼입 검수
     if (r1) {
       const inpStr = buildSummary(ws, r1);
-      HALLUCINATION_ROLES.forEach((w) => {
-        if (t.includes(w) && !inpStr.includes(w)) errors.push(`[F] 미입력 직책/수상('${w}') 환각 의심`);
-      });
+      if (typeof WR.findHallucinationRoles === 'function') {
+        WR.findHallucinationRoles(t, inpStr).forEach((w) => {
+          errors.push(`[F] 미입력 직책/수상('${w}') 환각 의심`);
+        });
+      } else {
+        const sanitizedForPrize = t.replace(/수상\s*(?:안전|구조|활동|레저|스포츠|체험)/g, ' ');
+        HALLUCINATION_ROLES.forEach((w) => {
+          if (w === '대상') return;
+          const hay = w === '수상' ? sanitizedForPrize : t;
+          if (hay.includes(w) && !inpStr.includes(w)) {
+            errors.push(`[F] 미입력 직책/수상('${w}') 환각 의심`);
+          }
+        });
+      }
     }
 
     const ownNameClean = r1 && r1['이름'] ? String(r1['이름']).replace(/\s+/g, '').trim() : '';
@@ -771,7 +899,7 @@
       const activeItemCount = normMode === 'subject'
         ? cleanItems.length
         : Math.max(1, cleanItems.filter((it) => Boolean(normalizeLevelVal(r1 && r1[it.name]) || defaultGetItemMemo(r1, it.name).trim())).length);
-      const bp = computeSentenceBlueprint(activeItemCount, totalMemoChars, ws.meta.narrativeDensity || 'standard');
+      const bp = computeSentenceBlueprint(activeItemCount, totalMemoChars, ws.meta.narrativeDensity || 'standard', normMode);
       const acts = assignActivitiesForStudent(ws.meta, r1, idx);
       r2._guardDetail = runSixGuards(ws, r1, disp, { blueprint: bp, assignedActivities: acts }, otherPeers, {
         collectStudentMemos: ctx.collectStudentMemos,
@@ -845,12 +973,13 @@
     const activeItemCount = normMode === 'subject'
       ? cleanItems.length
       : Math.max(1, cleanItems.filter((it) => Boolean(normalizeLevelVal(r1 && r1[it.name]) || defaultGetItemMemo(r1, it.name).trim())).length);
-    const bp = computeSentenceBlueprint(activeItemCount, totalMemoChars, m.narrativeDensity || 'standard');
+    const bp = computeSentenceBlueprint(activeItemCount, totalMemoChars, m.narrativeDensity || 'standard', normMode);
     const acts = assignActivitiesForStudent(m, r1, idx);
     const modeGuide = MODE_LENGTH_GUIDES[m.mode] || MODE_LENGTH_GUIDES[normMode] || MODE_LENGTH_GUIDES.subject;
     const minChars = bp ? bp.minChars : (modeGuide.recommendedMin || LENGTH_BOUNDS.minChars || 80);
     const defaultChars = bp ? bp.defaultChars : (modeGuide.recommendedDefault || LENGTH_BOUNDS.defaultChars || 100);
     const maxChars = bp ? bp.maxChars : (modeGuide.recommendedMax || LENGTH_BOUNDS.maxChars || 120);
+    const warnBuffer = bp ? bp.warnBuffer : (modeGuide.warnBuffer || LENGTH_BOUNDS.warnBuffer || 10);
 
     // 1) 2022 개정 교육과정 영역 조회
     const customDomain = String(m.domain || '').trim();
@@ -900,7 +1029,6 @@
       ? `\n- 교과 세특 지양어(${SUBJECT_BANNED_WORDS.join(', ')}) 사용 금지 (단, ${SUBJECT_BANNED_EXCEPTIONS.join('·')} 등 교육과정 복합어는 허용). 문두 '이는 ' 시작 금지.`
       : '';
 
-    // 학년군 및 수준별 서술 결 가이드 생성
     // 학년군 및 모드별 수준 서술 결 가이드 생성
     const firstLevelItem = normMode === 'subject'
       ? cleanItems[0]
@@ -910,11 +1038,15 @@
       ? WR.buildGradeAndLevelGuidance(grade, primaryLevel, normMode)
       : '';
 
+    const lengthInstructionLine = normMode === 'behavior'
+      ? `- 길이 및 호흡: 행동특성·종합의견 기준 기본 ${defaultChars}자(하한 ${minChars}자 ~ 상한 ${maxChars}자, ±${warnBuffer}자 완충, ${bp.minSentences}~${bp.maxSentences}문장)에 맞추어 학생의 생활 태도·교우 관계·성장 변화와 발전 방향이 균형 있게 드러나도록 서술.`
+      : `- 길이 및 호흡: 기본 ${defaultChars}자(하한 ${minChars}자 ~ 상한 ${maxChars}자, ±${warnBuffer}자 완충)에 맞추어 한 문장을 짧고 간결하게 작성.`;
+
     const systemInstruction = `당신은 대한민국 공립 초등학교 ${grade}학년 담임교사다.
 [2026학년도 초등학교 학교생활기록부 기재요령 및 2022 개정 교육과정 준수]
 - 영역: ${domainLabel}${domains.length ? ` (2022 개정 영역: ${domains.join(', ')})` : ''}
 - 문체: 자연스러운 초등 담임교사 관찰 서술, 표준 명사형 어미(음슴체: ~함, ~임, ~보임, ~나감, ~돋보임.)로 끝맺음. 하십시오/해요체 및 과거형(~했음, ~였음) 금지.
-- 길이 및 호흡: 기본 ${defaultChars}자(하한 ${minChars}자 ~ 상한 ${maxChars}자, ±10자 완충)에 맞추어 한 문장을 짧고 간결하게 작성.
+${lengthInstructionLine}
 - 문장 수 및 연결 방식 규칙:
   - 1~3문장일 때: 긴 절 경계의 연결 구간마다 '-고'와 '-며'를 사용하고, '-고' 뒤에 쉼표(,)를 붙여 '-고,' 형태로 이어 줄 것(예: "자료를 꼼꼼히 살펴보고, 핵심을 정리하며 자신의 생각을 발표함."). 단, '그리고·하고·참고' 같은 비연결어미나 '읽고 쓰며·듣고 말하며' 같은 짧은 밀착 동사구 사이에는 쉼표를 넣지 말며, 쉼표 중복(,,) 및 한 문장 내 '-고,' 반복을 피할 것.
   - 4문장일 때: '2 + 2' 구조(앞 2문장 + 뒤 2문장)로 묶어 자연스럽게 연결.
@@ -979,135 +1111,180 @@
     if (acts.length) promptParts.push(`[참고 활동] ${acts.join(', ')}`);
     if (gradeLevelGuidance) promptParts.push(`[학년·수준 서술 가이드] ${gradeLevelGuidance}`);
     if (bp) {
-      promptParts.push(`[목표 문장 설계] ${bp.groupingLabel} · ${bp.groupingGuide} · 기본 ${bp.defaultChars}자(하한 ${bp.minChars}자 ~ 상한 ${bp.maxChars}자, ±10자 완충) 범위 내로 간결하게 작성`);
+      const styleTone = normMode === 'behavior' ? '충실하고 균형 있게' : '간결하게';
+      promptParts.push(`[목표 문장 설계] ${bp.groupingLabel} · ${bp.groupingGuide} · 기본 ${bp.defaultChars}자(하한 ${bp.minChars}자 ~ 상한 ${bp.maxChars}자, ±${bp.warnBuffer}자 완충) 범위 내로 ${styleTone} 작성`);
     } else {
-      promptParts.push(`[분량 가이드] 기본 ${defaultChars}자 내외(하한 ${minChars}자 ~ 상한 ${maxChars}자, ±10자 완충)로 짧고 간결하게 작성`);
+      promptParts.push(`[목표 문장 설계] 기본 ${defaultChars}자(하한 ${minChars}자 ~ 상한 ${maxChars}자, ±${warnBuffer}자 완충) 범위 내로 간결하게 작성`);
     }
-    if (rotatedVerbs.length) promptParts.push(`[자연스러운 서술어 참고(변주용)] ${rotatedVerbs.join(' / ')}`);
-    if (usedEndings.length) promptParts.push(`[직전 학생과 중복 회피할 종결 표현] ${usedEndings.slice(-3).join(', ')}`);
-    if (growthGuides.length) promptParts.push(`[성장 지향 순화 가이드]\n- ${growthGuides.join('\n- ')}`);
-    promptParts.push('위 내용을 자연스럽게 녹여 완성된 초등 생기부 평가문만 출력하라.');
+
+    if (rotatedVerbs.length) {
+      promptParts.push(`[추천 교사 관찰 서술어 변주] ${rotatedVerbs.join(' / ')}`);
+    }
+    if (growthGuides.length) {
+      promptParts.push(`[성장 지향 표현 순화 가이드]\n${growthGuides.join('\n')}`);
+    }
+    if (Array.isArray(usedEndings) && usedEndings.length) {
+      const recentEnds = Array.from(new Set(usedEndings.slice(-4)));
+      promptParts.push(`[문장 끝맺음 중복 회피] 직전 학생들과 겹치지 않도록 다음 종결 표현은 가급적 피하라: ${recentEnds.join(', ')}`);
+    }
 
     return {
       systemInstruction,
-      prompt: promptParts.join('\n\n')
+      prompt: promptParts.join('\n\n'),
+      blueprint: bp,
+      assignedActivities: acts
     };
   }
 
   // =========================================================================
   // 5. 선택 학생 순차 AI 일괄 생성 루프 (runBatchGeneration)
   // =========================================================================
-  async function runBatchGeneration(ctx, selectedOnly = true) {
-    if (!ctx || !ctx.state) return;
-    const state = ctx.state;
-    const { WR } = getRules();
+  async function runBatchGeneration(ctx, onlyChecked = true) {
+    if (!ctx || !ctx.state || !ctx.state.ws) return;
+    if (typeof ctx.guardLocked === 'function' && ctx.guardLocked('AI 일괄 생성')) return;
+    if (ctx.state.isGeneratingAi) {
+      if (ctx.showToast) ctx.showToast('이미 AI 생성 작업이 진행 중입니다.', 'warn');
+      return;
+    }
 
-    if (ctx.guardLocked && ctx.guardLocked('AI 생성')) return;
-    if (state.isGeneratingAi) return ctx.showToast && ctx.showToast('이미 AI 작업이 진행 중입니다.', 'warn');
+    const ws = ctx.state.ws;
+    const rows1 = ws.tab1Rows || [];
+    const targetIndices = [];
+    rows1.forEach((r1, idx) => {
+      if (!onlyChecked || r1._checked) targetIndices.push(idx);
+    });
 
-    const targets = (state.ws.tab1Rows || []).filter((r) => !selectedOnly || r._checked);
-    if (!targets.length) return ctx.showToast && ctx.showToast('대상 학생을 선택해 주세요.', 'warn');
+    if (!targetIndices.length) {
+      if (ctx.showToast) ctx.showToast('AI를 생성할 학생을 먼저 선택(체크)해 주세요.', 'warn');
+      return;
+    }
 
-    const conn = state.conn || {};
-    const engine = conn.aiEngine || 'gemini_gas';
-    if (engine === 'gemini_neon_bridge') {
-      if (typeof ctx.openNeonBatchPrompt === 'function') {
-        ctx.openNeonBatchPrompt(targets);
-      } else if (ctx.showToast) {
-        ctx.showToast('Neon 브릿지 모드입니다. [🔑 GAS·AI 설정]에서 GAS 또는 직접 API 키를 선택해 주세요.', 'info');
+    const conn = ctx.state.conn || {};
+    const helpers = {
+      collectStudentMemos: ctx.collectStudentMemos || defaultCollectStudentMemos,
+      buildRowInputSummary: ctx.buildRowInputSummary || defaultBuildRowInputSummary
+    };
+
+    // Gemini Neon 브릿지(프롬프트 일괄 복사 모드) 지원
+    if (conn.aiEngine === 'gemini_neon_bridge') {
+      const bundle = targetIndices.map((idx) => {
+        const spec = buildAiPromptForStudent(ws, rows1[idx], idx, [], helpers);
+        return `### [${rows1[idx]['번호'] || idx + 1}번 ${rows1[idx]['이름'] || ''}]\n${spec.systemInstruction}\n\n${spec.prompt}`;
+      }).join('\n\n====================\n\n');
+
+      if (global.ApiIO && typeof global.ApiIO.copyTextSafe === 'function') {
+        global.ApiIO.copyTextSafe(bundle);
+      }
+      if (ctx.showToast) {
+        ctx.showToast(`📋 선택 학생 ${targetIndices.length}명의 AI 프롬프트를 클립보드에 복사했습니다.`, 'success');
       }
       return;
     }
 
     if (!conn.gasUrl && !conn.apiKey) {
-      return ctx.showToast && ctx.showToast('먼저 [🔑 GAS·AI 설정]에서 GAS URL 또는 Gemini API Key를 입력해 주세요.', 'warn');
+      if (ctx.showToast) {
+        ctx.showToast('GAS URL 또는 Gemini API Key가 설정되지 않았습니다. 상단 [🔑 GAS·AI]에서 입력해 주세요.', 'warn');
+      }
+      return;
     }
 
-    state.isGeneratingAi = true;
-    state.abortAiRequested = false;
+    const { WR } = getRules();
+    const myEpoch = ctx.state.workspaceEpoch;
+    const usedEndings = [];
+    let successCount = 0;
+    let failCount = 0;
+
+    ctx.state.isGeneratingAi = true;
+    ctx.state.abortAiRequested = false;
     const abortBtn = document.getElementById('abortAiGenBtn');
     if (abortBtn) abortBtn.classList.remove('hidden');
 
-    const myEpoch = state.workspaceEpoch;
-    const usedEndings = [];
-    const normMode = normalizeWorkspaceMode(state.ws.meta && state.ws.meta.mode);
-    const cleanItems = getCleanSubjectItems(state.ws.meta);
-    let successCount = 0;
-
     try {
-      for (let i = 0; i < targets.length; i++) {
-        if (myEpoch !== state.workspaceEpoch || state.abortAiRequested) break;
-        const r1 = targets[i];
-        const idx = state.ws.tab1Rows.findIndex((x) => x._id === r1._id);
-        const r2 = state.ws.tab2Rows[idx];
-        if (ctx.setProgress) {
-          ctx.setProgress(Math.round((i / targets.length) * 100), `${r1['이름'] || `${idx + 1}번`} 생성 중... (${i + 1}/${targets.length})`);
+      for (let step = 0; step < targetIndices.length; step++) {
+        if (myEpoch !== ctx.state.workspaceEpoch || ctx.state.abortAiRequested) break;
+
+        const idx = targetIndices[step];
+        const r1 = rows1[idx];
+        const r2 = ws.tab2Rows[idx];
+        if (!r1 || !r2) continue;
+
+        const pct = Math.round(((step + 1) / targetIndices.length) * 100);
+        const stuLabel = `${r1['번호'] || idx + 1}번 ${r1['이름'] || ''}`.trim();
+        if (typeof ctx.setProgress === 'function') {
+          ctx.setProgress(pct, `✨ ${step + 1}/${targetIndices.length}명 AI 생성 중... (${stuLabel})`);
         }
 
-        const promptSpec = buildAiPromptForStudent(state.ws, r1, idx, usedEndings, {
-          collectStudentMemos: ctx.collectStudentMemos,
-          buildRowInputSummary: ctx.buildRowInputSummary
-        });
-
+        const promptSpec = buildAiPromptForStudent(ws, r1, idx, usedEndings, helpers);
         const res = await ctx.callGasApi('callGemini', {
           systemInstruction: promptSpec.systemInstruction,
-          prompt: promptSpec.prompt
+          prompt: promptSpec.prompt,
+          temperature: 0.45
         });
 
-        if (res && res.ok && res.text && r2) {
-          const extracted = extractCleanNarrative(res.text);
-          const collectMemos = ctx.collectStudentMemos || defaultCollectStudentMemos;
-          const firstLvlItem = normMode === 'subject'
-            ? cleanItems[0]
-            : cleanItems.find((it) => Boolean(normalizeLevelVal(r1[it.name])));
-          const cleaned = typeof WR.polishTeacherNarrative === 'function'
-            ? WR.polishTeacherNarrative(extracted, {
-                mode: normMode,
-                grade: state.ws.meta.grade,
-                subject: state.ws.meta.subject,
-                memos: collectMemos(state.ws, r1),
-                level: firstLvlItem ? normalizeLevelVal(r1[firstLvlItem.name]) : ''
-              })
-            : extracted;
+        if (myEpoch !== ctx.state.workspaceEpoch) break;
 
-          r2['AI 중간 결과값'] = cleaned;
-          if (!r2['최종 출력본(교사 수정)']) r2['최종 출력본(교사 수정)'] = cleaned;
-          r2['최종 수정일시'] = ctx.nowKst ? ctx.nowKst() : new Date().toLocaleString('ko-KR');
+        if (res && res.ok && res.text) {
+          let cleanText = extractCleanNarrative(res.text);
+          if (typeof WR.polishTeacherNarrative === 'function') {
+            cleanText = WR.polishTeacherNarrative(cleanText) || cleanText;
+          }
 
-          const tailMatch = cleaned.match(/[가-힣]{2,6}\.$/);
-          if (tailMatch) usedEndings.push(tailMatch[0]);
+          r2['AI 중간 결과값'] = cleanText;
+          r2['최종 출력본(교사 수정)'] = cleanText;
+          r2['글자수'] = cleanText.length;
+          r2['나이스 바이트'] = calcNeisBytesLocal(cleanText);
+          r2['최종 수정일시'] = typeof ctx.nowKst === 'function' ? ctx.nowKst() : '';
+
+          const endMatch = cleanText.match(/([가-힣]+\.)$/);
+          if (endMatch) usedEndings.push(endMatch[1]);
+
           successCount++;
-        } else if (!res || !res.ok) {
-          if (ctx.showToast) {
-            ctx.showToast(`${r1['이름'] || `${idx + 1}번`} 생성 실패: ${(res && res.error) || '응답 오류'}`, 'error');
+          revalidateAllTab2Rows(ctx, true);
+          if (typeof ctx.renderTab2 === 'function') ctx.renderTab2();
+        } else {
+          failCount++;
+          if (step === 0 && targetIndices.length === 1 && ctx.showToast) {
+            ctx.showToast(`AI 생성 실패 (${stuLabel}): ${(res && res.error) || '응답 오류'}`, 'error');
           }
         }
 
-        if (ctx.setProgress) {
-          ctx.setProgress(Math.round(((i + 1) / targets.length) * 100), `${r1['이름'] || `${idx + 1}번`} 완료 (${i + 1}/${targets.length})`);
+        if (step < targetIndices.length - 1 && !ctx.state.abortAiRequested) {
+          await new Promise((resolve) => setTimeout(resolve, 650));
         }
       }
+    } finally {
+      ctx.state.isGeneratingAi = false;
+      if (abortBtn) abortBtn.classList.add('hidden');
+    }
 
+    if (myEpoch === ctx.state.workspaceEpoch) {
       revalidateAllTab2Rows(ctx, true);
       if (typeof ctx.renderTab2 === 'function') ctx.renderTab2();
-      if (typeof ctx.markDirtyAndScheduleSync === 'function') ctx.markDirtyAndScheduleSync(true);
+      if (typeof ctx.markDirtyAndScheduleSync === 'function') ctx.markDirtyAndScheduleSync(false);
 
-      if (ctx.showToast) {
-        ctx.showToast(
-          state.abortAiRequested
-            ? `AI 작업을 중단했습니다. (${successCount}/${targets.length}명 반영)`
-            : `AI 생성 완료 (${successCount}/${targets.length}명 반영)`,
-          state.abortAiRequested ? 'warn' : 'success'
-        );
+      const stopped = Boolean(ctx.state.abortAiRequested);
+      const summaryMsg = stopped
+        ? `⏹️ AI 작업 중단됨 (완료 ${successCount}명 / 미완료 ${targetIndices.length - successCount}명)`
+        : failCount > 0
+          ? `✨ AI 생성 완료: 성공 ${successCount}명 · 실패 ${failCount}명`
+          : `✨ 선택 학생 ${successCount}명 AI 평가문 생성 및 6중 검증 완료!`;
+
+      if (typeof ctx.setProgress === 'function') {
+        ctx.setProgress(100, summaryMsg);
       }
-    } finally {
-      state.isGeneratingAi = false;
-      state.abortAiRequested = false;
-      if (abortBtn) abortBtn.classList.add('hidden');
+      if (ctx.showToast) {
+        ctx.showToast(summaryMsg, failCount > 0 ? 'warn' : 'success');
+      }
     }
   }
 
-  global.AiEngine = {
+  global.AiEngine = Object.freeze({
+    normalizeWorkspaceMode,
+    inferCreativeArea,
+    splitMemoAndDirectives,
+    collectStudentDirectives,
+    collectStudentMemos: defaultCollectStudentMemos,
+    buildRowInputSummary: defaultBuildRowInputSummary,
     extractMemoKeywords,
     computeSentenceBlueprint,
     assignActivitiesForStudent,
@@ -1115,11 +1292,7 @@
     runSixGuards,
     revalidateAllTab2Rows,
     extractCleanNarrative,
-    splitMemoAndDirectives,
-    collectStudentDirectives,
-    collectStudentMemos: defaultCollectStudentMemos,
-    buildRowInputSummary: defaultBuildRowInputSummary,
     buildAiPromptForStudent,
     runBatchGeneration
-  };
+  });
 })(window);
