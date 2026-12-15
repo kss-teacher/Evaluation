@@ -765,37 +765,6 @@
         scheduleSync(ctx, false);
       });
 
-      // 3) 서브 테이블 옆칸 메모 입력 -> 세션 임시 보존 + 미체크 활동 자동 체크(☑)
-      subBody.addEventListener('input', (e) => {
-        const memoInp = e.target.closest('.fixed-act-sub-memo');
-        if (!memoInp || !popoverState.rowId) return;
-        const ctx = resolveCtx(ctxOrGetter);
-        if (!ctx || !ctx.state || !ctx.state.ws) return;
-        if (checkLocked(ctx, '활동 관찰 메모 입력')) return;
-
-        const row = (ctx.state.ws.tab1Rows || []).find((x) => x._id === popoverState.rowId);
-        if (!row) return;
-
-        const actName = memoInp.dataset.actName || '';
-        const val = memoInp.value;
-        popoverState.draftMemos[actName] = val;
-
-        const tr = memoInp.closest('tr[data-act-row-idx]');
-        const chk = tr && tr.querySelector('.fixed-act-sub-chk');
-        if (val.trim().length > 0 && chk && !chk.checked) {
-          chk.checked = true;
-        }
-
-        const orderedChecked = Array.from(subBody.querySelectorAll('.fixed-act-sub-chk'))
-          .filter((c) => c.checked)
-          .map((c) => c.dataset.actName || '')
-          .filter(Boolean);
-
-        persistRowActivitiesAndMemos(row, orderedChecked);
-        syncTriggerAndHeader(row, ctx);
-        scheduleSync(ctx, false);
-      });
-
       // 4) 활동명 텍스트 클릭 시 체크박스 토글
       subBody.addEventListener('click', (e) => {
         const labelCell = e.target.closest('.fixed-act-sub-label');
@@ -811,6 +780,36 @@
       subBody.addEventListener('keydown', (e) => {
         const ctrl = e.target.closest('[data-sub-col]');
         if (!ctrl) return;
+
+        if (e.altKey) {
+          if (e.key === 'ArrowDown') { e.preventDefault(); moveFocusInActivityTable(ctrl, 'downRow'); return; }
+          if (e.key === 'ArrowUp') { e.preventDefault(); moveFocusInActivityTable(ctrl, 'upRow'); return; }
+          if (e.key === 'ArrowLeft') { e.preventDefault(); moveFocusInActivityTable(ctrl, 'leftCol'); return; }
+          if (e.key === 'ArrowRight') { e.preventDefault(); moveFocusInActivityTable(ctrl, 'rightCol'); return; }
+        }
+        if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault();
+          moveFocusInActivityTable(ctrl, 'downRow');
+        } else if (e.key === 'Tab') {
+          e.preventDefault();
+          moveFocusInActivityTable(ctrl, e.shiftKey ? 'prevCell' : 'nextCell');
+        }
+      });
+    }
+
+    // 6) 활동 풀 미등록 안내 시 [활동 풀 등록하러 가기] 버튼 연결
+    const openSetupBtn = $('fixedActOpenSetupBtn');
+    if (openSetupBtn) {
+      openSetupBtn.addEventListener('click', () => {
+        const ctx = resolveCtx(ctxOrGetter);
+        closePopover();
+        if (global.EvalSetup && typeof global.EvalSetup.openEvalSetupModal === 'function') {
+          global.EvalSetup.openEvalSetupModal(ctx);
+        } else if (global.AppFrame && typeof global.AppFrame.openEvalSetupModal === 'function') {
+          global.AppFrame.openEvalSetupModal(ctx);
+        }
+      });
+    }
 
     // 7) 하단 컨트롤: (변경 안 함) / 자동배정 [1~Max]개 드롭다운 변경
     const autoCountSel = $('fixedActAutoCountSelect');
