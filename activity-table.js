@@ -8,14 +8,18 @@
  *   · 활동 풀 최대 개수(Max) 이하 범위(1 ~ Max개)에서 학생별 자동 분산 배정 개수 선택
  *   · 선택 즉시 수동 체크를 초기화하고 '자동배정개수'를 저장하여 탭 1 셀에 실시간 반영
  * - 상단 3단 상태(Tri-state) '전체 선택 / 해제' 토글, 메모 입력 시 자동 체크(☑), Enter·Alt+방향키 그리드 이동
+ * - 상단 일괄 적용 줄 전용 공용 서브 테이블 팝오버(openBatchPopover) 지원
  */
 (function (global) {
   'use strict';
 
   const popoverState = {
+    targetType: null,   // 'row' | 'batch'
     rowId: null,
+    batchDraft: null,   // { mode: 'keep'|'auto'|'manual', autoCount: number, activities: string[], memos: {} }
+    onBatchChange: null,
     triggerEl: null,
-    draftMemos: {} // 팝오버 세션 내 활동별 메모 임시 보존 { [activityName]: memoText }
+    draftMemos: {}      // 팝오버 세션 내 활동별 메모 임시 보존 { [activityName]: memoText }
   };
 
   let ctxResolver = null;
@@ -223,6 +227,40 @@
   }
 
   /**
+   * 상단 일괄 적용 툴바 트리거 버튼 내부 HTML 생성
+   * - mode === 'keep'  : (변경 안 함)
+   * - mode === 'auto'  : 🎲 자동배정 N개
+   * - mode === 'manual': 선택한 활동명 요약 + 메모 아이콘
+   */
+  function buildBatchTriggerInnerHtml(draftState, poolMaxSize = null) {
+    const draft = (draftState && typeof draftState === 'object') ? draftState : { mode: 'keep' };
+    const mode = draft.mode || 'keep';
+
+    if (mode === 'auto') {
+      const baseCnt = Number.isFinite(Number(draft.autoCount)) && Number(draft.autoCount) >= 1
+        ? Math.floor(Number(draft.autoCount))
+        : 1;
+      const autoCnt = poolMaxSize ? Math.min(Math.max(1, Number(poolMaxSize)), baseCnt) : baseCnt;
+      return `<span class="truncate text-indigo-700 font-extrabold">🎲 자동배정 ${autoCnt}개</span>
+        <span class="text-[10px] text-indigo-400 shrink-0">▾</span>`;
+    }
+
+    if (mode === 'manual') {
+      const list = parseFixedActivities(Array.isArray(draft.activities) ? draft.activities.join(', ') : '');
+      if (list.length > 0) {
+        const memos = (draft.memos && typeof draft.memos === 'object') ? draft.memos : {};
+        const hasAnyMemo = list.some((act) => Boolean(String(memos[act] || '').trim()));
+        const headLabel = list.length === 1 ? list[0] : `${list[0]} 외 ${list.length - 1}개`;
+        return `<span class="truncate text-indigo-800 font-extrabold">${escapeHtml(headLabel)}${hasAnyMemo ? ' 📝' : ''}</span>
+          <span class="text-[10px] text-indigo-400 shrink-0">▾</span>`;
+      }
+    }
+
+    return `<span class="truncate text-slate-500 font-bold">(변경 안 함)</span>
+      <span class="text-[10px] text-slate-400 shrink-0">▾</span>`;
+  }
+
+  /**
    * 탭 1 셀의 칩 '×' 버튼 클릭 시 활동 및 해당 활동의 메모 동시 해제
    */
   function removeActivityFromRow(ctxOrGetter, row, targetAct) {
@@ -387,32 +425,37 @@
       : 'border border-slate-300 rounded-lg px-2.5 py-1.5 bg-slate-50 hover:bg-slate-100 text-slate-800 text-[11px] font-extrabold cursor-pointer focus:outline-none';
   }
 
-  function syncTriggerAndHeader(row, ctxOrGetter) {
-    if (!row) return;
-    const ctx = resolveCtx(ctxOrGetter);
-    const labels = getModeCopyLabels(ctx);
-    const maxPoolSize = getPoolMaxCount(ctx);
+  function renderBatchAutoCountDropdown(draft, maxPoolSize, selectedCount) {
+    const sel = $('fixedActAutoCountSelect');
+    if (!sel) return;
 
-    syncTab1RowTriggerOnly(row, ctx);
+    const maxCount = Math.max(1, Number(maxPoolSize) || 1);
+    const mode = (draft && draft.mode) || 'keep';
+    const clampedAuto = clampAutoAssignCount(draft && draft.autoCount, maxCount);
+    if (draft) draft.autoCount = clampedAuto;
 
-    const selected = parseFixedActivities(row['개별고정활동']);
-    const autoCnt = clampAutoAssignCount(row['자동배정개수'], Math.max(1, maxPoolSize));
-    const titleEl = $('fixedActPopTitle');
-    const warnEl = $('fixedActPopWarnBadge');
-
-    if (titleEl) {
-      titleEl.textContent = selected.length > 0
-        ? `${labels.baseTitle} (${selected.length}개)`
-        : labels.baseTitle;
-    }
-    if (warnEl) {
-      const showWarn = selected.length >= 3 || (selected.length === 0 && autoCnt >= 3);
-      warnEl.classList.toggle('hidden', !showWarn);
+    const opts = [
+      `<option value="keep" ${mode === 'keep' && selectedCount === 0 ? 'selected' : ''}>⏸ (변경 안 함)</option>`
+    ];
+    if (selectedCount > 0) {
+      opts.push(`<option value="manual" selected>📌 직접 선택 (${selectedCount}개)</option>`);
     }
 
-    renderAutoCountDropdown(row, maxPoolSize, selected.length);
+    if (maxPoolSize > 0) {
+      for (let n = 1; n <= maxCount; n++) {
+        const isSelected = selectedCount === 0 && mode === 'auto' && clampedAuto === n;
+        opts.push(`<option value="${n}" ${isSelected ? 'selected' : ''}>🎲 자동배정 ${n}개</option>`);
+      }
+    }
 
-    // 행 강조 스타일 및 전체 선택/해제 3단 상태 동기화
+    sel.innerHTML = opts.join('');
+    sel.disabled = false;
+    sel.className = (selectedCount > 0 || mode === 'auto')
+      ? 'border border-indigo-300 rounded-lg px-2.5 py-1.5 bg-indigo-50/70 hover:bg-indigo-50 text-indigo-800 text-[11px] font-extrabold cursor-pointer focus:outline-none'
+      : 'border border-slate-300 rounded-lg px-2.5 py-1.5 bg-slate-50 hover:bg-slate-100 text-slate-700 text-[11px] font-extrabold cursor-pointer focus:outline-none';
+  }
+
+  function syncSelectAllBarState() {
     const tbody = $('fixedActSubTableBody');
     const selectAllBar = $('fixedActPopSelectAllBar');
     const selectAllChk = $('fixedActPopSelectAllChk');
@@ -447,6 +490,80 @@
         selectAllCount.textContent = `(${checkedCount} / ${totalCount})`;
       }
     }
+  }
+
+  function syncTriggerAndHeader(row, ctxOrGetter) {
+    if (!row) return;
+    const ctx = resolveCtx(ctxOrGetter);
+    const labels = getModeCopyLabels(ctx);
+    const maxPoolSize = getPoolMaxCount(ctx);
+
+    syncTab1RowTriggerOnly(row, ctx);
+
+    const selected = parseFixedActivities(row['개별고정활동']);
+    const autoCnt = clampAutoAssignCount(row['자동배정개수'], Math.max(1, maxPoolSize));
+    const titleEl = $('fixedActPopTitle');
+    const warnEl = $('fixedActPopWarnBadge');
+
+    if (titleEl) {
+      titleEl.textContent = selected.length > 0
+        ? `${labels.baseTitle} (${selected.length}개)`
+        : labels.baseTitle;
+    }
+    if (warnEl) {
+      const showWarn = selected.length >= 3 || (selected.length === 0 && autoCnt >= 3);
+      warnEl.classList.toggle('hidden', !showWarn);
+    }
+
+    renderAutoCountDropdown(row, maxPoolSize, selected.length);
+    syncSelectAllBarState();
+  }
+
+  function syncBatchPopoverAndTrigger(ctxOrGetter) {
+    const draft = popoverState.batchDraft;
+    if (!draft) return;
+    const ctx = resolveCtx(ctxOrGetter);
+    const labels = getModeCopyLabels(ctx);
+    const maxPoolSize = getPoolMaxCount(ctx);
+
+    const selected = Array.isArray(draft.activities) ? draft.activities : [];
+    const autoCnt = clampAutoAssignCount(draft.autoCount, Math.max(1, maxPoolSize));
+    const titleEl = $('fixedActPopTitle');
+    const warnEl = $('fixedActPopWarnBadge');
+
+    if (titleEl) {
+      titleEl.textContent = selected.length > 0
+        ? `[일괄 배정] ${labels.baseTitle} (${selected.length}개)`
+        : `[일괄 배정] ${labels.baseTitle}`;
+    }
+    if (warnEl) {
+      const showWarn = (draft.mode === 'manual' && selected.length >= 3) ||
+        (draft.mode === 'auto' && autoCnt >= 3);
+      warnEl.classList.toggle('hidden', !showWarn);
+    }
+
+    renderBatchAutoCountDropdown(draft, maxPoolSize, selected.length);
+    syncSelectAllBarState();
+
+    if (typeof popoverState.onBatchChange === 'function') {
+      popoverState.onBatchChange(draft);
+    }
+  }
+
+  function filterDraftMemosForSelected(selectedActivities, memoMap) {
+    const selected = Array.isArray(selectedActivities) ? selectedActivities : [];
+    const safeMap = (memoMap && typeof memoMap === 'object') ? memoMap : {};
+    const out = {};
+    selected.forEach((act) => {
+      const name = String(act || '').trim();
+      if (!name) return;
+      const cleanText = String(safeMap[name] == null ? '' : safeMap[name])
+        .replace(/\|/g, '｜')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (cleanText) out[name] = cleanText;
+    });
+    return out;
   }
 
   function persistRowActivitiesAndMemos(row, selectedList) {
@@ -509,9 +626,37 @@
     const selectAllChk = $('fixedActPopSelectAllChk');
     if (selectAllChk) {
       selectAllChk.addEventListener('change', () => {
-        if (!popoverState.rowId) return;
         const ctx = resolveCtx(ctxOrGetter);
         if (!ctx || !ctx.state || !ctx.state.ws) return;
+
+        const tbody = $('fixedActSubTableBody');
+        const itemChks = tbody ? Array.from(tbody.querySelectorAll('.fixed-act-sub-chk')) : [];
+        const shouldSelectAll = Boolean(selectAllChk.checked);
+        const nextNames = shouldSelectAll
+          ? itemChks.map((c) => c.dataset.actName || '').filter(Boolean)
+          : [];
+
+        if (popoverState.targetType === 'batch' && popoverState.batchDraft) {
+          if (checkLocked(ctx, '일괄 활동 선택')) {
+            syncBatchPopoverAndTrigger(ctx);
+            return;
+          }
+          itemChks.forEach((c) => { c.checked = shouldSelectAll; });
+          const draft = popoverState.batchDraft;
+          if (nextNames.length > 0) {
+            draft.mode = 'manual';
+            draft.activities = nextNames;
+            draft.memos = filterDraftMemosForSelected(nextNames, popoverState.draftMemos);
+          } else {
+            draft.mode = 'keep';
+            draft.activities = [];
+            draft.memos = {};
+          }
+          syncBatchPopoverAndTrigger(ctx);
+          return;
+        }
+
+        if (!popoverState.rowId) return;
         const row = (ctx.state.ws.tab1Rows || []).find((x) => x._id === popoverState.rowId);
         if (!row) return;
 
@@ -520,14 +665,7 @@
           return;
         }
 
-        const tbody = $('fixedActSubTableBody');
-        const itemChks = tbody ? Array.from(tbody.querySelectorAll('.fixed-act-sub-chk')) : [];
-        const shouldSelectAll = Boolean(selectAllChk.checked);
         itemChks.forEach((c) => { c.checked = shouldSelectAll; });
-
-        const nextNames = shouldSelectAll
-          ? itemChks.map((c) => c.dataset.actName || '').filter(Boolean)
-          : [];
         persistRowActivitiesAndMemos(row, nextNames);
         syncTriggerAndHeader(row, ctx);
         scheduleSync(ctx, false);
@@ -539,9 +677,35 @@
     if (subBody) {
       subBody.addEventListener('change', (e) => {
         const chk = e.target.closest('.fixed-act-sub-chk');
-        if (!chk || !popoverState.rowId) return;
+        if (!chk) return;
         const ctx = resolveCtx(ctxOrGetter);
         if (!ctx || !ctx.state || !ctx.state.ws) return;
+
+        const orderedChecked = Array.from(subBody.querySelectorAll('.fixed-act-sub-chk'))
+          .filter((c) => c.checked)
+          .map((c) => c.dataset.actName || '')
+          .filter(Boolean);
+
+        if (popoverState.targetType === 'batch' && popoverState.batchDraft) {
+          if (checkLocked(ctx, '일괄 활동 변경')) {
+            chk.checked = !chk.checked;
+            return;
+          }
+          const draft = popoverState.batchDraft;
+          if (orderedChecked.length > 0) {
+            draft.mode = 'manual';
+            draft.activities = orderedChecked;
+            draft.memos = filterDraftMemosForSelected(orderedChecked, popoverState.draftMemos);
+          } else {
+            draft.mode = 'keep';
+            draft.activities = [];
+            draft.memos = {};
+          }
+          syncBatchPopoverAndTrigger(ctx);
+          return;
+        }
+
+        if (!popoverState.rowId) return;
         if (checkLocked(ctx, '개별고정활동 변경')) {
           chk.checked = !chk.checked;
           return;
@@ -549,10 +713,52 @@
         const row = (ctx.state.ws.tab1Rows || []).find((x) => x._id === popoverState.rowId);
         if (!row) return;
 
+        persistRowActivitiesAndMemos(row, orderedChecked);
+        syncTriggerAndHeader(row, ctx);
+        scheduleSync(ctx, false);
+      });
+
+      // 3) 서브 테이블 옆칸 메모 입력 -> 세션 임시 보존 + 미체크 활동 자동 체크(☑)
+      subBody.addEventListener('input', (e) => {
+        const memoInp = e.target.closest('.fixed-act-sub-memo');
+        if (!memoInp) return;
+        const ctx = resolveCtx(ctxOrGetter);
+        if (!ctx || !ctx.state || !ctx.state.ws) return;
+        if (checkLocked(ctx, '활동 관찰 메모 입력')) return;
+
+        const actName = memoInp.dataset.actName || '';
+        const val = memoInp.value;
+        popoverState.draftMemos[actName] = val;
+
+        const tr = memoInp.closest('tr[data-act-row-idx]');
+        const chk = tr && tr.querySelector('.fixed-act-sub-chk');
+        if (val.trim().length > 0 && chk && !chk.checked) {
+          chk.checked = true;
+        }
+
         const orderedChecked = Array.from(subBody.querySelectorAll('.fixed-act-sub-chk'))
           .filter((c) => c.checked)
           .map((c) => c.dataset.actName || '')
           .filter(Boolean);
+
+        if (popoverState.targetType === 'batch' && popoverState.batchDraft) {
+          const draft = popoverState.batchDraft;
+          if (orderedChecked.length > 0) {
+            draft.mode = 'manual';
+            draft.activities = orderedChecked;
+            draft.memos = filterDraftMemosForSelected(orderedChecked, popoverState.draftMemos);
+          } else {
+            draft.mode = 'keep';
+            draft.activities = [];
+            draft.memos = {};
+          }
+          syncBatchPopoverAndTrigger(ctx);
+          return;
+        }
+
+        if (!popoverState.rowId) return;
+        const row = (ctx.state.ws.tab1Rows || []).find((x) => x._id === popoverState.rowId);
+        if (!row) return;
 
         persistRowActivitiesAndMemos(row, orderedChecked);
         syncTriggerAndHeader(row, ctx);
@@ -606,48 +812,50 @@
         const ctrl = e.target.closest('[data-sub-col]');
         if (!ctrl) return;
 
-        if (e.altKey) {
-          if (e.key === 'ArrowDown') { e.preventDefault(); moveFocusInActivityTable(ctrl, 'downRow'); return; }
-          if (e.key === 'ArrowUp') { e.preventDefault(); moveFocusInActivityTable(ctrl, 'upRow'); return; }
-          if (e.key === 'ArrowLeft') { e.preventDefault(); moveFocusInActivityTable(ctrl, 'leftCol'); return; }
-          if (e.key === 'ArrowRight') { e.preventDefault(); moveFocusInActivityTable(ctrl, 'rightCol'); return; }
-        }
-
-        if (e.key === 'Enter' && !e.shiftKey) {
-          e.preventDefault();
-          moveFocusInActivityTable(ctrl, 'downRow');
-        } else if (e.key === 'Tab') {
-          e.preventDefault();
-          moveFocusInActivityTable(ctrl, e.shiftKey ? 'prevCell' : 'nextCell');
-        }
-      });
-    }
-
-    // 6) 활동 풀 미등록 시 설정 모달 열기
-    pop.addEventListener('click', (e) => {
-      const openSetupBtn = e.target.closest('#fixedActOpenSetupBtn');
-      if (openSetupBtn) {
-        closePopover();
-        const setupBtn = $('openEvalSetupModalBtn');
-        if (setupBtn) setupBtn.click();
-      }
-    });
-
-    // 7) 하단 4번째 컨트롤: 자동배정 [1~Max]개 드롭다운 변경
+    // 7) 하단 컨트롤: (변경 안 함) / 자동배정 [1~Max]개 드롭다운 변경
     const autoCountSel = $('fixedActAutoCountSelect');
     if (autoCountSel) {
       autoCountSel.addEventListener('change', (e) => {
-        if (!popoverState.rowId) return;
         const ctx = resolveCtx(ctxOrGetter);
         if (!ctx || !ctx.state || !ctx.state.ws) return;
+        const val = String(e.target.value || '');
+        if (val === 'manual') return;
+
+        const tbody = $('fixedActSubTableBody');
+
+        if (popoverState.targetType === 'batch' && popoverState.batchDraft) {
+          if (checkLocked(ctx, '일괄 활동 배정 변경')) {
+            syncBatchPopoverAndTrigger(ctx);
+            return;
+          }
+          const draft = popoverState.batchDraft;
+          popoverState.draftMemos = {};
+          if (tbody) {
+            tbody.querySelectorAll('.fixed-act-sub-chk').forEach((c) => { c.checked = false; });
+            tbody.querySelectorAll('.fixed-act-sub-memo').forEach((inp) => { inp.value = ''; });
+          }
+
+          if (val === 'keep') {
+            draft.mode = 'keep';
+            draft.activities = [];
+            draft.memos = {};
+          } else {
+            const maxPool = Math.max(1, getPoolMaxCount(ctx));
+            draft.mode = 'auto';
+            draft.autoCount = clampAutoAssignCount(val, maxPool);
+            draft.activities = [];
+            draft.memos = {};
+          }
+          syncBatchPopoverAndTrigger(ctx);
+          return;
+        }
+
+        if (!popoverState.rowId) return;
         if (checkLocked(ctx, '자동배정 개수 변경')) {
           const row = (ctx.state.ws.tab1Rows || []).find((x) => x._id === popoverState.rowId);
           if (row) syncTriggerAndHeader(row, ctx);
           return;
         }
-
-        const val = String(e.target.value || '');
-        if (val === 'manual') return;
 
         const row = (ctx.state.ws.tab1Rows || []).find((x) => x._id === popoverState.rowId);
         if (!row) return;
@@ -661,7 +869,6 @@
         row['자동배정개수'] = nextCount;
         popoverState.draftMemos = {};
 
-        const tbody = $('fixedActSubTableBody');
         if (tbody) {
           tbody.querySelectorAll('.fixed-act-sub-chk').forEach((c) => { c.checked = false; });
           tbody.querySelectorAll('.fixed-act-sub-memo').forEach((inp) => { inp.value = ''; });
@@ -710,12 +917,32 @@
   // =========================================================================
   // 5. 팝오버 열기 / 닫기 / 전역 이벤트 등록
   // =========================================================================
+  function renderSubTableRows(mergedOptions, selected, draftMemos) {
+    const tbody = $('fixedActSubTableBody');
+    if (!tbody) return;
+    tbody.innerHTML = mergedOptions.map((act, idx) => {
+      const checked = selected.includes(act);
+      const memoVal = draftMemos[act] || '';
+      return `<tr data-act-row-idx="${idx}" data-act-name="${escapeHtml(act)}" class="${checked ? 'bg-indigo-50/45' : 'bg-white'} hover:bg-indigo-50/30 transition-colors">
+        <td class="px-2 py-1.5 text-center align-middle">
+          <input type="checkbox" data-sub-col="chk" data-act-name="${escapeHtml(act)}" class="fixed-act-sub-chk accent-indigo-600 cursor-pointer" ${checked ? 'checked' : ''} />
+        </td>
+        <td class="fixed-act-sub-label px-2 py-1.5 align-middle border-l border-slate-100 font-bold text-slate-800 cursor-pointer select-none">
+          <div class="truncate max-w-[140px]" title="${escapeHtml(act)}">${escapeHtml(act)}</div>
+        </td>
+        <td class="px-1.5 py-1 align-middle border-l border-slate-100">
+          <input type="text" data-sub-col="memo" data-act-name="${escapeHtml(act)}" value="${escapeHtml(memoVal)}" placeholder="활동 메모 입력..." class="fixed-act-sub-memo w-full border border-slate-200 focus:border-indigo-400 rounded-lg px-2 py-1 text-xs bg-white focus:outline-none" />
+        </td>
+      </tr>`;
+    }).join('');
+  }
+
   function openPopover(ctxOrGetter, rowId, triggerEl) {
     const ctx = resolveCtx(ctxOrGetter);
     if (!ctx || !ctx.state || !ctx.state.ws || !rowId || !triggerEl) return;
     if (checkLocked(ctx, '개별고정활동 선택')) return;
 
-    if (popoverState.rowId === rowId && $('fixedActPopover') && !$('fixedActPopover').classList.contains('hidden')) {
+    if (popoverState.targetType === 'row' && popoverState.rowId === rowId && isOpen()) {
       closePopover();
       return;
     }
@@ -740,7 +967,10 @@
     const savedMemos = parseActivityMemos(row['개별고정활동_메모']);
     const mergedOptions = Array.from(new Set([...actPool, ...selected]));
 
+    popoverState.targetType = 'row';
     popoverState.rowId = rowId;
+    popoverState.batchDraft = null;
+    popoverState.onBatchChange = null;
     popoverState.triggerEl = triggerEl;
     popoverState.draftMemos = { ...savedMemos };
 
@@ -751,23 +981,7 @@
     } else {
       if (scrollWrap) scrollWrap.classList.remove('hidden');
       if (emptyBox) emptyBox.classList.add('hidden');
-      if (tbody) {
-        tbody.innerHTML = mergedOptions.map((act, idx) => {
-          const checked = selected.includes(act);
-          const memoVal = popoverState.draftMemos[act] || '';
-          return `<tr data-act-row-idx="${idx}" data-act-name="${escapeHtml(act)}" class="${checked ? 'bg-indigo-50/45' : 'bg-white'} hover:bg-indigo-50/30 transition-colors">
-            <td class="px-2 py-1.5 text-center align-middle">
-              <input type="checkbox" data-sub-col="chk" data-act-name="${escapeHtml(act)}" class="fixed-act-sub-chk accent-indigo-600 cursor-pointer" ${checked ? 'checked' : ''} />
-            </td>
-            <td class="fixed-act-sub-label px-2 py-1.5 align-middle border-l border-slate-100 font-bold text-slate-800 cursor-pointer select-none">
-              <div class="truncate max-w-[140px]" title="${escapeHtml(act)}">${escapeHtml(act)}</div>
-            </td>
-            <td class="px-1.5 py-1 align-middle border-l border-slate-100">
-              <input type="text" data-sub-col="memo" data-act-name="${escapeHtml(act)}" value="${escapeHtml(memoVal)}" placeholder="활동 메모 입력..." class="fixed-act-sub-memo w-full border border-slate-200 focus:border-indigo-400 rounded-lg px-2 py-1 text-xs bg-white focus:outline-none" />
-            </td>
-          </tr>`;
-        }).join('');
-      }
+      renderSubTableRows(mergedOptions, selected, popoverState.draftMemos);
     }
 
     pop.classList.remove('hidden');
@@ -775,8 +989,69 @@
     positionPopover(pop, triggerEl);
   }
 
-  function closePopover() {
+  /**
+   * 상단 일괄 적용 툴바 전용 공용 서브 테이블 팝오버 열기
+   */
+  function openBatchPopover(ctxOrGetter, draftState, triggerEl, onChange) {
+    const ctx = resolveCtx(ctxOrGetter);
+    if (!ctx || !ctx.state || !ctx.state.ws || !triggerEl) return;
+    if (checkLocked(ctx, '일괄 체험·활동 배정 설정')) return;
+
+    if (popoverState.targetType === 'batch' && isOpen()) {
+      closePopover();
+      return;
+    }
+
+    const draft = (draftState && typeof draftState === 'object')
+      ? draftState
+      : { mode: 'keep', autoCount: 1, activities: [], memos: {} };
+    if (!draft.mode) draft.mode = 'keep';
+    if (!Array.isArray(draft.activities)) draft.activities = [];
+    if (!draft.memos || typeof draft.memos !== 'object') draft.memos = {};
+
+    const pop = ensurePopover(ctx);
+    const labels = getModeCopyLabels(ctx);
+    const scrollWrap = $('fixedActSubTableScroll');
+    const tbody = $('fixedActSubTableBody');
+    const emptyBox = $('fixedActEmptyPoolBox');
+
+    if ($('fixedActSubColHeader')) $('fixedActSubColHeader').textContent = labels.colHeader;
+    if ($('fixedActEmptyPoolMsg')) $('fixedActEmptyPoolMsg').textContent = labels.emptyMsg;
+    if ($('fixedActOpenSetupBtn')) $('fixedActOpenSetupBtn').textContent = labels.emptyBtn;
+
+    const actPool = Array.isArray(ctx.state.ws.meta && ctx.state.ws.meta.activities)
+      ? Array.from(new Set(ctx.state.ws.meta.activities.map((a) => String(a || '').trim()).filter(Boolean)))
+      : [];
+    const selected = parseFixedActivities(draft.activities.join(', '));
+    const mergedOptions = Array.from(new Set([...actPool, ...selected]));
+
+    popoverState.targetType = 'batch';
     popoverState.rowId = null;
+    popoverState.batchDraft = draft;
+    popoverState.onBatchChange = typeof onChange === 'function' ? onChange : null;
+    popoverState.triggerEl = triggerEl;
+    popoverState.draftMemos = { ...draft.memos };
+
+    if (!mergedOptions.length) {
+      if (scrollWrap) scrollWrap.classList.add('hidden');
+      if (emptyBox) emptyBox.classList.remove('hidden');
+      if (tbody) tbody.innerHTML = '';
+    } else {
+      if (scrollWrap) scrollWrap.classList.remove('hidden');
+      if (emptyBox) emptyBox.classList.add('hidden');
+      renderSubTableRows(mergedOptions, selected, popoverState.draftMemos);
+    }
+
+    pop.classList.remove('hidden');
+    syncBatchPopoverAndTrigger(ctx);
+    positionPopover(pop, triggerEl);
+  }
+
+  function closePopover() {
+    popoverState.targetType = null;
+    popoverState.rowId = null;
+    popoverState.batchDraft = null;
+    popoverState.onBatchChange = null;
     popoverState.triggerEl = null;
     popoverState.draftMemos = {};
     const pop = $('fixedActPopover');
@@ -785,11 +1060,11 @@
 
   function isOpen() {
     const pop = $('fixedActPopover');
-    return Boolean(popoverState.rowId && pop && !pop.classList.contains('hidden'));
+    const hasTarget = Boolean(popoverState.rowId || popoverState.targetType === 'batch');
+    return Boolean(hasTarget && pop && !pop.classList.contains('hidden'));
   }
 
   function bindEvents(ctxOrGetter) {
-    const wc = getWC();
     if (typeof ctxOrGetter === 'function') {
       ctxResolver = ctxOrGetter;
     } else if (ctxOrGetter) {
@@ -800,8 +1075,14 @@
     boundGlobalEvents = true;
 
     document.addEventListener('mousedown', (e) => {
-      if (!popoverState.rowId) return;
-      if (e.target.closest('#fixedActPopover') || e.target.closest('.t1-fixed-act-trigger')) return;
+      if (!isOpen()) return;
+      if (
+        e.target.closest('#fixedActPopover') ||
+        e.target.closest('.t1-fixed-act-trigger') ||
+        e.target.closest('.batch-fixed-act-trigger')
+      ) {
+        return;
+      }
       closePopover();
     });
 
@@ -825,6 +1106,7 @@
   global.ActivityTable = {
     bindEvents,
     openPopover,
+    openBatchPopover,
     closePopover,
     isOpen,
     parseFixedActivities,
@@ -832,6 +1114,7 @@
     parseActivityMemos,
     formatActivityMemos,
     buildTriggerInnerHtml,
+    buildBatchTriggerInnerHtml,
     removeActivityFromRow
   };
 })(window);
