@@ -277,16 +277,6 @@
     '행발': ['또래를 배려하며 원만한 교우 관계를 형성함', '스스로 할 일을 계획하고 성실히 실천함', '어려운 과제에도 포기하지 않고 도전하는 태도가 돋보임']
   });
 
-  // 하위 호환용 참고 상수 (기존 모듈 전환 완료 시까지 유지)
-  const CREATIVE_DEFAULTS = Object.freeze({
-    clubName: '창의탐구동아리',
-    clubActivityDesc: '주제 탐구 및 협력 활동 참여',
-    autonomyLevels: ['적극 참여', '성실 참여', '참여'],
-    careerLevels: ['적극 탐색', '성실 탐색', '탐색'],
-    behaviorChips: ['협동심', '배려', '책임감', '성실성', '정직', '자기주도성'],
-    growthTypes: ['없음', '태도 변화', '관계 개선', '자기주도 성장', '학습 습관 형성']
-  });
-
   // =========================================================================
   // 6-1. 2022 개정 창의적 체험활동 3영역(자율·자치 / 동아리 / 진로) & 행발 프리셋
   // =========================================================================
@@ -379,6 +369,28 @@
   // =========================================================================
   // 7. 문장 연결 규칙 & 2026 생기부 검증 가드레일 상수 (SSOT)
   // =========================================================================
+  // 전 모드(교과 · 창체 · 행발) 공통 4색 칩(상·중·성장·지원)의 NEIS 안전 의미 변환 사전
+  const LEVEL_SEMANTICS_BY_MODE = Object.freeze({
+    subject: Object.freeze({
+      '상': '성취수준 상(핵심 개념을 깊이 이해하고 주도적으로 응용·수행)',
+      '중': '성취수준 중(학습 목표를 성실히 이해하고 안정적으로 수행)',
+      '성장': '성장 단계(안내와 연습을 바탕으로 개념을 익히며 점차 발전)',
+      '지원': '지원 단계(기초 원리를 단계별로 익히며 과제에 끝까지 참여)'
+    }),
+    creative: Object.freeze({
+      '상': '매우 적극적·주도적 참여(스스로 탐구하며 모둠·학급의 협력 분위기를 이끔)',
+      '중': '성실·꾸준한 참여(활동 목적을 이해하고 맡은 역할을 충실히 수행함)',
+      '성장': '점진적 성장·적응(교사와 또래의 격려 속에 참여 폭과 태도를 넓혀 감)',
+      '지원': '기초 참여·격려 지원(단계별 안내를 바탕으로 활동에 끝까지 참여하려 노력함)'
+    }),
+    behavior: Object.freeze({
+      '상': '모범적·자기주도적 발현(일관되게 실천하며 공동체에 긍정적 영향을 줌)',
+      '중': '안정적·성실한 발현(학교생활 약속을 잘 지키며 원만하게 행동함)',
+      '성장': '긍정적 변화·성장 과정(스스로 다짐하고 실천하며 점차 발전하는 모습을 보임)',
+      '지원': '지속적 관심·격려를 통한 성장 지원(교사의 안내 속에 바른 습관을 길러 감)'
+    })
+  });
+
   const SENTENCE_CONNECTION_RULES = Object.freeze({
     shortChainMaxSentences: 3,
     guidanceByGradeBand: Object.freeze({
@@ -391,6 +403,20 @@
       '중': '성취수준 중: 학습 목표를 성실히 이해하고 활동 과정에 꾸준히 참여하며 안정적으로 수행하는 모습 서술',
       '성장': '성장 단계: 교사의 안내와 연습을 바탕으로 개념을 차근차근 익히며 점차 발전하는 변화 과정 중심 서술',
       '지원': '지원 단계: 기초 원리를 단계별로 익히며 교사의 격려 속에 과제에 끝까지 참여하려는 긍정적 태도 중심 서술'
+    }),
+    guidanceByModeAndLevel: Object.freeze({
+      creative: Object.freeze({
+        '상': '창체 적극·주도 참여: 활동 주제를 깊이 탐색하고 주도적으로 참여하며 협력적 태도가 돋보이는 강점 중심 서술 (등급 단어 상·중 표기 금지)',
+        '중': '창체 성실·꾸준 참여: 활동 과정을 성실히 이해하고 맡은 역할을 책임감 있게 수행하는 모습 서술 (등급 단어 상·중 표기 금지)',
+        '성장': '창체 점진적 성장: 안내와 또래 협력을 바탕으로 활동에 적응하며 점차 발전하는 변화 과정 중심 서술',
+        '지원': '창체 기초 참여 지원: 단계별 안내와 격려 속에서 활동에 흥미를 느끼고 끝까지 참여하려는 긍정적 태도 중심 서술'
+      }),
+      behavior: Object.freeze({
+        '상': '행발 모범·자기주도 발현: 바른 생활 습관과 공동체 의식을 일관되게 실천하며 모범을 보이는 강점 중심 서술 (등급 단어 상·중 표기 금지)',
+        '중': '행발 안정·성실 발현: 학교생활 규칙을 성실히 지키고 또래와 원만하게 어울리는 모습 서술 (등급 단어 상·중 표기 금지)',
+        '성장': '행발 긍정적 변화·성장: 학기 초에 비해 스스로 노력하며 바람직한 태도로 발전해 가는 변화 과정 중심 서술',
+        '지원': '행발 성장 가능성·격려: 교사의 세심한 안내와 격려 속에 바른 생활·학습 습관을 차근차근 형성해 가는 과정 중심 서술'
+      })
     })
   });
 
@@ -409,246 +435,45 @@
   // 8. 형태론적 음슴체 종결 판별 · 구문 정제 · 교육과정 조회 함수
   // =========================================================================
   /**
-   * 한글 음절의 종성이 명사형 전성어미 '-(으)ㅁ' 계열(ㅁ: 16, ㄻ: 10)인지 유니코드 분해 판별
+   * 모드(교과 · 창체 · 행발)와 수준 칩(상·중·성장·지원)을 NEIS 안전 서술 의미로 변환
    */
-  function hasEumseumJongseong(ch) {
-    const s = String(ch || '');
-    if (!s) return false;
-    const code = s.charCodeAt(s.length - 1);
-    if (code < 0xac00 || code > 0xd7a3) return false;
-    const jong = (code - 0xac00) % 28;
-    return jong === 16 || jong === 10;
+  function getLevelSemanticLabel(mode, levelValue) {
+    const rawMode = String(mode || 'subject').trim();
+    const normMode = (rawMode === 'creative' || rawMode === 'creative_auto_club' || rawMode === 'creative_career')
+      ? 'creative'
+      : rawMode === 'behavior'
+        ? 'behavior'
+        : 'subject';
+    const normLvl = String(levelValue || '').trim() === '하' ? '성장' : String(levelValue || '').trim();
+    if (!normLvl) return '';
+    const map = LEVEL_SEMANTICS_BY_MODE[normMode] || LEVEL_SEMANTICS_BY_MODE.subject;
+    return map[normLvl] || normLvl;
   }
 
   /**
-   * 문장 끝맺음이 표준국어대사전 기반 용언 명사형 전성어미 '-(으)ㅁ' + 마침표(.) 종결인지 검증
-   * - '읽고 씀.', '다져 감.', '자라남.', '만듦.' 등 정상 용언 명사형 통과
-   * - '마음.', '그림.', '사물함.' 등 순수 체언(명사) 단독 종결은 차단
+   * 학년군 및 모드별 수준 서술 가이드 문자열 생성
    */
-  function isValidEumseumEnding(rawText) {
-    const src = String(rawText || '').trim();
-    if (!src || !/\.$/.test(src)) return false;
-
-    const body = src.slice(0, -1).trim();
-    const lastTokenMatch = body.match(/([가-힣]+)$/);
-    if (!lastTokenMatch) return false;
-
-    const lastWord = lastTokenMatch[1];
-    if (NON_PREDICATE_NOUN_SET.has(lastWord)) return false;
-    if (lastWord.length === 1) {
-      return SINGLE_CHAR_EUMSEUM_SET.has(lastWord);
-    }
-    return hasEumseumJongseong(lastWord);
-  }
-
-  function normalizeGoMyeoComma(rawText) {
-    let text = String(rawText || '').trim();
-    if (!text) return '';
-
-    // 1) 비연결어미 뒤에 잘못 붙은 쉼표 우선 정리 (예: '그리고, ' -> '그리고 ', '참고, ' -> '참고 ')
-    text = text.replace(/([가-힣]{2,8}),\s+/g, (match, word) => {
-      if (NON_CONNECTIVE_GO_SET.has(word)) return `${word} `;
-      return match;
-    });
-
-    // 2) 짧은 밀착 병렬 동사구 사이에 잘못 들어간 쉼표 제거 (예: '읽고, 쓰며' -> '읽고 쓰며')
-    TIGHT_PARALLEL_GO_PAIRS.forEach((pair) => {
-      const withComma = pair.replace(/^([가-힣]+고)\s+/, '$1, ');
-      if (withComma !== pair && text.includes(withComma)) {
-        text = text.split(withComma).join(pair);
-      }
-    });
-
-    // 3) 문장 단위로 긴 절 경계의 '-고' 뒤에만 자연스럽게 쉼표 보완 (한 문장 내 '고,' 중복 방지)
-    text = text.replace(/[^.!?]+[.!?]?/g, (sentence) => {
-      if (!sentence.trim()) return sentence;
-      let hasGoCommaInSentence = /고,\s*/.test(sentence);
-
-      return sentence.replace(/([가-힣]{2,8}고)(?!,)\s+(?=[가-힣]{2,})/g, (match, word, offset, fullSent) => {
-        if (hasGoCommaInSentence) return match;
-        if (NON_CONNECTIVE_GO_SET.has(word)) return match;
-
-        const afterWord = fullSent.slice(offset + word.length).trim().split(/\s+/)[0] || '';
-        const cleanAfter = afterWord.replace(/[^가-힣]/g, '');
-        const pairCandidate = `${word} ${cleanAfter}`;
-        if (TIGHT_PARALLEL_GO_PAIRS.includes(pairCandidate)) return match;
-
-        // 앞 절의 길이가 충분히 길 때(10자 이상)만 절 경계 쉼표 삽입
-        const beforePart = fullSent.slice(0, offset).replace(/^[,.\s]+/, '');
-        const koreanCharsBefore = beforePart.replace(/[^가-힣]/g, '').length;
-        if (koreanCharsBefore < 10) return match;
-
-        hasGoCommaInSentence = true;
-        return `${word}, `;
-      });
-    });
-
-    return text.replace(/,\s*,+/g, ', ').replace(/\s+/g, ' ').trim();
-  }
-
-  function getSubjectsForGrade(gradeNum) {
-    const g = Number(gradeNum) || 1;
-    if (g <= 2) return [...SUBJECTS_BY_GRADE['1-2']];
-    if (g <= 4) return [...SUBJECTS_BY_GRADE['3-4']];
-    return [...SUBJECTS_BY_GRADE['5-6']];
-  }
-
-  function getDomainsForSubjectAndGrade(subject, gradeNum) {
-    const g = Number(gradeNum) || 1;
-    const band = g <= 2 ? '1-2' : g <= 4 ? '3-4' : '5-6';
-    const bySub = CURRICULUM_2022[subject];
-    if (!bySub) return [];
-    const domains = bySub[band] || bySub['3-4'] || bySub['5-6'] || bySub['1-2'] || [];
-    return [...domains];
-  }
-
-  /**
-   * 교과 세특 금지어 검사 (자기평가·동료평가 등 허용 복합어 오탐 방지)
-   */
-  function findSubjectBannedWords(text) {
-    let masked = String(text || '');
-    SUBJECT_BANNED_EXCEPTIONS.forEach((allowed) => {
-      masked = masked.split(allowed).join(' ');
-    });
-    return SUBJECT_BANNED_WORDS.filter((word) => masked.includes(word));
-  }
-
-  /**
-   * 문장 중간 절 종결형+쉼표('~함, ', '~다져 감, ') 정밀 탐지
-   * - 일반 체언('모음,', '자음,', '도움,', '사물함,' 등 NON_PREDICATE_M_NOUNS)은 오탐하지 않음
-   */
-  function findMidClauseEnding(text) {
-    const src = String(text || '').trim();
-    if (!src) return null;
-    const m = src.match(RECORD_GUARDRAILS_2026.midClauseEndingRegex);
-    if (!m) return null;
-    const token = m[0].replace(/,\s+$/, '').trim();
-    const lastWord = token.split(/\s+/).pop() || '';
-    if (NON_PREDICATE_NOUN_SET.has(lastWord)) return null;
-    return m;
-  }
-
-  /**
-   * 낙인어에 대한 성장 지향 순화 표현 조회
-   */
-  function getGrowthAlternative(stigmaWord) {
-    return STIGMA_TO_GROWTH_MAP[stigmaWord] || '';
-  }
-
-  /**
-   * 교과·모드별 추천 교사 관찰 서술어 목록 반환
-   */
-  function getTeacherVerbs(subjectOrMode) {
-    if (TEACHER_VERB_BANK[subjectOrMode]) {
-      return [...TEACHER_VERB_BANK[subjectOrMode]];
-    }
-    if (subjectOrMode === '바른 생활' || subjectOrMode === '슬기로운 생활' || subjectOrMode === '즐거운 생활' || subjectOrMode === '건강한 생활') {
-      return [...TEACHER_VERB_BANK['통합교과']];
-    }
-    if (subjectOrMode === 'autonomy') {
-      return [...TEACHER_VERB_BANK['자율·자치']];
-    }
-    if (subjectOrMode === 'club') {
-      return [...TEACHER_VERB_BANK['동아리']];
-    }
-    if (subjectOrMode === 'career' || subjectOrMode === 'creative_career') {
-      return [...TEACHER_VERB_BANK['진로']];
-    }
-    if (subjectOrMode === 'creative' || subjectOrMode === 'creative_auto_club') {
-      return [...TEACHER_VERB_BANK['창체']];
-    }
-    if (subjectOrMode === 'behavior') {
-      return [...TEACHER_VERB_BANK['행발']];
-    }
-    return [...TEACHER_VERB_BANK['창체']];
-  }
-
-  /**
-   * 창의적 체험활동 3영역('autonomy' | 'club' | 'career') 규격 및 기본 프리셋 반환
-   */
-  function getCreativeAreaSpec(areaKey) {
-    const key = Object.prototype.hasOwnProperty.call(CREATIVE_2022_AREAS, areaKey)
-      ? areaKey
-      : 'autonomy';
-    const raw = CREATIVE_2022_AREAS[key];
-    return {
-      ...raw,
-      recommendedDomains: [...raw.recommendedDomains],
-      defaultItems: raw.defaultItems.map((it, idx) => ({
-        id: `it_${key}_${idx + 1}`,
-        name: it.name,
-        category: it.category || '과정·기능'
-      })),
-      neisOutputOptions: raw.neisOutputOptions ? [...raw.neisOutputOptions] : [],
-      clubTypes: raw.clubTypes ? [...raw.clubTypes] : []
-    };
-  }
-
-  /**
-   * 행동특성 및 종합의견 추천 행동영역 프리셋 목록 반환
-   */
-  function getBehaviorDomainPresets() {
-    return [...BEHAVIOR_DOMAIN_PRESETS];
-  }
-
-  /**
-   * 문장 수에 따른 묶음 구조([2,2], [3,2], [3,3]) 및 연결 방식 가이드 반환
-   * - 1~3문장: '~고, ~며' 연결 권장
-   * - 4문장: 2+2 묶음 연결
-   * - 5문장: 3+2 묶음 연결
-   * - 6문장 이상: 3+3 묶음 연결
-   */
-  function getSentenceGroupingSpec(sentenceCount) {
-    const n = Math.max(1, Number(sentenceCount) || 1);
-    if (n <= SENTENCE_CONNECTION_RULES.shortChainMaxSentences) {
-      return {
-        sentenceCount: n,
-        mode: 'go_myeo_chain',
-        groups: [n],
-        label: `${n}문장 ('~고, ~며' 자연 연결)`,
-        guide: "1~3문장 구간이므로 긴 절 경계의 '-고' 뒤에 쉼표(,)를 붙여 '-고,'로 이어 주고 '-며'와 함께 자연스럽게 연결하되, '읽고 쓰며' 같은 짧은 밀착 구문과 한 문장 내 '-고,' 중복은 피함"
-      };
-    }
-    if (n === 4) {
-      return {
-        sentenceCount: 4,
-        mode: 'grouped_2_2',
-        groups: [2, 2],
-        label: '4문장 (2 + 2 연결)',
-        guide: '4문장을 앞 2문장 + 뒤 2문장(2+2) 흐름으로 묶어 자연스럽게 연결'
-      };
-    }
-    if (n === 5) {
-      return {
-        sentenceCount: 5,
-        mode: 'grouped_3_2',
-        groups: [3, 2],
-        label: '5문장 (3 + 2 연결)',
-        guide: '5문장을 앞 3문장 + 뒤 2문장(3+2) 흐름으로 묶어 자연스럽게 연결'
-      };
-    }
-    return {
-      sentenceCount: n,
-      mode: 'grouped_3_3',
-      groups: [3, 3],
-      label: `${n}문장 (3 + 3 연결)`,
-      guide: '6문장 이상이므로 앞 3문장 + 뒤 3문장(3+3) 중심으로 호흡을 나누어 연결'
-    };
-  }
-
-  /**
-   * 학년군 및 성취수준별 교사 서술 가이드 문자열 생성
-   */
-  function buildGradeAndLevelGuidance(gradeNum, levelValue) {
+  function buildGradeAndLevelGuidance(gradeNum, levelValue, mode = 'subject') {
     const g = Number(gradeNum) || 3;
     const band = g <= 2 ? '1-2' : g <= 4 ? '3-4' : '5-6';
+    const rawMode = String(mode || 'subject').trim();
+    const normMode = (rawMode === 'creative' || rawMode === 'creative_auto_club' || rawMode === 'creative_career')
+      ? 'creative'
+      : rawMode === 'behavior'
+        ? 'behavior'
+        : 'subject';
     const normLvl = String(levelValue || '').trim() === '하' ? '성장' : String(levelValue || '').trim();
     const lines = [];
     if (SENTENCE_CONNECTION_RULES.guidanceByGradeBand[band]) {
       lines.push(SENTENCE_CONNECTION_RULES.guidanceByGradeBand[band]);
     }
-    if (normLvl && SENTENCE_CONNECTION_RULES.guidanceByLevel[normLvl]) {
-      lines.push(SENTENCE_CONNECTION_RULES.guidanceByLevel[normLvl]);
+    if (normLvl) {
+      const modeLevelMap = (normMode !== 'subject' && SENTENCE_CONNECTION_RULES.guidanceByModeAndLevel[normMode])
+        ? SENTENCE_CONNECTION_RULES.guidanceByModeAndLevel[normMode]
+        : SENTENCE_CONNECTION_RULES.guidanceByLevel;
+      if (modeLevelMap && modeLevelMap[normLvl]) {
+        lines.push(modeLevelMap[normLvl]);
+      }
     }
     return lines.join(' / ');
   }
@@ -715,7 +540,7 @@
     NON_CONNECTIVE_GO_WORDS,
     TIGHT_PARALLEL_GO_PAIRS,
     TEACHER_VERB_BANK,
-    CREATIVE_DEFAULTS,
+    LEVEL_SEMANTICS_BY_MODE,
     CREATIVE_2022_AREAS,
     BEHAVIOR_DOMAIN_PRESETS,
     BEHAVIOR_DEFAULT_ITEMS,
@@ -732,6 +557,7 @@
     getTeacherVerbs,
     getCreativeAreaSpec,
     getBehaviorDomainPresets,
+    getLevelSemanticLabel,
     getSentenceGroupingSpec,
     buildGradeAndLevelGuidance,
     polishTeacherNarrative
