@@ -5,13 +5,32 @@
  * - GAS 백엔드(Code.gs)와의 통신 추상화: ping / listSheets / createPair / loadPair / savePair
  * - sheetId(GID) 기반 양방향 추적: 구글시트에서 탭 이름을 바꿔도 연동 유지
  * - 1.5초 디바운스 자동 저장 + 동시 저장 충돌 방지(In-Flight Queue) + 로컬 안전망
- * - 헤더 기반 양방향 직렬화/역직렬화 (구버전 '메모(항목명)' 키 자동 정규화 포함)
+ * - 교과 · 창의적 체험활동(자율·동아리·진로) · 행동특성·종합의견 가변 항목(1~N개) A형 탭 헤더 양방향 동기화
+ * - _APP_META 미등록 시트 불러오기 시 1행 헤더 기반 모드·항목 자동 추론(inferMetaFromHeadersA_) 및 구버전 열 마이그레이션
  * - 상단 동기화 상태 배지(#syncStatusBadge) 실시간 갱신
  */
 (function (global) {
   'use strict';
 
   const DEBOUNCE_MS = 1500;
+
+  const NON_ITEM_HEADER_SET = new Set([
+    '번호', '이름', '학년', '반', '개별고정활동', '개별고정활동_메모', '종합관찰메모',
+    '최종동기화', '최종동기화일시', '최종 수정일시', '동기화일시',
+    '자율·자치 활동', '자율·자치 참여도', '자율·자치 역할·메모', '동아리명',
+    '진로 흥미·특기', '진로 활동', '진로 역할·메모',
+    '구체적 행동 사례', '성장·변화 유형', '성장·변화 메모'
+  ]);
+
+  const LEGACY_TEXT_COLS = [
+    '자율·자치 활동',
+    '자율·자치 역할·메모',
+    '진로 흥미·특기',
+    '진로 활동',
+    '진로 역할·메모',
+    '구체적 행동 사례',
+    '성장·변화 메모'
+  ];
 
   const syncState = {
     connected: false,
@@ -63,6 +82,22 @@
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;');
+  }
+
+  function normalizeWorkspaceMode(rawMode) {
+    const m = String(rawMode || 'subject').trim();
+    if (m === 'creative' || m === 'creative_auto_club' || m === 'creative_career') return 'creative';
+    if (m === 'behavior') return 'behavior';
+    return 'subject';
+  }
+
+  function inferCreativeAreaFromMeta(meta) {
+    const m = meta || {};
+    if (m.creativeArea === 'autonomy' || m.creativeArea === 'club' || m.creativeArea === 'career') {
+      return m.creativeArea;
+    }
+    if (m.mode === 'creative_career') return 'career';
+    return 'autonomy';
   }
 
   // =========================================================================
@@ -220,38 +255,43 @@
   }
 
   // =========================================================================
-  // 3. 헤더 생성 및 시트 ↔ 워크스페이스 직렬화/역직렬화
+  // 3. 헤더 생성(buildHeadersA) 및 시트 ↔ 워크스페이스 직렬화/역직렬화
   // =========================================================================
   function buildHeadersA(meta) {
-    const mode = (meta && meta.mode) || 'subject';
+    const m = meta || {};
+    const normMode = normalizeWorkspaceMode(m.mode);
     const cols = ['번호', '이름'];
-    if (mode === 'subject') {
-      const nonItemSet = new Set([
-        '번호', '이름', '학년', '반', '개별고정활동', '개별고정활동_메모', '종합관찰메모',
-        '최종동기화', '최종동기화일시', '최종 수정일시', '동기화일시'
-      ]);
-      const rawItems = (meta && Array.isArray(meta.items) && meta.items.length)
-        ? meta.items
-        : [{ name: '듣기·말하기' }, { name: '읽기·쓰기' }];
-      const items = rawItems.filter((it) => {
-        const n = String((it && it.name) || '').trim();
-        return n && !nonItemSet.has(n) && !/동기화/.test(n) && !/_메모$/.test(n) && !/^메모\(/.test(n);
-      });
-      const safeItems = items.length ? items : [{ name: '듣기·말하기' }, { name: '읽기·쓰기' }];
-      safeItems.forEach((it) => {
-        const name = String(it.name || '').trim();
-        if (!name) return;
-        cols.push(name);
-        cols.push(`${name}_메모`);
-      });
+
+    const defaultFallbackItems = normMode === 'subject'
+      ? [{ name: '듣기·말하기' }, { name: '읽기·쓰기' }]
+      : normMode === 'creative'
+        ? [{ name: '학급 자치·역할 수행' }, { name: '학급 행사·계기교육 참여' }]
+        : [{ name: '기본 생활 습관' }, { name: '수업 태도·발표' }, { name: '교우 관계·배려' }];
+
+    const rawItems = (Array.isArray(m.items) && m.items.length) ? m.items : defaultFallbackItems;
+    const seen = new Set();
+    const items = rawItems.filter((it) => {
+      const n = String((it && it.name) || '').trim();
+      if (!n || NON_ITEM_HEADER_SET.has(n) || /동기화/.test(n) || /_메모$/.test(n) || /^메모\(/.test(n) || seen.has(n)) {
+        return false;
+      }
+      seen.add(n);
+      return true;
+    });
+    const safeItems = items.length ? items : defaultFallbackItems;
+
+    // 교과 · 창체(자율·동아리·진로) · 행발 모두 [항목명, 항목명_메모] 쌍으로 통일 생성
+    safeItems.forEach((it) => {
+      const name = String(it.name || '').trim();
+      if (!name) return;
+      cols.push(name);
+      cols.push(`${name}_메모`);
+    });
+
+    if (normMode === 'subject') {
       cols.push('개별고정활동', '개별고정활동_메모');
-    } else if (mode === 'creative_auto_club') {
-      cols.push('자율·자치 활동', '자율·자치 참여도', '자율·자치 역할·메모', '동아리명');
-    } else if (mode === 'creative_career') {
-      cols.push('진로 흥미·특기', '진로 활동', '진로 역할·메모');
-    } else {
-      cols.push('구체적 행동 사례', '성장·변화 유형', '성장·변화 메모');
     }
+
     cols.push('종합관찰메모');
     return cols;
   }
@@ -267,6 +307,84 @@
       '나이스 바이트',
       '최종 수정일시'
     ];
+  }
+
+  /**
+   * _APP_META가 없거나 구버전 메타인 A형 시트를 불러올 때 1행 헤더에서 모드·가변 항목을 정밀 추론
+   */
+  function inferMetaFromHeadersA_(headersA, rawMeta, sheetNameA = '') {
+    const cleanHeaders = (Array.isArray(headersA) ? headersA : [])
+      .map((h) => String(h || '').trim())
+      .filter(Boolean);
+
+    const baseMeta = (rawMeta && typeof rawMeta === 'object') ? { ...rawMeta } : {};
+    let mode = baseMeta.mode ? normalizeWorkspaceMode(baseMeta.mode) : null;
+    let creativeArea = baseMeta.creativeArea || (baseMeta.mode === 'creative_career' ? 'career' : 'autonomy');
+
+    const hasFixedActCol = cleanHeaders.includes('개별고정활동');
+    const foundLegacyCols = LEGACY_TEXT_COLS.filter((col) => cleanHeaders.includes(col));
+
+    // 헤더에서 가변 항목 후보 추출
+    const extractedItems = [];
+    const seen = new Set();
+    cleanHeaders.forEach((col, idx) => {
+      if (NON_ITEM_HEADER_SET.has(col) || /동기화/.test(col)) return;
+      if (/_메모$/.test(col) || /^메모\(/.test(col)) return;
+      if (seen.has(col)) return;
+      seen.add(col);
+      extractedItems.push({
+        id: `it_${idx + 1}`,
+        name: col,
+        category: '지식·이해'
+      });
+    });
+
+    // 구버전 고정 열 시트인 경우 해당 열들을 가변 항목으로 마이그레이션 후보화
+    if (!extractedItems.length && foundLegacyCols.length) {
+      foundLegacyCols.forEach((col, idx) => {
+        extractedItems.push({
+          id: `it_legacy_${idx + 1}`,
+          name: col,
+          category: '과정·기능'
+        });
+      });
+    }
+
+    // 모드가 명시되지 않았거나, 메타 항목이 기본 플레이스홀더('평가항목 1')뿐일 때 헤더·시트명으로 추론
+    const hasDummyOnly = Array.isArray(baseMeta.items) &&
+      baseMeta.items.length === 1 &&
+      baseMeta.items[0] &&
+      baseMeta.items[0].name === '평가항목 1';
+
+    if (!mode || hasDummyOnly) {
+      const joinedHints = `${sheetNameA} ${extractedItems.map((x) => x.name).join(' ')} ${foundLegacyCols.join(' ')}`;
+      if (hasFixedActCol) {
+        mode = 'subject';
+      } else if (/진로|가치관|관련 직업|성격유형/.test(joinedHints)) {
+        mode = 'creative';
+        creativeArea = 'career';
+      } else if (/동아리/.test(joinedHints)) {
+        mode = 'creative';
+        creativeArea = 'club';
+      } else if (/창체|자율|자치|성교육|비폭력|수영|계기교육/.test(joinedHints)) {
+        mode = 'creative';
+        creativeArea = 'autonomy';
+      } else if (/행발|행동특성|생활습관|수업태도|또래관계|교우|성장·변화|앞으로의 기대/.test(joinedHints)) {
+        mode = 'behavior';
+      } else {
+        mode = mode || 'subject';
+      }
+    }
+
+    return {
+      ...baseMeta,
+      mode,
+      creativeArea,
+      inferredItems: extractedItems,
+      migratedLegacyCols: (!hasFixedActCol && foundLegacyCols.length > 0 && extractedItems.every((it) => foundLegacyCols.includes(it.name)))
+        ? foundLegacyCols
+        : []
+    };
   }
 
   function serializeTab1Rows(ws, headersA) {
@@ -321,19 +439,13 @@
 
   /**
    * GAS loadPair 응답을 index.html의 state.ws 구조로 안전하게 복원
-   * - 탭 이름이 제각각인 기존 시트도 헤더 기반으로 추론된 meta와 함께 복원
+   * - 교과 · 창체 · 행발 가변 항목 및 구버전 고정 열 시트까지 모두 자동 복원
    */
   function applyLoadedPairToWorkspace(res, ctx) {
     const ws = ctx.state.ws;
-    const loadedMeta = res.meta || {};
+    const rawLoadedMeta = res.meta || {};
     const prevMeta = ws.meta || {};
-    const nonItemSet = new Set([
-      '번호', '이름', '학년', '반', '개별고정활동', '개별고정활동_메모', '종합관찰메모',
-      '최종동기화', '최종동기화일시', '최종 수정일시', '동기화일시',
-      '자율·자치 활동', '자율·자치 참여도', '자율·자치 역할·메모', '동아리명',
-      '진로 흥미·특기', '진로 활동', '진로 역할·메모',
-      '구체적 행동 사례', '성장·변화 유형', '성장·변화 메모'
-    ]);
+    const inferred = inferMetaFromHeadersA_(res.headersA, rawLoadedMeta, res.nameA || '');
 
     const sanitizeItems = (arr) => {
       if (!Array.isArray(arr)) return [];
@@ -349,7 +461,7 @@
           };
         })
         .filter((it) => {
-          if (!it.name || nonItemSet.has(it.name) || /동기화/.test(it.name)) return false;
+          if (!it.name || NON_ITEM_HEADER_SET.has(it.name) || /동기화/.test(it.name)) return false;
           if (/_메모$/.test(it.name) || /^메모\(/.test(it.name)) return false;
           if (seen.has(it.name)) return false;
           seen.add(it.name);
@@ -357,23 +469,29 @@
         });
     };
 
-    const cleanLoadedItems = sanitizeItems(loadedMeta.items);
-    const cleanPrevItems = sanitizeItems(prevMeta.items);
+    const rawSanitized = sanitizeItems(rawLoadedMeta.items);
+    const isDummyPlaceholder = rawSanitized.length === 1 && rawSanitized[0].name === '평가항목 1';
+    const cleanLoadedItems = (!isDummyPlaceholder && rawSanitized.length)
+      ? rawSanitized
+      : (inferred.inferredItems.length ? inferred.inferredItems : sanitizeItems(prevMeta.items));
 
     ws.locked = Boolean(res.locked);
     ws.meta = {
       ...prevMeta,
-      ...loadedMeta,
+      ...rawLoadedMeta,
+      mode: inferred.mode || normalizeWorkspaceMode(rawLoadedMeta.mode || prevMeta.mode),
+      creativeArea: inferred.creativeArea || inferCreativeAreaFromMeta(rawLoadedMeta),
       items: cleanLoadedItems.length
         ? cleanLoadedItems
-        : (cleanPrevItems.length ? cleanPrevItems : [{ id: 'it_1', name: '평가항목 1', category: '지식·이해' }])
+        : [{ id: 'it_1', name: '평가항목 1', category: '지식·이해' }]
     };
 
     const rawA = Array.isArray(res.tab1Rows) ? res.tab1Rows : [];
     const rawB = Array.isArray(res.tab2Rows) ? res.tab2Rows : [];
     const nowStamp = Date.now();
+    const migratedCols = inferred.migratedLegacyCols || [];
 
-    // 1) A형 시트 행 복원 (구버전 '메모(항목명)' → '항목명_메모' 자동 정규화 및 개별고정활동·메모 기본값 보장)
+    // 1) A형 시트 행 복원 (구버전 '메모(항목명)' 정규화 + 구버전 고정 열 메모 이관)
     ws.tab1Rows = rawA.map((src, idx) => {
       const row = {
         _id: `stu_${nowStamp}_${idx}`,
@@ -390,6 +508,17 @@
           row[k] = src[k] == null ? '' : src[k];
         }
       });
+
+      // 구버전 창체·행발 고정 열 텍스트를 가변 항목 메모(`${col}_메모`)로 안전 이관
+      migratedCols.forEach((col) => {
+        const textVal = String(row[col] || '').trim();
+        const memoKey = `${col}_메모`;
+        if (textVal && !String(row[memoKey] || '').trim()) {
+          row[memoKey] = textVal;
+        }
+        row[col] = ''; // 수준 칩 칸은 빈 값으로 초기화하여 메모 중심 표와 호환
+      });
+
       if (row['번호'] === undefined || row['번호'] === '') row['번호'] = idx + 1;
       if (row['이름'] === undefined) row['이름'] = '';
       if (row['개별고정활동'] === undefined) row['개별고정활동'] = '';
@@ -516,12 +645,10 @@
       return { ok: false, error: 'GAS URL 미설정' };
     }
 
-    // 이전 연동 시트에 미저장 변경분이 있으면 새 시트 생성 전 안전 저장(Flush)
     if (syncState.sheetIdA && syncState.dirty && !options.skipFlushPrev) {
       await saveNow(ctx, { silent: true });
     }
 
-    // 직전 시트의 자동 저장 디바운스·예약 저장이 새 시트로 넘어와 덮어쓰지 않도록 즉시 차단
     if (syncState.debounceTimer) {
       clearTimeout(syncState.debounceTimer);
       syncState.debounceTimer = null;
@@ -558,7 +685,6 @@
         return { ok: false, error: syncState.lastError };
       }
 
-      // 빈 시트 생성 시 브라우저 메모리도 함께 비워 자동 저장으로 이전 데이터가 덮어써지는 현상 방지
       if (!seedCurrentRows) {
         ws.tab1Rows = [];
         ws.tab2Rows = [];
@@ -617,7 +743,6 @@
       return { ok: false, error: '불러올 A형 시트 ID가 필요합니다.' };
     }
 
-    // 기존 시트에 미저장 변경분이 있으면 전환 전 먼저 저장 시도
     if (syncState.sheetIdA && syncState.dirty && !options.skipFlushPrev) {
       await saveNow(ctx, { silent: true });
     }
@@ -643,7 +768,6 @@
         return { ok: false, error: syncState.lastError };
       }
 
-      // 불러온 시트 데이터를 현재 워크스페이스 구조로 복원하고 이전 시트 Undo 스택 정리
       applyLoadedPairToWorkspace(res, ctx);
       if (global.AppFrame && typeof global.AppFrame.resetBatchUndoState === 'function') {
         global.AppFrame.resetBatchUndoState();
@@ -777,7 +901,6 @@
         tab2Rows: serializeTab2Rows(ws, ctx)
       });
 
-      // 저장 요청 도중 다른 시트로 전환된 경우 이전 시트 응답 무시
       if (syncState.sheetIdA !== targetSheetIdA) {
         return res || { ok: true, stale: true };
       }
@@ -827,15 +950,22 @@
   function buildSuggestedPairTitle(ctx) {
     const m = (ctx && ctx.state && ctx.state.ws && ctx.state.ws.meta) || {};
     if (String(m.shortTitle || '').trim()) return String(m.shortTitle).trim();
-    if (m.mode === 'creative_auto_club') return '창체 자율동아리';
-    if (m.mode === 'creative_career') return '창체 진로';
-    if (m.mode === 'behavior') return '행동특성 종합의견';
-
-    const subj = String(m.subject || '교과').trim();
-    const dom = String(m.domain || '').trim();
+    const normMode = normalizeWorkspaceMode(m.mode);
     const firstItem = (Array.isArray(m.items) && m.items[0] && m.items[0].name)
       ? String(m.items[0].name).trim().slice(0, 12)
       : '';
+
+    if (normMode === 'creative') {
+      const area = inferCreativeAreaFromMeta(m);
+      const areaLabel = area === 'club' ? '창체 동아리' : area === 'career' ? '창체 진로' : '창체 자율·자치';
+      return [areaLabel, firstItem].filter(Boolean).join(' ').slice(0, 26);
+    }
+    if (normMode === 'behavior') {
+      return ['행동특성', firstItem || '종합의견'].filter(Boolean).join(' ').slice(0, 26);
+    }
+
+    const subj = String(m.subject || '교과').trim();
+    const dom = String(m.domain || '').trim();
     return [subj, dom || firstItem || '수행평가'].filter(Boolean).join(' ').slice(0, 26);
   }
 
@@ -919,7 +1049,6 @@
       ? res.pairs
       : (Array.isArray(res.matchedPairs) ? res.matchedPairs : []);
 
-    // 서버 응답에 pairs 배열이 비어 있는 경우 schemaType A/B를 기준으로 자동 매칭 보조
     if (!pairs.length && allSheets.length) {
       const aList = allSheets.filter((s) => (s.schemaType || s.type) === 'A');
       const bList = allSheets.filter((s) => (s.schemaType || s.type) === 'B');
@@ -1098,7 +1227,6 @@
     const gasUrl = String(conn.gasUrl || '').trim();
     if (!gasUrl) return null;
 
-    // 개인 Gemini API Key는 보안상 제외하고 GAS·토큰·시트 정보만 안전하게 직렬화
     return {
       v: 1,
       gasUrl,
@@ -1191,7 +1319,6 @@
 
     if (typeof ctx.saveLocal === 'function') ctx.saveLocal();
 
-    // 모달 열려 있으면 닫기
     if ($id('connModal')) $id('connModal').classList.add('hidden');
     if ($id('loadSheetModal')) $id('loadSheetModal').classList.add('hidden');
 
@@ -1220,7 +1347,6 @@
     const ctx = resolveCtx(ctxOrGetter);
     if (!ctx) return;
 
-    // 주소창의 #sync=... 해시를 먼저 깔끔하게 정리하여 추후 새로고침 시 중복 덮어쓰기 방지
     try {
       if (global.history && typeof global.history.replaceState === 'function' && hash.includes('sync=')) {
         const cleanUrl = global.location.href.split('#')[0];
@@ -1240,11 +1366,9 @@
       if (el) el.addEventListener(ev, fn);
     };
 
-    // 구글 스프레드시트 사이트 바로 열기 (헤더 & 불러오기 모달)
     on('openGoogleSheetSiteBtn', 'click', () => openGoogleSheetSite(resolveCtx(ctxOrGetter)));
     on('modalOpenGoogleSheetBtn', 'click', () => openGoogleSheetSite(resolveCtx(ctxOrGetter)));
 
-    // GAS·AI 모달 열기/저장 시 구글 스프레드시트 주소 입력칸 동기화
     on('openConnModalBtn', 'click', () => {
       const ctx = resolveCtx(ctxOrGetter);
       const inp = $id('connSpreadsheetUrlInput');
@@ -1266,7 +1390,6 @@
     on('saveConnBtn', 'click', persistSpreadsheetUrlFromModal);
     on('testConnBtn', 'click', persistSpreadsheetUrlFromModal);
 
-    // 다른 PC 원클릭 접속 링크 · 연동 코드 복사/불러오기 (GAS·AI 모달 + 시트 불러오기 모달)
     on('copyCrossPcLinkBtn', 'click', () => copyCrossPcShare(resolveCtx(ctxOrGetter), 'link'));
     on('copySyncCodeBtn', 'click', () => copyCrossPcShare(resolveCtx(ctxOrGetter), 'code'));
     on('toggleImportSyncCodeBtn', 'click', () => {
@@ -1374,7 +1497,6 @@
     });
     on('saveSheetNowBtn', 'click', () => saveNow(resolveCtx(ctxOrGetter), { silent: false }));
 
-    // 페이지 접속 시 #sync=... 해시가 포함되어 있으면 자동으로 다른 PC 시트 연동 복원
     setTimeout(() => checkAndApplyUrlSyncHash(ctxOrGetter), 60);
   }
 
@@ -1390,6 +1512,7 @@
     applyCrossPcSyncInput,
     buildHeadersA,
     buildHeadersB,
+    inferMetaFromHeadersA_,
     ping,
     listSheets,
     createPair,
