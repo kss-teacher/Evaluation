@@ -2,72 +2,20 @@
  * 초등 수행평가·창체·행발 올인원 AI 워크스페이스 - 탭 1 고속 입력 표 전담 모듈 (tab1-table.js)
  *
  * [역할]
- * - 탭 1 고속 입력 테이블(renderTab1) 및 입력칸 자동 높이 조절(autoResizeTa / resizeAllTab1Textareas)
- * - 4색 성취수준 칩(상/중/성장/지원), 항목별·종합 관찰 메모, 창체·행발 입력 셀 렌더링
- * - '개별고정활동' 다중 선택·관찰 메모 서브 테이블(activity-table.js) 위임 연결
+ * - 전 모드(교과 · 창의적 체험활동 · 행동특성·종합의견) 100% 동일한 교과형 고속 입력 표(renderTab1) 렌더링
+ *   · 4색 수준 칩(상 / 중 / 🌱 성장 / 💛 지원) + 항목별 관찰 메모 + '개별고정활동 (선택·메모)' + 종합 관찰 메모
+ * - WorkspaceCommon 공통 헬퍼 위임으로 중복 상수·유틸리티·좀비 필드 제거
+ * - '개별고정활동' 다중 선택·관찰 메모·자동배정 N개 서브 테이블(activity-table.js) 위임 연결
  * - 학생 1명 추가(addStudentRow) 및 탭 1 전용 클릭·입력·키보드(Tab/Enter/Alt+방향키) 이벤트 관리
  */
 (function (global) {
   'use strict';
 
-  const LEVEL_CHIPS_PREF_KEY = 'ELEM_ASSESS_SHOW_LEVEL_CHIPS_V1';
-
-  const FALLBACK_CREATIVE_DEFAULTS = {
-    clubName: '',
-    clubActivityDesc: '',
-    autonomyLevels: ['적극 참여', '성실 참여', '참여'],
-    careerLevels: ['적극 탐색', '성실 탐색', '탐색'],
-    behaviorChips: ['협동심', '배려', '책임감', '성실성'],
-    growthTypes: ['없음', '태도 변화', '관계 개선', '자기주도 성장']
-  };
-
-  const FALLBACK_CREATIVE_DEFAULT_ITEMS = Object.freeze({
-    autonomy: [
-      { id: 'it_autonomy_1', name: '학급 자치·역할 수행', category: '가치·태도' },
-      { id: 'it_autonomy_2', name: '학급 행사·계기교육 참여', category: '과정·기능' }
-    ],
-    club: [
-      { id: 'it_club_1', name: '동아리 주제 탐구·실습', category: '과정·기능' },
-      { id: 'it_club_2', name: '모둠 협력 및 역할 수행', category: '가치·태도' }
-    ],
-    career: [
-      { id: 'it_career_1', name: '자기 이해·흥미 탐색', category: '지식·이해' },
-      { id: 'it_career_2', name: '진로 체험·직업 탐색', category: '과정·기능' }
-    ]
-  });
-
-  const FALLBACK_BEHAVIOR_DEFAULT_ITEMS = Object.freeze([
-    { id: 'it_beh_1', name: '기본 생활 습관', category: '가치·태도' },
-    { id: 'it_beh_2', name: '수업 태도·발표', category: '과정·기능' },
-    { id: 'it_beh_3', name: '교우 관계·배려', category: '가치·태도' }
-  ]);
-
-  // 4색 성취도 칩 정의 (상 / 중 / 성장 / 지원)
-  const LEVEL_CHIPS = Object.freeze([
-    {
-      value: '상',
-      label: '상',
-      activeCls: 'bg-indigo-600 text-white border-indigo-600 shadow-sm',
-      idleCls: 'bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-50'
-    },
-    {
-      value: '중',
-      label: '중',
-      activeCls: 'bg-emerald-600 text-white border-emerald-600 shadow-sm',
-      idleCls: 'bg-white text-emerald-700 border-emerald-200 hover:bg-emerald-50'
-    },
-    {
-      value: '성장',
-      label: '🌱 성장',
-      activeCls: 'bg-amber-500 text-white border-amber-500 shadow-sm',
-      idleCls: 'bg-white text-amber-700 border-amber-200 hover:bg-amber-50'
-    },
-    {
-      value: '지원',
-      label: '💛 지원',
-      activeCls: 'bg-rose-500 text-white border-rose-500 shadow-sm',
-      idleCls: 'bg-white text-rose-700 border-rose-200 hover:bg-rose-50'
-    }
+  const FALLBACK_LEVEL_CHIPS = Object.freeze([
+    { value: '상', label: '상', activeCls: 'bg-indigo-600 text-white border-indigo-600 shadow-sm', idleCls: 'bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-50' },
+    { value: '중', label: '중', activeCls: 'bg-emerald-600 text-white border-emerald-600 shadow-sm', idleCls: 'bg-white text-emerald-700 border-emerald-200 hover:bg-emerald-50' },
+    { value: '성장', label: '🌱 성장', activeCls: 'bg-amber-500 text-white border-amber-500 shadow-sm', idleCls: 'bg-white text-amber-700 border-amber-200 hover:bg-amber-50' },
+    { value: '지원', label: '💛 지원', activeCls: 'bg-rose-500 text-white border-rose-500 shadow-sm', idleCls: 'bg-white text-rose-700 border-rose-200 hover:bg-rose-50' }
   ]);
 
   let ctxResolver = null;
@@ -75,56 +23,42 @@
   let boundEvents = false;
 
   // =========================================================================
-  // 1. 공용 헬퍼 및 컨텍스트 유틸리티
+  // 1. WorkspaceCommon 위임 및 안전 폴백 헬퍼
   // =========================================================================
+  function getWC() {
+    return global.WorkspaceCommon || null;
+  }
+
   function $(id) {
     return document.getElementById(id);
   }
 
   function resolveCtx(ctxOrGetter) {
-    if (typeof ctxOrGetter === 'function') {
-      const resolved = ctxOrGetter();
-      if (resolved) lastKnownCtx = resolved;
-      return resolved;
-    }
-    if (ctxOrGetter) {
-      lastKnownCtx = ctxOrGetter;
-      return ctxOrGetter;
-    }
-    if (typeof ctxResolver === 'function') {
-      const resolved = ctxResolver();
-      if (resolved) lastKnownCtx = resolved;
-      return resolved;
-    }
-    return lastKnownCtx;
+    const wc = getWC();
+    const resolved = (wc && typeof wc.resolveCtx === 'function')
+      ? wc.resolveCtx(ctxOrGetter, ctxResolver)
+      : (typeof ctxOrGetter === 'function' ? ctxOrGetter() : (ctxOrGetter || (typeof ctxResolver === 'function' ? ctxResolver() : null)));
+    if (resolved) lastKnownCtx = resolved;
+    return resolved || lastKnownCtx;
   }
 
   function escapeHtml(s) {
-    if (global.ApiIO && typeof global.ApiIO.escapeHtml === 'function') {
-      return global.ApiIO.escapeHtml(s);
-    }
+    const wc = getWC();
+    if (wc && typeof wc.escapeHtml === 'function') return wc.escapeHtml(s);
     return String(s == null ? '' : s)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
 
   function notify(ctx, msg, type = 'info') {
-    if (ctx && typeof ctx.showToast === 'function') {
-      ctx.showToast(msg, type);
-      return;
-    }
-    if (global.ApiIO && typeof global.ApiIO.showToast === 'function') {
-      global.ApiIO.showToast(msg, type);
-    }
+    const wc = getWC();
+    if (wc && typeof wc.notify === 'function') return wc.notify(ctx, msg, type);
+    if (ctx && typeof ctx.showToast === 'function') ctx.showToast(msg, type);
   }
 
   function checkLocked(ctx, actionName) {
-    if (ctx && typeof ctx.guardLocked === 'function') {
-      return ctx.guardLocked(actionName);
-    }
+    const wc = getWC();
+    if (wc && typeof wc.checkLocked === 'function') return wc.checkLocked(ctx, actionName);
     if (ctx && ctx.state && ctx.state.ws && ctx.state.ws.locked) {
       notify(ctx, `🔒 평가가 잠금 상태입니다. (${actionName} 불가)`, 'warn');
       return true;
@@ -133,167 +67,70 @@
   }
 
   function scheduleSync(ctx, immediate = false) {
-    if (ctx && typeof ctx.markDirtyAndScheduleSync === 'function') {
-      ctx.markDirtyAndScheduleSync(immediate);
-      return;
-    }
-    if (global.SheetsSync && ctx && typeof ctx.getSyncContext === 'function') {
-      global.SheetsSync.scheduleAutoSave(ctx.getSyncContext(), { immediate });
-    } else if (ctx && typeof ctx.saveLocal === 'function') {
-      ctx.saveLocal();
-    }
-  }
-
-  function getCreativeDefaults(ctx) {
-    if (ctx && ctx.CREATIVE_DEFAULTS) return ctx.CREATIVE_DEFAULTS;
-    const wr = global.WritingRules || {};
-    return wr.CREATIVE_DEFAULTS || FALLBACK_CREATIVE_DEFAULTS;
+    const wc = getWC();
+    if (wc && typeof wc.scheduleSync === 'function') return wc.scheduleSync(ctx, immediate);
+    if (ctx && typeof ctx.markDirtyAndScheduleSync === 'function') ctx.markDirtyAndScheduleSync(immediate);
   }
 
   function getFrameCtx(ctx) {
-    if (ctx && typeof ctx.getFrameContext === 'function') {
-      return ctx.getFrameContext();
-    }
-    return ctx;
+    return (ctx && typeof ctx.getFrameContext === 'function') ? ctx.getFrameContext() : ctx;
   }
 
-  function readItemMemo(ctx, row, itemName) {
-    if (ctx && typeof ctx.getItemMemo === 'function') {
-      return ctx.getItemMemo(row, itemName);
-    }
-    if (!row || !itemName) return '';
-    const newKey = `${itemName}_메모`;
-    if (Object.prototype.hasOwnProperty.call(row, newKey)) {
-      return String(row[newKey] == null ? '' : row[newKey]);
-    }
-    return String(row[`메모(${itemName})`] == null ? '' : row[`메모(${itemName})`]);
+  function getLevelChips() {
+    const wc = getWC();
+    return (wc && Array.isArray(wc.LEVEL_CHIPS) && wc.LEVEL_CHIPS.length) ? wc.LEVEL_CHIPS : FALLBACK_LEVEL_CHIPS;
   }
 
-  function writeItemMemo(ctx, row, itemName, value) {
-    if (ctx && typeof ctx.setItemMemo === 'function') {
-      ctx.setItemMemo(row, itemName, value);
-      return;
-    }
-    if (!row || !itemName) return;
-    row[`${itemName}_메모`] = value == null ? '' : String(value);
-    if (Object.prototype.hasOwnProperty.call(row, `메모(${itemName})`)) {
-      delete row[`메모(${itemName})`];
-    }
-  }
-
-  function getCleanItems(ctx, rawItems) {
-    if (ctx && typeof ctx.sanitizeEvalItemsList === 'function') {
-      return ctx.sanitizeEvalItemsList(rawItems);
-    }
-    if (global.ApiIO && typeof global.ApiIO.sanitizeEvalItemsList === 'function') {
-      return global.ApiIO.sanitizeEvalItemsList(rawItems);
-    }
-    return Array.isArray(rawItems) ? rawItems : [];
+  function normalizeLevelVal(rawVal) {
+    const wc = getWC();
+    if (wc && typeof wc.normalizeLevelVal === 'function') return wc.normalizeLevelVal(rawVal);
+    const s = String(rawVal == null ? '' : rawVal).trim();
+    return s === '하' ? '성장' : s;
   }
 
   function normalizeWorkspaceMode(rawMode) {
+    const wc = getWC();
+    if (wc && typeof wc.normalizeWorkspaceMode === 'function') return wc.normalizeWorkspaceMode(rawMode);
     const m = String(rawMode || 'subject').trim();
     if (m === 'creative' || m === 'creative_auto_club' || m === 'creative_career') return 'creative';
     if (m === 'behavior') return 'behavior';
     return 'subject';
   }
 
-  function inferCreativeArea(meta) {
-    const m = meta || {};
-    if (m.creativeArea === 'autonomy' || m.creativeArea === 'club' || m.creativeArea === 'career') {
-      return m.creativeArea;
-    }
-    if (m.mode === 'creative_career') return 'career';
-    return 'autonomy';
+  function readItemMemo(ctx, row, itemName) {
+    const wc = getWC();
+    if (wc && typeof wc.getItemMemo === 'function') return wc.getItemMemo(row, itemName);
+    if (ctx && typeof ctx.getItemMemo === 'function') return ctx.getItemMemo(row, itemName);
+    return row && itemName ? String(row[`${itemName}_메모`] || '') : '';
   }
 
-  function isUntouchedDefaultSubjectItems(items) {
-    return Array.isArray(items) &&
-      items.length === 2 &&
-      items[0] && items[0].id === 'it_1' && items[0].name === '듣기·말하기' &&
-      items[1] && items[1].id === 'it_2' && items[1].name === '읽기·쓰기';
+  function writeItemMemo(ctx, row, itemName, value) {
+    const wc = getWC();
+    if (wc && typeof wc.setItemMemo === 'function') return wc.setItemMemo(row, itemName, value);
+    if (ctx && typeof ctx.setItemMemo === 'function') return ctx.setItemMemo(row, itemName, value);
+    if (row && itemName) row[`${itemName}_메모`] = value == null ? '' : String(value);
   }
 
   function getEffectiveTab1Items(ctx, meta) {
     const m = meta || {};
-    const normMode = normalizeWorkspaceMode(m.mode);
-    const wr = global.WritingRules || {};
-
-    if (normMode === 'subject') {
-      const cleaned = getCleanItems(ctx, m.items);
-      m.items = cleaned;
-      return cleaned;
+    const wc = getWC();
+    if (wc && typeof wc.getEffectiveItems === 'function') {
+      const resolved = wc.getEffectiveItems(m);
+      m.items = resolved;
+      return resolved;
     }
-
-    if (normMode === 'creative') {
-      const area = inferCreativeArea(m);
-      const subCfg = m.creativeSubConfigs && m.creativeSubConfigs[area];
-      if (subCfg && Array.isArray(subCfg.items) && subCfg.items.length) {
-        const subCleaned = getCleanItems(ctx, subCfg.items);
-        if (subCleaned.length) {
-          m.items = subCleaned;
-          return subCleaned;
-        }
-      }
-      const cleaned = getCleanItems(ctx, m.items);
-      if (cleaned.length && !isUntouchedDefaultSubjectItems(cleaned)) {
-        m.items = cleaned;
-        return cleaned;
-      }
-      const spec = typeof wr.getCreativeAreaSpec === 'function' ? wr.getCreativeAreaSpec(area) : null;
-      const defaults = (spec && Array.isArray(spec.defaultItems) && spec.defaultItems.length)
-        ? spec.defaultItems.map((it, idx) => ({
-            id: it.id || `it_${area}_${idx + 1}`,
-            name: it.name,
-            category: it.category || '과정·기능'
-          }))
-        : (FALLBACK_CREATIVE_DEFAULT_ITEMS[area] || FALLBACK_CREATIVE_DEFAULT_ITEMS.autonomy).map((it) => ({ ...it }));
-      m.items = defaults;
-      return defaults;
-    }
-
-    // behavior 모드
-    const cleaned = getCleanItems(ctx, m.items);
-    if (cleaned.length && !isUntouchedDefaultSubjectItems(cleaned)) {
-      m.items = cleaned;
-      return cleaned;
-    }
-    const behDefaults = (Array.isArray(wr.BEHAVIOR_DEFAULT_ITEMS) && wr.BEHAVIOR_DEFAULT_ITEMS.length)
-      ? wr.BEHAVIOR_DEFAULT_ITEMS.map((it, idx) => ({
-          id: it.id || `it_beh_${idx + 1}`,
-          name: it.name,
-          category: it.category || '가치·태도'
-        }))
-      : FALLBACK_BEHAVIOR_DEFAULT_ITEMS.map((it) => ({ ...it }));
-    m.items = behDefaults;
-    return behDefaults;
-  }
-
-  function resolveShowLevelChips(state, normMode) {
-    if (normMode === 'subject') return true;
-    if (typeof state.showLevelChipsInNonSubject === 'boolean') {
-      return state.showLevelChipsInNonSubject;
-    }
-    try {
-      const saved = localStorage.getItem(LEVEL_CHIPS_PREF_KEY);
-      state.showLevelChipsInNonSubject = saved === '1';
-    } catch (_) {
-      state.showLevelChipsInNonSubject = false;
-    }
-    return state.showLevelChipsInNonSubject;
+    const items = Array.isArray(m.items) ? m.items.filter((it) => it && String(it.name || '').trim()) : [];
+    m.items = items;
+    return items;
   }
 
   // =========================================================================
   // 2. 메모 입력칸 자동 높이 & 그리드 키보드 포커스 이동
   // =========================================================================
-  function autoResizeTa(el, density = 'normal', memoOnly = false) {
+  function autoResizeTa(el, density = 'normal') {
     if (!el) return;
-    const minH = memoOnly
-      ? (density === 'compact' ? 32 : density === 'wide' ? 64 : 44)
-      : (density === 'compact' ? 24 : density === 'wide' ? 46 : 30);
-    const maxH = memoOnly
-      ? (density === 'compact' ? 68 : density === 'wide' ? 124 : 92)
-      : (density === 'compact' ? 44 : density === 'wide' ? 96 : 62);
+    const minH = density === 'compact' ? 24 : density === 'wide' ? 46 : 30;
+    const maxH = density === 'compact' ? 44 : density === 'wide' ? 96 : 62;
     el.style.height = 'auto';
     const nextH = Math.max(minH, Math.min(maxH, el.scrollHeight));
     el.style.height = `${nextH}px`;
@@ -304,7 +141,7 @@
     const tbody = $('tab1Tbody');
     if (!tbody) return;
     tbody.querySelectorAll('textarea.auto-ta').forEach((el) => {
-      autoResizeTa(el, density, el.dataset.memoOnly === '1');
+      autoResizeTa(el, density);
     });
   }
 
@@ -380,37 +217,26 @@
       return global.ActivityTable.parseFixedActivities(rawVal);
     }
     const raw = String(rawVal == null ? '' : rawVal).trim();
-    if (!raw || raw === '(자동 배정)') return [];
-    return Array.from(new Set(
-      raw.split(',').map((s) => s.trim()).filter((s) => s && s !== '(자동 배정)')
-    ));
+    if (!raw || /^\(자동 배정/.test(raw)) return [];
+    return Array.from(new Set(raw.split(',').map((s) => s.trim()).filter(Boolean)));
   }
 
   function formatFixedActivities(list) {
     if (global.ActivityTable && typeof global.ActivityTable.formatFixedActivities === 'function') {
       return global.ActivityTable.formatFixedActivities(list);
     }
-    return Array.from(new Set(
-      (Array.isArray(list) ? list : [])
-        .map((s) => String(s == null ? '' : s).trim())
-        .filter((s) => s && s !== '(자동 배정)')
-    )).join(', ');
+    return Array.from(new Set((Array.isArray(list) ? list : []).map((s) => String(s || '').trim()).filter(Boolean))).join(', ');
   }
 
-  function buildFixedActivityTriggerInnerHtml(rowOrActVal, rawMemoVal) {
+  function buildFixedActivityTriggerInnerHtml(rowOrActVal, rawMemoVal, poolMaxSize = null) {
     if (global.ActivityTable && typeof global.ActivityTable.buildTriggerInnerHtml === 'function') {
-      return global.ActivityTable.buildTriggerInnerHtml(rowOrActVal, rawMemoVal);
+      return global.ActivityTable.buildTriggerInnerHtml(rowOrActVal, rawMemoVal, poolMaxSize);
     }
     const actStr = (rowOrActVal && typeof rowOrActVal === 'object') ? rowOrActVal['개별고정활동'] : rowOrActVal;
     const selected = parseFixedActivities(actStr);
-    if (!selected.length) {
-      return `<div class="flex items-center justify-between gap-1 text-slate-500 font-semibold">
-        <span class="truncate">(자동 배정)</span>
-        <span class="text-[10px] text-slate-400 shrink-0">▾</span>
-      </div>`;
-    }
-    return `<div class="flex items-center justify-between gap-1 text-indigo-800 font-bold">
-      <span class="truncate">${escapeHtml(selected.join(', '))}</span>
+    const label = selected.length ? selected.join(', ') : '(자동배정 1개)';
+    return `<div class="flex items-center justify-between gap-1 text-slate-600 font-semibold">
+      <span class="truncate">${escapeHtml(label)}</span>
       <span class="text-[10px] text-slate-400 shrink-0">▾</span>
     </div>`;
   }
@@ -429,7 +255,7 @@
   }
 
   // =========================================================================
-  // 4. 탭 1 고속 입력 테이블 렌더링 & 학생 행 추가
+  // 4. 전 모드 100% 일원화 탭 1 고속 입력 테이블 렌더링 & 학생 행 추가
   // =========================================================================
   function renderTab1(ctxOrGetter) {
     const ctx = resolveCtx(ctxOrGetter);
@@ -441,9 +267,11 @@
     const m = state.ws.meta || {};
     const rows = state.ws.tab1Rows || [];
     const normMode = normalizeWorkspaceMode(m.mode);
-    const isSubject = normMode === 'subject';
-    const showLevelChips = resolveShowLevelChips(state, normMode);
     const items = getEffectiveTab1Items(ctx, m);
+    const levelChips = getLevelChips();
+    const poolMax = Array.isArray(m.activities)
+      ? Array.from(new Set(m.activities.map((a) => String(a || '').trim()).filter(Boolean))).length
+      : 0;
 
     const allChecked = rows.length > 0 && rows.every((r) => Boolean(r._checked));
     const rowPadCls = state.rowDensity === 'compact' ? 'py-1' : state.rowDensity === 'wide' ? 'py-2.5' : 'py-1.5';
@@ -453,26 +281,20 @@
       <th class="px-2 py-2 w-11 text-right sticky left-9 z-20 bg-slate-100">번호</th>
       <th class="px-2 py-2 min-w-[126px] text-left sticky left-[80px] z-20 bg-slate-100 sticky-col-shadow border-r border-slate-200">이름</th>`;
 
-    const colMinWidthCls = showLevelChips ? 'min-w-[220px]' : 'min-w-[210px]';
-    const itemSubLabel = isSubject
-      ? null
-      : (normMode === 'creative'
-          ? (showLevelChips ? '수준 + 활동·관찰 메모' : '활동·관찰 메모 (빈칸 자동 제외)')
-          : (showLevelChips ? '수준 + 행동·관찰 메모' : '행동·관찰 메모 (빈칸 자동 제외)'));
-
     items.forEach((it) => {
-      const subText = isSubject
+      const subText = normMode === 'subject'
         ? `${escapeHtml(it.category || '지식·이해')} · 수준 + 메모`
-        : escapeHtml(itemSubLabel);
-      headHtml += `<th class="px-2.5 py-2 ${colMinWidthCls} text-left border-r border-slate-200">
+        : normMode === 'creative'
+          ? '수준 + 활동·관찰 메모'
+          : '수준 + 행동·관찰 메모';
+      headHtml += `<th class="px-2.5 py-2 min-w-[220px] text-left border-r border-slate-200">
         <div class="font-extrabold text-slate-800 truncate" title="${escapeHtml(it.name)}">${escapeHtml(it.name)}</div>
         <div class="text-[10px] font-semibold text-slate-400">${subText}</div>
       </th>`;
     });
 
-    if (isSubject) {
-      headHtml += `<th class="px-2 py-2 min-w-[165px] text-left border-r border-slate-200">개별고정활동 <span class="text-[10px] font-semibold text-slate-400">(선택·메모)</span></th>`;
-    }
+    const actColTitle = normMode === 'creative' ? '체험·활동 배정' : '개별고정활동';
+    headHtml += `<th class="px-2 py-2 min-w-[168px] text-left border-r border-slate-200">${actColTitle} <span class="text-[10px] font-semibold text-slate-400">(선택·메모)</span></th>`;
 
     if (state.showGeneralMemoCol) {
       headHtml += `<th class="px-2.5 py-2 min-w-[200px] text-left border-r border-slate-200">
@@ -484,8 +306,7 @@
     thead.innerHTML = headHtml;
 
     if (!rows.length) {
-      const fixedCols = isSubject ? 5 : 4;
-      const totalCols = items.length + fixedCols;
+      const totalCols = items.length + 5;
       tbody.innerHTML = `<tr><td colspan="${totalCols}" class="px-4 py-8 text-center text-slate-400 font-semibold">학생 행이 없습니다. 상단의 [📋 명단 일괄 붙여넣기], [+ 1명 추가], 또는 [🪄 샘플 학급 채우기]를 눌러 시작해 보세요.</td></tr>`;
       if (global.AppFrame && typeof global.AppFrame.renderDistribution === 'function') {
         global.AppFrame.renderDistribution(getFrameCtx(ctx));
@@ -493,10 +314,10 @@
       return;
     }
 
-    const memoPlaceholder = isSubject
+    const memoPlaceholder = normMode === 'subject'
       ? '관찰 메모...'
       : normMode === 'creative'
-        ? '활동 참여·역할·관찰 메모...'
+        ? '활동 참여·역할 메모...'
         : '행동 사례·특성 메모...';
 
     tbody.innerHTML = rows.map((r, rIdx) => {
@@ -517,34 +338,26 @@
 
       items.forEach((it) => {
         const memoVal = readItemMemo(ctx, r, it.name);
-        if (showLevelChips) {
-          const curLvl = String(r[it.name] || '').trim() === '하' ? '성장' : String(r[it.name] || '').trim();
-          const chipsHtml = LEVEL_CHIPS.map((c) => {
-            const act = curLvl === c.value;
-            return `<button type="button" data-item-name="${escapeHtml(it.name)}" data-lvl="${c.value}" class="t1-lvl-chip px-1.5 py-0.5 rounded-md border text-[10px] font-extrabold leading-tight transition ${act ? c.activeCls : c.idleCls}">${c.label}</button>`;
-          }).join('');
-          html += `<td class="px-2 ${rowPadCls} border-r border-slate-200 space-y-1">
-            <div class="flex flex-wrap gap-1">${chipsHtml}</div>
-            <textarea data-memo-item="${escapeHtml(it.name)}" data-memo-only="0" rows="1" placeholder="${escapeHtml(memoPlaceholder)}" class="t1-nav-input auto-ta w-full border border-slate-200 focus:border-indigo-400 rounded-md px-2 py-1 text-xs leading-snug bg-white focus:outline-none">${escapeHtml(memoVal)}</textarea>
-          </td>`;
-        } else {
-          html += `<td class="px-2 ${rowPadCls} border-r border-slate-200">
-            <textarea data-memo-item="${escapeHtml(it.name)}" data-memo-only="1" rows="2" placeholder="${escapeHtml(memoPlaceholder)}" class="t1-nav-input auto-ta w-full border border-slate-200 focus:border-indigo-400 rounded-md px-2 py-1.5 text-xs leading-snug bg-white focus:outline-none">${escapeHtml(memoVal)}</textarea>
-          </td>`;
-        }
+        const curLvl = normalizeLevelVal(r[it.name]);
+        const chipsHtml = levelChips.map((c) => {
+          const act = curLvl === c.value;
+          return `<button type="button" data-item-name="${escapeHtml(it.name)}" data-lvl="${c.value}" class="t1-lvl-chip px-1.5 py-0.5 rounded-md border text-[10px] font-extrabold leading-tight transition ${act ? c.activeCls : c.idleCls}">${c.label}</button>`;
+        }).join('');
+        html += `<td class="px-2 ${rowPadCls} border-r border-slate-200 space-y-1">
+          <div class="flex flex-wrap gap-1">${chipsHtml}</div>
+          <textarea data-memo-item="${escapeHtml(it.name)}" rows="1" placeholder="${escapeHtml(memoPlaceholder)}" class="t1-nav-input auto-ta w-full border border-slate-200 focus:border-indigo-400 rounded-md px-2 py-1 text-xs leading-snug bg-white focus:outline-none">${escapeHtml(memoVal)}</textarea>
+        </td>`;
       });
 
-      if (isSubject) {
-        html += `<td class="px-1.5 ${rowPadCls} border-r border-slate-200">
-          <button type="button" data-fixed-act-row-id="${escapeHtml(r._id)}" title="클릭하여 수업 활동 선택 및 활동별 관찰 메모 입력" class="t1-fixed-act-trigger t1-nav-input w-full min-h-[28px] text-left border border-slate-200 hover:border-indigo-300 focus:border-indigo-400 rounded-md px-1.5 py-1 text-xs bg-white focus:outline-none transition">
-            ${buildFixedActivityTriggerInnerHtml(r)}
-          </button>
-        </td>`;
-      }
+      html += `<td class="px-1.5 ${rowPadCls} border-r border-slate-200">
+        <button type="button" data-fixed-act-row-id="${escapeHtml(r._id)}" title="클릭하여 활동 선택·관찰 메모 및 자동배정 개수 설정" class="t1-fixed-act-trigger t1-nav-input w-full min-h-[28px] text-left border border-slate-200 hover:border-indigo-300 focus:border-indigo-400 rounded-md px-1.5 py-1 text-xs bg-white focus:outline-none transition">
+          ${buildFixedActivityTriggerInnerHtml(r, null, poolMax || null)}
+        </button>
+      </td>`;
 
       if (state.showGeneralMemoCol) {
         html += `<td class="px-2 ${rowPadCls} border-r border-slate-200">
-          <textarea data-field="종합관찰메모" data-memo-only="${showLevelChips ? '0' : '1'}" rows="${showLevelChips ? '1' : '2'}" placeholder="종합 관찰 메모..." class="t1-nav-input auto-ta w-full border border-violet-200 focus:border-violet-400 rounded-md px-2 py-1 text-xs leading-snug bg-white focus:outline-none">${escapeHtml(r['종합관찰메모'] || '')}</textarea>
+          <textarea data-field="종합관찰메모" rows="1" placeholder="종합 관찰 메모..." class="t1-nav-input auto-ta w-full border border-violet-200 focus:border-violet-400 rounded-md px-2 py-1 text-xs leading-snug bg-white focus:outline-none">${escapeHtml(r['종합관찰메모'] || '')}</textarea>
         </td>`;
       }
 
@@ -565,21 +378,22 @@
     if (!ctx || !ctx.state || !ctx.state.ws) return;
     if (checkLocked(ctx, '학생 추가')) return;
 
-    const cd = getCreativeDefaults(ctx);
+    const wc = getWC();
     const nextNo = (ctx.state.ws.tab1Rows || []).length + 1;
-    ctx.state.ws.tab1Rows.push({
-      _id: `stu_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      _checked: true,
-      '번호': nextNo,
-      '이름': '',
-      '개별고정활동': '',
-      '개별고정활동_메모': '',
-      '자율·자치 참여도': cd.autonomyLevels[0] || '적극 참여',
-      '동아리명': ctx.state.ws.meta.clubName || '',
-      '성장·변화 유형': cd.growthTypes[0] || '없음',
-      '종합관찰메모': ''
-    });
+    const newRow = (wc && typeof wc.createEmptyStudentRow === 'function')
+      ? wc.createEmptyStudentRow(nextNo, '', nextNo)
+      : {
+          _id: `stu_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          _checked: true,
+          '번호': nextNo,
+          '이름': '',
+          '개별고정활동': '',
+          '개별고정활동_메모': '',
+          '자동배정개수': 1,
+          '종합관찰메모': ''
+        };
 
+    ctx.state.ws.tab1Rows.push(newRow);
     renderTab1(ctx);
     scheduleSync(ctx, false);
   }
@@ -701,7 +515,7 @@
       const memoItem = e.target.dataset.memoItem;
       if (memoItem) {
         writeItemMemo(ctx, row, memoItem, e.target.value);
-        autoResizeTa(e.target, ctx.state.rowDensity, e.target.dataset.memoOnly === '1');
+        autoResizeTa(e.target, ctx.state.rowDensity);
         scheduleSync(ctx, false);
         return;
       }
@@ -710,23 +524,8 @@
       if (field) {
         row[field] = e.target.value;
         if (e.target.classList.contains('auto-ta')) {
-          autoResizeTa(e.target, ctx.state.rowDensity, e.target.dataset.memoOnly === '1');
+          autoResizeTa(e.target, ctx.state.rowDensity);
         }
-        scheduleSync(ctx, false);
-      }
-    });
-
-    // 탭 1 본문 드롭다운 변경 위임
-    on('tab1Tbody', 'change', (e) => {
-      const ctx = resolveCtx();
-      if (!ctx || !ctx.state || !ctx.state.ws || ctx.state.ws.locked) return;
-      const tr = e.target.closest('tr');
-      if (!tr) return;
-      const row = (ctx.state.ws.tab1Rows || []).find((x) => x._id === tr.dataset.rowId);
-      if (!row) return;
-      const field = e.target.dataset.field;
-      if (field) {
-        row[field] = e.target.value;
         scheduleSync(ctx, false);
       }
     });
