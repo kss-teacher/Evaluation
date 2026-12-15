@@ -132,8 +132,7 @@
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex flex-wrap items-center gap-1.5">
           <button type="button" data-mode="subject" class="mode-btn px-3 py-1.5 rounded-xl text-xs font-extrabold bg-indigo-600 text-white">📘 교과 수행평가</button>
-          <button type="button" data-mode="creative_auto_club" class="mode-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-700">🌱 창체(자율·동아리)</button>
-          <button type="button" data-mode="creative_career" class="mode-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-700">🧭 창체(진로)</button>
+          <button type="button" data-mode="creative" class="mode-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-700">🌱 창의적 체험활동</button>
           <button type="button" data-mode="behavior" class="mode-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-700">💛 행동특성·종합의견</button>
         </div>
         <div class="flex flex-wrap items-center gap-1.5 text-xs">
@@ -146,7 +145,13 @@
 
       <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-xs">
         <div id="subjectConfigBar" class="flex flex-wrap items-center gap-2">
-          <span class="font-extrabold text-slate-700">평가항목:</span>
+          <div id="creativeAreaQuickBar" class="hidden inline-flex items-center gap-1 pr-2 mr-0.5 border-r border-slate-200">
+            <span class="font-extrabold text-emerald-800">창체 영역:</span>
+            <button type="button" data-quick-creative-area="autonomy" class="quick-creative-area-btn px-2 py-1 rounded-lg text-[11px] font-extrabold bg-emerald-600 text-white">🌱 자율·자치</button>
+            <button type="button" data-quick-creative-area="club" class="quick-creative-area-btn px-2 py-1 rounded-lg text-[11px] font-bold bg-slate-100 text-slate-700 hover:bg-slate-200">🎨 동아리</button>
+            <button type="button" data-quick-creative-area="career" class="quick-creative-area-btn px-2 py-1 rounded-lg text-[11px] font-bold bg-slate-100 text-slate-700 hover:bg-slate-200">🧭 진로</button>
+          </div>
+          <span id="itemsBarLabel" class="font-extrabold text-slate-700">평가항목:</span>
           <div id="itemsChipList" class="flex flex-wrap items-center gap-1.5"></div>
           <input id="newItemInput" type="text" placeholder="새 평가항목명 입력" class="border border-slate-300 rounded-lg px-2.5 py-1 text-xs" />
           <button type="button" id="addItemBtn" class="px-2.5 py-1 rounded-lg bg-slate-800 text-white font-bold">+ 항목 추가</button>
