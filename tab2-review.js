@@ -23,6 +23,7 @@
   const tab2ExpandedCells = {};
   let tab2IssueJumpCursor = -1;
   let tab2JumpFlashTimer = null;
+  let lastScrolledDiffKeys = new Set();
 
   let ctxResolver = null;
   let lastKnownCtx = null;
@@ -369,6 +370,10 @@
         ta.focus();
         const len = ta.value.length;
         try { ta.setSelectionRange(len, len); } catch (_) {}
+        const editCell = ta.closest('td') || ta;
+        if (typeof editCell.scrollIntoView === 'function') {
+          editCell.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+        }
       }
     }, 0);
     return true;
@@ -634,6 +639,24 @@
     if (state.inlineEditId) {
       const activeTa = tbody.querySelector('.t2-inline-ta');
       if (activeTa) autoResizeT2Textarea(activeTa);
+    }
+
+    const pendingDiffs = state.pendingRepairDiffs || {};
+    const activeDiffIds = Object.keys(pendingDiffs).filter((id) => Boolean(pendingDiffs[id]));
+    const newlyOpenedDiffIds = activeDiffIds.filter((id) => !lastScrolledDiffKeys.has(id));
+    lastScrolledDiffKeys = new Set(activeDiffIds);
+
+    if (newlyOpenedDiffIds.length > 0) {
+      const targetDiffId = newlyOpenedDiffIds[newlyOpenedDiffIds.length - 1];
+      setTimeout(() => {
+        const applyBtn = tbody && Array.from(tbody.querySelectorAll('.btn-h-apply-diff')).find(
+          (el) => el.dataset.rowId === targetDiffId
+        );
+        const diffCard = (applyBtn && applyBtn.closest('.border-indigo-300')) || applyBtn;
+        if (diffCard && typeof diffCard.scrollIntoView === 'function') {
+          diffCard.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+        }
+      }, 20);
     }
 
     renderTab2GuardSummaryBar(rows);
