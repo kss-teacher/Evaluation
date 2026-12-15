@@ -5,7 +5,8 @@
  * - 탭 2 검수·출력 테이블(renderTab2) 및 상단 6중 검증 상태 요약 바(renderTab2GuardSummaryBar) 렌더링
  * - 엑셀형 열 너비 드래그 리사이즈 · AI 결과 열 숨김 토글 · 4줄 접기/펼치기 레이아웃 제어(initTab2LayoutControls)
  * - 행 숨김 없는 '다음 보완·위반으로 이동' 중앙 스크롤 점프(jumpToNextTab2Issue)
- * - 최종 출력본 더블클릭 인라인 편집(commitInlineEdit) 및 Tab/Enter/Esc 키보드 이동
+ * - 최종 출력본 더블클릭 · F2 단축키 인라인 편집(startInlineEdit / commitInlineEdit) 및 포커스 테두리 강조
+ * - 편집창 유동적 높이 자동 확장(autoResizeT2Textarea), 실시간 글자수·바이트 카운터, 내부 마우스 휠 스크롤 보호
  * - 탭 2 전용 버튼(AI 일괄 생성·중단·6중 재검증·자동 교정·결과 지우기·나이스 복사·엑셀 출력) 및 Phase H 교정 이벤트 관리
  */
 (function (global) {
@@ -337,8 +338,42 @@
   }
 
   // =========================================================================
-  // 3. 인라인 직접 편집 확정 & 6중 검증 상태 요약 · 빠른 점프
+  // 3. 인라인 직접 편집 (더블클릭 · F2 · 유동적 높이 자동 확장) & 검증 요약
   // =========================================================================
+  function autoResizeT2Textarea(ta) {
+    if (!ta) return;
+    const minH = 76;
+    const maxH = 260;
+    ta.style.height = 'auto';
+    const scrollH = ta.scrollHeight || minH;
+    const nextH = Math.max(minH, Math.min(maxH, scrollH + 4));
+    ta.style.height = `${nextH}px`;
+    ta.style.overflowY = scrollH > maxH ? 'auto' : 'hidden';
+  }
+
+  function startInlineEdit(ctxOrGetter, rowId) {
+    const ctx = resolveCtx(ctxOrGetter);
+    if (!ctx || !ctx.state || !rowId) return false;
+    if (checkLocked(ctx, '최종 출력본 수정')) return false;
+
+    ctx.state.inlineEditId = rowId;
+    renderTab2(ctx);
+
+    setTimeout(() => {
+      const tbody = $('tab2Tbody');
+      const ta = tbody && Array.from(tbody.querySelectorAll('[data-t2-edit-id]')).find(
+        (el) => el.dataset.t2EditId === rowId
+      );
+      if (ta) {
+        autoResizeT2Textarea(ta);
+        ta.focus();
+        const len = ta.value.length;
+        try { ta.setSelectionRange(len, len); } catch (_) {}
+      }
+    }, 0);
+    return true;
+  }
+
   function commitInlineEdit(ctxOrGetter, rowId, newVal, moveDir = null) {
     const ctx = resolveCtx(ctxOrGetter);
     if (!ctx || !ctx.state || !ctx.state.ws) return;
@@ -362,13 +397,16 @@
     if (moveDir) {
       setTimeout(() => {
         const tbody = $('tab2Tbody');
-        const nextEl = tbody && Array.from(tbody.querySelectorAll('[data-t2-final-id]')).find(
+        const curCell = tbody && Array.from(tbody.querySelectorAll('[data-t2-final-id]')).find(
           (el) => el.dataset.t2FinalId === rowId
         );
-        if (nextEl) {
-          if (moveDir === 'next') moveFocusInTab2(ctx, nextEl, 'nextCol');
-          else if (moveDir === 'prev') moveFocusInTab2(ctx, nextEl, 'prevCol');
-          else if (moveDir === 'down') moveFocusInTab2(ctx, nextEl, 'downRow');
+        if (curCell) {
+          let moved = false;
+          if (moveDir === 'next') moved = moveFocusInTab2(ctx, curCell, 'nextCol');
+          else if (moveDir === 'prev') moved = moveFocusInTab2(ctx, curCell, 'prevCol');
+          else if (moveDir === 'down') moved = moveFocusInTab2(ctx, curCell, 'downRow');
+          else if (moveDir === 'up') moved = moveFocusInTab2(ctx, curCell, 'upRow');
+          if (!moved) curCell.focus();
         }
       }, 0);
     }
@@ -535,17 +573,17 @@
 
       const isEditing = state.inlineEditId === r2._id;
       const finalCellHtml = isEditing
-        ? `<div class="space-y-1">
-            <textarea data-t2-edit-id="${escapeHtml(r2._id)}" rows="2" class="t2-inline-ta w-full border-2 border-indigo-500 rounded-xl p-2 text-xs leading-snug bg-white focus:outline-none">${escapeHtml(finalTxt || aiTxt)}</textarea>
-            <div class="flex items-center justify-between text-[10px] text-slate-500">
-              <span>Enter: 저장·아래칸 · Tab: 옆칸 · Esc/바깥 더블클릭: 저장·종료</span>
-              <button type="button" data-t2-save-id="${escapeHtml(r2._id)}" class="t2-inline-save px-2 py-0.5 rounded bg-indigo-600 text-white font-extrabold">저장</button>
+        ? `<div class="space-y-1.5">
+            <textarea data-t2-edit-id="${escapeHtml(r2._id)}" rows="4" class="t2-inline-ta w-full min-h-[76px] max-h-[260px] resize-y border-2 border-indigo-500 rounded-xl p-2.5 text-xs leading-relaxed bg-white focus:outline-none shadow-inner">${escapeHtml(finalTxt || aiTxt)}</textarea>
+            <div class="flex flex-wrap items-center justify-between gap-1.5 text-[10px] text-slate-500">
+              <span>Enter: 저장·아래칸 · F2: 바로 수정 · Shift+Enter: 줄바꿈 · Esc: 저장·종료</span>
+              <button type="button" data-t2-save-id="${escapeHtml(r2._id)}" class="t2-inline-save px-2.5 py-0.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold shadow-sm">저장</button>
             </div>
           </div>`
-        : `<div data-t2-final-id="${escapeHtml(r2._id)}" tabindex="0" title="더블클릭 또는 Enter로 수정" class="t2-final-cell min-h-[34px] p-1.5 rounded-lg hover:bg-indigo-50/50 cursor-text text-xs leading-snug text-slate-800 whitespace-pre-wrap">${
+        : `<div data-t2-final-id="${escapeHtml(r2._id)}" tabindex="0" title="더블클릭 또는 클릭 후 F2 키로 수정 · Enter/방향키로 칸 이동" class="t2-final-cell min-h-[34px] p-1.5 rounded-lg border border-transparent hover:bg-indigo-50/50 focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-300 focus:bg-indigo-50/35 cursor-text text-xs leading-snug text-slate-800 whitespace-pre-wrap transition">${
             dispTxt
               ? escapeHtml(dispTxt)
-              : '<span class="text-slate-400">아직 작성된 평가문이 없습니다. (더블클릭하여 직접 입력 가능)</span>'
+              : '<span class="text-slate-400">아직 작성된 평가문이 없습니다. (더블클릭 또는 F2 키로 직접 입력)</span>'
           }</div>`;
 
       const aiToFinalBtn = aiTxt
@@ -578,7 +616,7 @@
         <td class="px-2.5 py-1.5 border-r border-slate-200">
           ${finalCellHtml}
           <div class="mt-0.5 flex items-center justify-between text-[10px] text-slate-400 tabular-nums">
-            <span>${dispTxt.length}자 · ${bytes}B</span>
+            <span data-t2-live-count="${escapeHtml(r2._id)}" class="${isEditing ? 'font-extrabold text-indigo-600' : ''}">${dispTxt.length}자 · ${bytes}B</span>
             <span>${escapeHtml(r2['최종 수정일시'] || '')}</span>
           </div>
           ${diffHtml}
@@ -592,6 +630,11 @@
         </td>
       </tr>`;
     }).join('');
+
+    if (state.inlineEditId) {
+      const activeTa = tbody.querySelector('.t2-inline-ta');
+      if (activeTa) autoResizeT2Textarea(activeTa);
+    }
 
     renderTab2GuardSummaryBar(rows);
   }
@@ -611,9 +654,9 @@
     if (boundEvents) return;
     boundEvents = true;
 
-    const on = (id, ev, fn) => {
+    const on = (id, ev, fn, opts) => {
       const el = $(id);
-      if (el) el.addEventListener(ev, fn);
+      if (el) el.addEventListener(ev, fn, opts);
     };
 
     // 탭 2 상단 액션 버튼
@@ -730,38 +773,58 @@
     on('tab2Tbody', 'dblclick', (e) => {
       const cell = e.target.closest('.t2-final-cell');
       if (!cell) return;
-      const ctx = resolveCtx();
-      if (!ctx || !ctx.state) return;
-      if (checkLocked(ctx, '최종 출력본 수정')) return;
-
-      const targetId = cell.dataset.t2FinalId;
-      ctx.state.inlineEditId = targetId;
-      renderTab2(ctx);
-
-      setTimeout(() => {
-        const tbody = $('tab2Tbody');
-        const ta = tbody && Array.from(tbody.querySelectorAll('[data-t2-edit-id]')).find(
-          (el) => el.dataset.t2EditId === targetId
-        );
-        if (ta) {
-          ta.focus();
-          const len = ta.value.length;
-          ta.setSelectionRange(len, len);
-        }
-      }, 0);
+      startInlineEdit(resolveCtx(), cell.dataset.t2FinalId);
     });
 
-    // 탭 2 키보드 네비게이션 및 인라인 편집 단축키 (Enter / Tab / Esc)
+    // 탭 2 인라인 편집창 실시간 유동 높이 확장 + 실시간 글자수·바이트 갱신
+    on('tab2Tbody', 'input', (e) => {
+      const editTa = e.target.closest('.t2-inline-ta');
+      if (!editTa) return;
+      autoResizeT2Textarea(editTa);
+
+      const ctx = resolveCtx();
+      const rowId = editTa.dataset.t2EditId;
+      const tbody = $('tab2Tbody');
+      const countEl = rowId && tbody && Array.from(tbody.querySelectorAll('[data-t2-live-count]')).find(
+        (el) => el.dataset.t2LiveCount === rowId
+      );
+      if (countEl) {
+        const val = editTa.value || '';
+        countEl.textContent = `${val.length}자 · ${calcNeisBytes(ctx, val)}B`;
+        countEl.className = 'font-extrabold text-indigo-600';
+      }
+    });
+
+    // 탭 2 인라인 편집창 내부 마우스 휠 스크롤 보호 (바깥 테이블로 휠 뺏김 방지)
+    on('tab2Tbody', 'wheel', (e) => {
+      const editTa = e.target.closest('.t2-inline-ta');
+      if (!editTa) return;
+      const canScrollY = editTa.scrollHeight > editTa.clientHeight + 1;
+      if (!canScrollY) return;
+      const atTop = editTa.scrollTop <= 0 && e.deltaY < 0;
+      const atBottom = editTa.scrollTop + editTa.clientHeight >= editTa.scrollHeight - 1 && e.deltaY > 0;
+      if (!atTop && !atBottom) {
+        e.stopPropagation();
+      }
+    }, { passive: true });
+
+    // 탭 2 키보드 네비게이션 및 F2 · Enter · Tab · Esc 인라인 편집 단축키
     on('tab2Tbody', 'keydown', (e) => {
       const ctx = resolveCtx();
       const finalCell = e.target.closest('.t2-final-cell');
       if (finalCell) {
-        if (e.key === 'Tab') {
+        if (e.key === 'F2') {
+          e.preventDefault();
+          startInlineEdit(ctx, finalCell.dataset.t2FinalId);
+        } else if (e.key === 'Tab') {
           e.preventDefault();
           moveFocusInTab2(ctx, finalCell, e.shiftKey ? 'prevCol' : 'nextCol');
-        } else if (e.key === 'Enter') {
+        } else if (e.key === 'Enter' || (e.key === 'ArrowDown' && !e.altKey && !e.ctrlKey && !e.metaKey)) {
           e.preventDefault();
           moveFocusInTab2(ctx, finalCell, 'downRow');
+        } else if (e.key === 'ArrowUp' && !e.altKey && !e.ctrlKey && !e.metaKey) {
+          e.preventDefault();
+          moveFocusInTab2(ctx, finalCell, 'upRow');
         }
         return;
       }
@@ -769,7 +832,9 @@
       const editTa = e.target.closest('.t2-inline-ta');
       if (!editTa) return;
       const rowId = editTa.dataset.t2EditId;
-      if (e.key === 'Escape') {
+      if (e.key === 'F2') {
+        e.preventDefault();
+      } else if (e.key === 'Escape') {
         e.preventDefault();
         commitInlineEdit(ctx, rowId, editTa.value, null);
       } else if (e.key === 'Tab') {
@@ -878,6 +943,7 @@
     renderTab2,
     renderTab2GuardSummaryBar,
     jumpToNextTab2Issue,
+    startInlineEdit,
     commitInlineEdit
   };
 })(window);
