@@ -7,6 +7,7 @@
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
   <script src="./writing-rules.js"></script>
+  <script src="./workspace-common.js"></script>
   <script src="./api-io.js"></script>
   <script src="./gas-backend.js"></script>
   <script src="./ai-engine.js"></script>
@@ -127,13 +128,12 @@
   </header>
 
   <main class="max-w-[1600px] w-full mx-auto px-4 py-4 flex-1 space-y-4">
-    <!-- 모드 전환 + 탭 전환 + 빠른 설정 바 -->
+    <!-- 현재 시트 유형 배지 + 탭 전환 + 빠른 설정 바 -->
     <section class="bg-white border border-slate-200 rounded-2xl p-3.5 shadow-sm space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="flex flex-wrap items-center gap-1.5">
-          <button type="button" data-mode="subject" class="mode-btn px-3 py-1.5 rounded-xl text-xs font-extrabold bg-indigo-600 text-white">📘 교과 수행평가</button>
-          <button type="button" data-mode="creative" class="mode-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-700">🌱 창의적 체험활동</button>
-          <button type="button" data-mode="behavior" class="mode-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-700">💛 행동특성·종합의견</button>
+        <div class="flex flex-wrap items-center gap-2">
+          <span id="currentSheetModeBadge" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-800 text-xs font-extrabold">📘 교과 수행평가 · 국어</span>
+          <span class="hidden md:inline text-[11px] font-semibold text-slate-400">유형 전환·새 시트는 우측 상단 <strong class="text-slate-600">[⚙️ 평가 설정·새 시트]</strong>에서 선택</span>
         </div>
         <div class="flex flex-wrap items-center gap-1.5 text-xs">
           <button type="button" id="switchTab1Btn" class="px-3 py-1.5 rounded-xl font-extrabold bg-indigo-600 text-white">📋 탭 1 · 고속 입력 표</button>
@@ -145,12 +145,6 @@
 
       <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-xs">
         <div id="subjectConfigBar" class="flex flex-wrap items-center gap-2">
-          <div id="creativeAreaQuickBar" class="hidden inline-flex items-center gap-1 pr-2 mr-0.5 border-r border-slate-200">
-            <span class="font-extrabold text-emerald-800">창체 영역:</span>
-            <button type="button" data-quick-creative-area="autonomy" class="quick-creative-area-btn px-2 py-1 rounded-lg text-[11px] font-extrabold bg-emerald-600 text-white">🌱 자율·자치</button>
-            <button type="button" data-quick-creative-area="club" class="quick-creative-area-btn px-2 py-1 rounded-lg text-[11px] font-bold bg-slate-100 text-slate-700 hover:bg-slate-200">🎨 동아리</button>
-            <button type="button" data-quick-creative-area="career" class="quick-creative-area-btn px-2 py-1 rounded-lg text-[11px] font-bold bg-slate-100 text-slate-700 hover:bg-slate-200">🧭 진로</button>
-          </div>
           <span id="itemsBarLabel" class="font-extrabold text-slate-700">평가항목:</span>
           <div id="itemsChipList" class="flex flex-wrap items-center gap-1.5"></div>
           <input id="newItemInput" type="text" placeholder="새 평가항목명 입력" class="border border-slate-300 rounded-lg px-2.5 py-1 text-xs" />
@@ -207,7 +201,7 @@
         </div>
       </div>
 
-      <!-- 3단계: 상단 3색 성취도 분포 바 (교과 모드 전용) -->
+      <!-- 상단 3색 성취도 분포 바 (전 모드 공용) -->
       <div id="distributionBarWrap" class="w-full h-2.5 rounded-full bg-slate-100 overflow-hidden flex shadow-inner">
         <div id="distBarHigh" class="h-full bg-indigo-500 transition-all duration-300" style="width:0%"></div>
         <div id="distBarMid" class="h-full bg-emerald-500 transition-all duration-300" style="width:0%"></div>
