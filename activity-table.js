@@ -1,18 +1,13 @@
 /**
- * 초등 수행평가·창체·행발 올인원 AI 워크스페이스 - 수업 활동 선택·메모 서브 테이블 모듈 (activity-table.js)
+ * 초등 수행평가·창체·행발 올인원 AI 워크스페이스 - 활동 선택·메모 서브 테이블 모듈 (activity-table.js)
  *
  * [역할]
- * - 탭 1 '개별고정활동' 셀 클릭 시 열리는 3열 미니 서브 테이블 팝오버(#fixedActPopover) 전담
- *   · 열 구성: [선택 체크박스 | 수업 활동명 | 활동별 관찰 메모]
- * - 상단 3단 상태(Tri-state) '전체 선택 / 해제' 토글 및 선택 수 카운트 실시간 동기화
- * - 편의 동작:
- *   · 활동 메모 입력 시 해당 활동 체크박스 자동 선택(☑)
- *   · 팝오버 세션 내 임시 메모 보존(실수 해제 후 재선택 시 메모 복원), 최종 저장에는 선택된 활동 메모만 반영
- *   · 탭 1 셀 배지 미리보기([활동명 📝 ×]) 및 툴팁 렌더링
- * - 키보드 그리드 이동 (기존 탭 1 입력 표와 동일):
- *   · Enter: 다음(아래) 행 메모칸으로 이동 (마지막 행에서는 [닫기] 버튼으로 이동)
- *   · Alt + ↑/↓/←/→: 인접 행·열(체크박스 ↔ 메모) 자유 이동
- *   · Esc: 팝오버 닫기 및 원래 탭 1 셀로 포커스 복귀
+ * - 전 모드(교과 · 창의적 체험활동 · 행동특성·종합의견) 공용 '개별고정활동' 셀 서브 테이블 팝오버(#fixedActPopover) 전담
+ *   · 열 구성: [선택 체크박스 | 활동명 | 활동별 관찰 메모]
+ * - 팝오버 하단 '자동배정 [1~Max]개' 드롭다운 제어:
+ *   · 활동 풀 최대 개수(Max) 이하 범위(1 ~ Max개)에서 학생별 자동 분산 배정 개수 선택
+ *   · 선택 즉시 수동 체크를 초기화하고 '자동배정개수'를 저장하여 탭 1 셀에 실시간 반영
+ * - 상단 3단 상태(Tri-state) '전체 선택 / 해제' 토글, 메모 입력 시 자동 체크(☑), Enter·Alt+방향키 그리드 이동
  */
 (function (global) {
   'use strict';
@@ -28,56 +23,42 @@
   let boundGlobalEvents = false;
 
   // =========================================================================
-  // 1. 공용 헬퍼 및 컨텍스트 유틸리티
+  // 1. WorkspaceCommon 위임 및 안전 폴백 헬퍼
   // =========================================================================
+  function getWC() {
+    return global.WorkspaceCommon || null;
+  }
+
   function $(id) {
     return document.getElementById(id);
   }
 
   function resolveCtx(ctxOrGetter) {
-    if (typeof ctxOrGetter === 'function') {
-      const resolved = ctxOrGetter();
-      if (resolved) lastKnownCtx = resolved;
-      return resolved;
-    }
-    if (ctxOrGetter) {
-      lastKnownCtx = ctxOrGetter;
-      return ctxOrGetter;
-    }
-    if (typeof ctxResolver === 'function') {
-      const resolved = ctxResolver();
-      if (resolved) lastKnownCtx = resolved;
-      return resolved;
-    }
-    return lastKnownCtx;
+    const wc = getWC();
+    const resolved = (wc && typeof wc.resolveCtx === 'function')
+      ? wc.resolveCtx(ctxOrGetter, ctxResolver)
+      : (typeof ctxOrGetter === 'function' ? ctxOrGetter() : (ctxOrGetter || (typeof ctxResolver === 'function' ? ctxResolver() : null)));
+    if (resolved) lastKnownCtx = resolved;
+    return resolved || lastKnownCtx;
   }
 
   function escapeHtml(s) {
-    if (global.ApiIO && typeof global.ApiIO.escapeHtml === 'function') {
-      return global.ApiIO.escapeHtml(s);
-    }
+    const wc = getWC();
+    if (wc && typeof wc.escapeHtml === 'function') return wc.escapeHtml(s);
     return String(s == null ? '' : s)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
 
   function notify(ctx, msg, type = 'info') {
-    if (ctx && typeof ctx.showToast === 'function') {
-      ctx.showToast(msg, type);
-      return;
-    }
-    if (global.ApiIO && typeof global.ApiIO.showToast === 'function') {
-      global.ApiIO.showToast(msg, type);
-    }
+    const wc = getWC();
+    if (wc && typeof wc.notify === 'function') return wc.notify(ctx, msg, type);
+    if (ctx && typeof ctx.showToast === 'function') ctx.showToast(msg, type);
   }
 
   function checkLocked(ctx, actionName) {
-    if (ctx && typeof ctx.guardLocked === 'function') {
-      return ctx.guardLocked(actionName);
-    }
+    const wc = getWC();
+    if (wc && typeof wc.checkLocked === 'function') return wc.checkLocked(ctx, actionName);
     if (ctx && ctx.state && ctx.state.ws && ctx.state.ws.locked) {
       notify(ctx, `🔒 평가가 잠금 상태입니다. (${actionName} 불가)`, 'warn');
       return true;
@@ -86,28 +67,60 @@
   }
 
   function scheduleSync(ctx, immediate = false) {
-    if (ctx && typeof ctx.markDirtyAndScheduleSync === 'function') {
-      ctx.markDirtyAndScheduleSync(immediate);
-      return;
+    const wc = getWC();
+    if (wc && typeof wc.scheduleSync === 'function') return wc.scheduleSync(ctx, immediate);
+    if (ctx && typeof ctx.markDirtyAndScheduleSync === 'function') ctx.markDirtyAndScheduleSync(immediate);
+  }
+
+  function getModeCopyLabels(ctx) {
+    const wc = getWC();
+    const rawMode = ctx && ctx.state && ctx.state.ws && ctx.state.ws.meta && ctx.state.ws.meta.mode;
+    const normMode = (wc && typeof wc.normalizeWorkspaceMode === 'function')
+      ? wc.normalizeWorkspaceMode(rawMode)
+      : (rawMode === 'behavior' ? 'behavior' : (String(rawMode || '').startsWith('creative') ? 'creative' : 'subject'));
+
+    if (normMode === 'creative') {
+      return {
+        baseTitle: '체험·활동 선택 · 메모',
+        colHeader: '체험·활동명',
+        emptyMsg: '등록된 공통 체험 활동 풀이 없습니다. 평가 설정에서 활동 풀을 등록해 주세요.',
+        emptyBtn: '⚙️ 공통 체험 활동 풀 등록하러 가기'
+      };
     }
-    if (global.SheetsSync && ctx && typeof ctx.getSyncContext === 'function') {
-      global.SheetsSync.scheduleAutoSave(ctx.getSyncContext(), { immediate });
-    } else if (ctx && typeof ctx.saveLocal === 'function') {
-      ctx.saveLocal();
+    if (normMode === 'behavior') {
+      return {
+        baseTitle: '활동·사례 선택 · 메모',
+        colHeader: '활동·사례명',
+        emptyMsg: '등록된 활동 풀이 없습니다. 평가 설정에서 활동 풀을 등록해 주세요.',
+        emptyBtn: '⚙️ 활동 풀 등록하러 가기'
+      };
     }
+    return {
+      baseTitle: '수업 활동 선택 · 메모',
+      colHeader: '수업 활동',
+      emptyMsg: '등록된 수업 활동 풀이 없습니다. 먼저 평가 설정에서 수업 활동을 등록해 주세요.',
+      emptyBtn: '⚙️ 수업 활동 풀 등록하러 가기'
+    };
+  }
+
+  function clampAutoAssignCount(rawCount, maxPoolSize) {
+    const maxVal = Math.max(1, Number(maxPoolSize) || 1);
+    const parsed = Number(rawCount);
+    if (!Number.isFinite(parsed) || parsed < 1) return 1;
+    return Math.min(maxVal, Math.floor(parsed));
   }
 
   // =========================================================================
-  // 2. 수업 활동 및 활동별 관찰 메모 직렬화 / 역직렬화 유틸리티
+  // 2. 활동 및 활동별 관찰 메모 직렬화 / 역직렬화 유틸리티
   // =========================================================================
   function parseFixedActivities(rawVal) {
     const raw = String(rawVal == null ? '' : rawVal).trim();
-    if (!raw || raw === '(자동 배정)') return [];
+    if (!raw || /^\(자동 배정/.test(raw)) return [];
     return Array.from(new Set(
       raw
         .split(',')
         .map((s) => s.trim())
-        .filter((s) => s && s !== '(자동 배정)')
+        .filter((s) => s && !/^\(자동 배정/.test(s))
     ));
   }
 
@@ -115,7 +128,7 @@
     return Array.from(new Set(
       (Array.isArray(list) ? list : [])
         .map((s) => String(s == null ? '' : s).trim())
-        .filter((s) => s && s !== '(자동 배정)')
+        .filter((s) => s && !/^\(자동 배정/.test(s))
     )).join(', ');
   }
 
@@ -144,7 +157,6 @@
 
   /**
    * 현재 선택된 활동 목록(selectedActivities)에 해당하는 메모만 직렬화
-   * - 구분자 충돌 방지를 위해 사용자 입력 내 파이프(|)는 전각 기호(｜)로 안전 치환
    */
   function formatActivityMemos(selectedActivities, memoMap) {
     const selected = Array.isArray(selectedActivities) ? selectedActivities : [];
@@ -166,18 +178,24 @@
   }
 
   /**
-   * 탭 1 셀 내부에 표시할 다중 활동 칩 HTML 생성
-   * - row 객체 또는 (rawActVal, rawMemoVal) 모두 허용
+   * 탭 1 셀 내부에 표시할 배지 HTML 생성
+   * - 수동 선택 시: 선택된 활동 칩 목록 ([활동명 📝 ×])
+   * - 자동 배정 시: (자동배정 1개) / (자동배정 N개) 표시
    */
-  function buildTriggerInnerHtml(rowOrActVal, rawMemoVal) {
+  function buildTriggerInnerHtml(rowOrActVal, rawMemoVal, poolMaxSize = null) {
     const isRowObj = rowOrActVal && typeof rowOrActVal === 'object';
     const actStr = isRowObj ? rowOrActVal['개별고정활동'] : rowOrActVal;
     const memoStr = isRowObj ? rowOrActVal['개별고정활동_메모'] : rawMemoVal;
 
     const selected = parseFixedActivities(actStr);
     if (!selected.length) {
-      return `<div class="flex items-center justify-between gap-1 text-slate-500 font-semibold">
-        <span class="truncate">(자동 배정)</span>
+      const rawAutoCnt = isRowObj ? Number(rowOrActVal['자동배정개수']) : 1;
+      const baseCnt = Number.isFinite(rawAutoCnt) && rawAutoCnt >= 1 ? Math.floor(rawAutoCnt) : 1;
+      const autoCnt = poolMaxSize ? Math.min(Math.max(1, Number(poolMaxSize)), baseCnt) : baseCnt;
+      const autoLabel = `(자동배정 ${autoCnt}개)`;
+      const textCls = autoCnt > 1 ? 'text-indigo-700 font-extrabold' : 'text-slate-500 font-semibold';
+      return `<div class="flex items-center justify-between gap-1 ${textCls}">
+        <span class="truncate">${autoLabel}</span>
         <span class="text-[10px] text-slate-400 shrink-0">▾</span>
       </div>`;
     }
@@ -218,7 +236,6 @@
     row['개별고정활동'] = formatFixedActivities(nextList);
     row['개별고정활동_메모'] = formatActivityMemos(nextList, memoMap);
 
-    // 현재 열린 팝오버가 같은 학생 행이면 체크박스·임시 메모도 즉시 동기화
     if (popoverState.rowId === row._id && $('fixedActPopover') && !$('fixedActPopover').classList.contains('hidden')) {
       delete popoverState.draftMemos[targetAct];
       const tbody = $('fixedActSubTableBody');
@@ -231,9 +248,9 @@
           if (act === targetAct && memoInp) memoInp.value = '';
         });
       }
-      syncTriggerAndHeader(row);
+      syncTriggerAndHeader(row, ctx);
     } else {
-      syncTab1RowTriggerOnly(row);
+      syncTab1RowTriggerOnly(row, ctx);
     }
 
     scheduleSync(ctx, false);
@@ -277,27 +294,19 @@
     const curCol = currentEl.dataset.subCol || (currentEl.type === 'checkbox' ? 'chk' : 'memo');
 
     if (dir === 'leftCol') {
-      const chk = curTr.querySelector('[data-sub-col="chk"]');
-      return focusSubTableControl(chk);
+      return focusSubTableControl(curTr.querySelector('[data-sub-col="chk"]'));
     }
-
     if (dir === 'rightCol') {
-      const memo = curTr.querySelector('[data-sub-col="memo"]');
-      return focusSubTableControl(memo);
+      return focusSubTableControl(curTr.querySelector('[data-sub-col="memo"]'));
     }
-
     if (dir === 'upRow') {
       if (rIdx - 1 < 0) return false;
-      const target = rows[rIdx - 1].querySelector(`[data-sub-col="${curCol}"]`);
-      return focusSubTableControl(target);
+      return focusSubTableControl(rows[rIdx - 1].querySelector(`[data-sub-col="${curCol}"]`));
     }
-
     if (dir === 'downRow') {
       if (rIdx + 1 < rows.length) {
-        const target = rows[rIdx + 1].querySelector(`[data-sub-col="${curCol}"]`);
-        return focusSubTableControl(target);
+        return focusSubTableControl(rows[rIdx + 1].querySelector(`[data-sub-col="${curCol}"]`));
       }
-      // 마지막 행에서 Enter 입력 시 [닫기] 버튼으로 자연스럽게 포커스 이동
       const closeBtn = $('fixedActPopCloseBtn');
       if (closeBtn) {
         closeBtn.focus();
@@ -305,7 +314,6 @@
       }
       return false;
     }
-
     if (dir === 'nextCell') {
       if (curCol === 'chk') {
         return focusSubTableControl(curTr.querySelector('[data-sub-col="memo"]'));
@@ -320,7 +328,6 @@
       }
       return false;
     }
-
     if (dir === 'prevCell') {
       if (curCol === 'memo') {
         return focusSubTableControl(curTr.querySelector('[data-sub-col="chk"]'));
@@ -330,40 +337,80 @@
       }
       return false;
     }
-
     return false;
   }
 
   // =========================================================================
-  // 4. 서브 테이블 팝오버 DOM 생성 · 동기화 · 위치 계산
+  // 4. 서브 테이블 팝오버 DOM 생성 · '자동배정 1~Max개' 드롭다운 동기화
   // =========================================================================
-  function syncTab1RowTriggerOnly(row) {
+  function getPoolMaxCount(ctx) {
+    const pool = (ctx && ctx.state && ctx.state.ws && ctx.state.ws.meta && Array.isArray(ctx.state.ws.meta.activities))
+      ? Array.from(new Set(ctx.state.ws.meta.activities.map((a) => String(a || '').trim()).filter(Boolean)))
+      : [];
+    return pool.length;
+  }
+
+  function syncTab1RowTriggerOnly(row, ctx) {
     if (!row) return;
     const tbody = $('tab1Tbody');
     if (!tbody) return;
     const tr = Array.from(tbody.querySelectorAll('tr[data-row-id]')).find((el) => el.dataset.rowId === row._id);
     const trigger = tr && tr.querySelector('.t1-fixed-act-trigger');
     if (trigger) {
-      trigger.innerHTML = buildTriggerInnerHtml(row);
+      const maxPool = getPoolMaxCount(ctx);
+      trigger.innerHTML = buildTriggerInnerHtml(row, null, maxPool || null);
     }
   }
 
-  function syncTriggerAndHeader(row) {
+  function renderAutoCountDropdown(row, maxPoolSize, selectedCount) {
+    const sel = $('fixedActAutoCountSelect');
+    if (!sel) return;
+
+    const maxCount = Math.max(1, Number(maxPoolSize) || 1);
+    const clampedAuto = clampAutoAssignCount(row && row['자동배정개수'], maxCount);
+    if (row) row['자동배정개수'] = clampedAuto;
+
+    const opts = [];
+    if (selectedCount > 0) {
+      opts.push(`<option value="manual" selected>📌 직접 선택 (${selectedCount}개)</option>`);
+    }
+
+    for (let n = 1; n <= maxCount; n++) {
+      const isSelected = selectedCount === 0 && clampedAuto === n;
+      opts.push(`<option value="${n}" ${isSelected ? 'selected' : ''}>🎲 자동배정 ${n}개</option>`);
+    }
+
+    sel.innerHTML = opts.join('');
+    sel.disabled = maxPoolSize <= 0;
+    sel.className = selectedCount > 0
+      ? 'border border-indigo-300 rounded-lg px-2.5 py-1.5 bg-indigo-50/70 hover:bg-indigo-50 text-indigo-800 text-[11px] font-extrabold cursor-pointer focus:outline-none'
+      : 'border border-slate-300 rounded-lg px-2.5 py-1.5 bg-slate-50 hover:bg-slate-100 text-slate-800 text-[11px] font-extrabold cursor-pointer focus:outline-none';
+  }
+
+  function syncTriggerAndHeader(row, ctxOrGetter) {
     if (!row) return;
-    syncTab1RowTriggerOnly(row);
+    const ctx = resolveCtx(ctxOrGetter);
+    const labels = getModeCopyLabels(ctx);
+    const maxPoolSize = getPoolMaxCount(ctx);
+
+    syncTab1RowTriggerOnly(row, ctx);
 
     const selected = parseFixedActivities(row['개별고정활동']);
+    const autoCnt = clampAutoAssignCount(row['자동배정개수'], Math.max(1, maxPoolSize));
     const titleEl = $('fixedActPopTitle');
     const warnEl = $('fixedActPopWarnBadge');
 
     if (titleEl) {
       titleEl.textContent = selected.length > 0
-        ? `수업 활동 선택 · 메모 (${selected.length}개)`
-        : '수업 활동 선택 · 메모';
+        ? `${labels.baseTitle} (${selected.length}개)`
+        : labels.baseTitle;
     }
     if (warnEl) {
-      warnEl.classList.toggle('hidden', selected.length < 3);
+      const showWarn = selected.length >= 3 || (selected.length === 0 && autoCnt >= 3);
+      warnEl.classList.toggle('hidden', !showWarn);
     }
+
+    renderAutoCountDropdown(row, maxPoolSize, selected.length);
 
     // 행 강조 스타일 및 전체 선택/해제 3단 상태 동기화
     const tbody = $('fixedActSubTableBody');
@@ -419,7 +466,7 @@
     pop.className = 'hidden fixed z-50 w-[min(94vw,460px)] bg-white rounded-2xl shadow-2xl border border-indigo-200 p-3 text-xs space-y-2';
     pop.innerHTML = `
       <div class="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-100">
-        <span id="fixedActPopTitle" class="font-extrabold text-slate-800">수업 활동 선택 · 메모</span>
+        <span id="fixedActPopTitle" class="font-extrabold text-slate-800">활동 선택 · 메모</span>
         <span id="fixedActPopWarnBadge" class="hidden px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-extrabold">120자 기준 1~2개 권장</span>
       </div>
 
@@ -436,7 +483,7 @@
           <thead class="bg-slate-100 text-slate-700 font-extrabold sticky top-0 z-10 shadow-[inset_0_-1px_0_#cbd5e1]">
             <tr>
               <th class="px-2 py-1.5 w-10 text-center">선택</th>
-              <th class="px-2 py-1.5 w-[36%] text-left border-l border-slate-200">수업 활동</th>
+              <th id="fixedActSubColHeader" class="px-2 py-1.5 w-[36%] text-left border-l border-slate-200">활동명</th>
               <th class="px-2 py-1.5 text-left border-l border-slate-200">활동별 관찰 메모 <span class="text-[10px] font-normal text-slate-400">(Enter: 아래)</span></th>
             </tr>
           </thead>
@@ -445,12 +492,14 @@
       </div>
 
       <div id="fixedActEmptyPoolBox" class="hidden p-3 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600 space-y-2">
-        <div>등록된 수업 활동 풀이 없습니다. 먼저 평가 설정에서 수업 활동을 등록해 주세요.</div>
-        <button type="button" id="fixedActOpenSetupBtn" class="w-full py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-extrabold">⚙️ 수업 활동 풀 등록하러 가기</button>
+        <div id="fixedActEmptyPoolMsg">등록된 활동 풀이 없습니다. 먼저 평가 설정에서 활동 풀을 등록해 주세요.</div>
+        <button type="button" id="fixedActOpenSetupBtn" class="w-full py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-extrabold">⚙️ 활동 풀 등록하러 가기</button>
       </div>
 
       <div class="flex items-center justify-between gap-1.5 pt-1.5 border-t border-slate-100">
-        <button type="button" id="fixedActPopResetBtn" class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold">🔄 자동 배정으로 초기화</button>
+        <select id="fixedActAutoCountSelect" title="활동 풀 최대 개수 이하로 자동 분산 배정할 개수를 선택합니다" class="border border-slate-300 rounded-lg px-2.5 py-1.5 bg-slate-50 hover:bg-slate-100 text-slate-800 text-[11px] font-extrabold cursor-pointer focus:outline-none">
+          <option value="1">🎲 자동배정 1개</option>
+        </select>
         <button type="button" id="fixedActPopCloseBtn" class="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold">닫기</button>
       </div>
     `;
@@ -467,7 +516,7 @@
         if (!row) return;
 
         if (checkLocked(ctx, '개별고정활동 일괄 선택')) {
-          syncTriggerAndHeader(row);
+          syncTriggerAndHeader(row, ctx);
           return;
         }
 
@@ -480,7 +529,7 @@
           ? itemChks.map((c) => c.dataset.actName || '').filter(Boolean)
           : [];
         persistRowActivitiesAndMemos(row, nextNames);
-        syncTriggerAndHeader(row);
+        syncTriggerAndHeader(row, ctx);
         scheduleSync(ctx, false);
       });
     }
@@ -506,7 +555,7 @@
           .filter(Boolean);
 
         persistRowActivitiesAndMemos(row, orderedChecked);
-        syncTriggerAndHeader(row);
+        syncTriggerAndHeader(row, ctx);
         scheduleSync(ctx, false);
       });
 
@@ -525,7 +574,6 @@
         const val = memoInp.value;
         popoverState.draftMemos[actName] = val;
 
-        // 메모를 입력하면 왼쪽 활동 체크박스가 자동으로 선택됨
         const tr = memoInp.closest('tr[data-act-row-idx]');
         const chk = tr && tr.querySelector('.fixed-act-sub-chk');
         if (val.trim().length > 0 && chk && !chk.checked) {
@@ -538,7 +586,7 @@
           .filter(Boolean);
 
         persistRowActivitiesAndMemos(row, orderedChecked);
-        syncTriggerAndHeader(row);
+        syncTriggerAndHeader(row, ctx);
         scheduleSync(ctx, false);
       });
 
@@ -585,19 +633,32 @@
       }
     });
 
-    // 7) 자동 배정으로 초기화 버튼
-    const resetBtn = $('fixedActPopResetBtn');
-    if (resetBtn) {
-      resetBtn.addEventListener('click', () => {
+    // 7) 하단 4번째 컨트롤: 자동배정 [1~Max]개 드롭다운 변경
+    const autoCountSel = $('fixedActAutoCountSelect');
+    if (autoCountSel) {
+      autoCountSel.addEventListener('change', (e) => {
         if (!popoverState.rowId) return;
         const ctx = resolveCtx(ctxOrGetter);
         if (!ctx || !ctx.state || !ctx.state.ws) return;
-        if (checkLocked(ctx, '개별고정활동 초기화')) return;
+        if (checkLocked(ctx, '자동배정 개수 변경')) {
+          const row = (ctx.state.ws.tab1Rows || []).find((x) => x._id === popoverState.rowId);
+          if (row) syncTriggerAndHeader(row, ctx);
+          return;
+        }
+
+        const val = String(e.target.value || '');
+        if (val === 'manual') return;
+
         const row = (ctx.state.ws.tab1Rows || []).find((x) => x._id === popoverState.rowId);
         if (!row) return;
 
+        const maxPool = Math.max(1, getPoolMaxCount(ctx));
+        const nextCount = clampAutoAssignCount(val, maxPool);
+
+        // 수동 선택 및 수동 활동 메모를 초기화하고 자동배정 개수(1~Max)로 전환
         row['개별고정활동'] = '';
         row['개별고정활동_메모'] = '';
+        row['자동배정개수'] = nextCount;
         popoverState.draftMemos = {};
 
         const tbody = $('fixedActSubTableBody');
@@ -605,8 +666,10 @@
           tbody.querySelectorAll('.fixed-act-sub-chk').forEach((c) => { c.checked = false; });
           tbody.querySelectorAll('.fixed-act-sub-memo').forEach((inp) => { inp.value = ''; });
         }
-        syncTriggerAndHeader(row);
+
+        syncTriggerAndHeader(row, ctx);
         scheduleSync(ctx, false);
+        notify(ctx, `🎲 이 학생의 활동 자동배정 개수를 ${nextCount}개로 설정했습니다.`, 'info');
       });
     }
 
@@ -652,7 +715,6 @@
     if (!ctx || !ctx.state || !ctx.state.ws || !rowId || !triggerEl) return;
     if (checkLocked(ctx, '개별고정활동 선택')) return;
 
-    // 같은 셀을 다시 클릭하면 토글 닫기
     if (popoverState.rowId === rowId && $('fixedActPopover') && !$('fixedActPopover').classList.contains('hidden')) {
       closePopover();
       return;
@@ -662,12 +724,17 @@
     if (!row) return;
 
     const pop = ensurePopover(ctx);
+    const labels = getModeCopyLabels(ctx);
     const scrollWrap = $('fixedActSubTableScroll');
     const tbody = $('fixedActSubTableBody');
     const emptyBox = $('fixedActEmptyPoolBox');
 
+    if ($('fixedActSubColHeader')) $('fixedActSubColHeader').textContent = labels.colHeader;
+    if ($('fixedActEmptyPoolMsg')) $('fixedActEmptyPoolMsg').textContent = labels.emptyMsg;
+    if ($('fixedActOpenSetupBtn')) $('fixedActOpenSetupBtn').textContent = labels.emptyBtn;
+
     const actPool = Array.isArray(ctx.state.ws.meta && ctx.state.ws.meta.activities)
-      ? ctx.state.ws.meta.activities.filter(Boolean)
+      ? Array.from(new Set(ctx.state.ws.meta.activities.map((a) => String(a || '').trim()).filter(Boolean)))
       : [];
     const selected = parseFixedActivities(row['개별고정활동']);
     const savedMemos = parseActivityMemos(row['개별고정활동_메모']);
@@ -704,7 +771,7 @@
     }
 
     pop.classList.remove('hidden');
-    syncTriggerAndHeader(row);
+    syncTriggerAndHeader(row, ctx);
     positionPopover(pop, triggerEl);
   }
 
@@ -722,6 +789,7 @@
   }
 
   function bindEvents(ctxOrGetter) {
+    const wc = getWC();
     if (typeof ctxOrGetter === 'function') {
       ctxResolver = ctxOrGetter;
     } else if (ctxOrGetter) {
