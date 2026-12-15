@@ -3,6 +3,7 @@
  *
  * [역할]
  * - 평가 설정·새 시트 마법사 모달(#evalSetupModal) 전담 (frame.js에서 독립 분리)
+ * - 최상단 '0. 평가 유형 선택 (교과 · 창체 · 행특)' 3단 카드 및 시트 보호 전환 가드
  * - 상단 2탭 전환: [📝 현재 시트 수정] ↔ [✨ 새 평가 만들기] (1번 학급 정보 유지, 2~4번 즉시 정돈)
  * - 2~4번 일괄 비우기 · 섹션별 개별 비우기 · 과목 변경 1클릭 비우기 배너 · [↩ 되돌리기] 안전망
  * - 2022 개정 교육과정 공백 포함 공식 영역명('수와 연산', '도형과 측정' 등) 정확한 칩 토글 지원
@@ -11,15 +12,6 @@
  */
 (function (global) {
   'use strict';
-
-  const FALLBACK_CREATIVE_DEFAULTS = {
-    clubName: '',
-    clubActivityDesc: '',
-    autonomyLevels: ['적극 참여', '성실 참여', '참여'],
-    careerLevels: ['적극 탐색', '성실 탐색', '탐색'],
-    behaviorChips: ['협동심', '배려', '책임감', '성실성'],
-    growthTypes: ['없음', '태도 변화', '관계 개선', '자기주도 성장']
-  };
 
   const FALLBACK_CREATIVE_AREAS = Object.freeze({
     autonomy: {
@@ -114,19 +106,29 @@
   let ctxResolver = null;
 
   // =========================================================================
-  // 1. 공용 헬퍼 & 모드/영역 프리셋 조회
+  // 1. 공용 헬퍼 & WorkspaceCommon 위임 · 모드/영역 프리셋 조회
   // =========================================================================
+  function getWC() {
+    return global.WorkspaceCommon || null;
+  }
+
   function $(id) {
     return document.getElementById(id);
   }
 
   function resolveCtx(ctxOrGetter) {
+    const wc = getWC();
+    if (wc && typeof wc.resolveCtx === 'function') {
+      return wc.resolveCtx(ctxOrGetter, ctxResolver);
+    }
     if (typeof ctxOrGetter === 'function') return ctxOrGetter();
     if (ctxOrGetter) return ctxOrGetter;
     return typeof ctxResolver === 'function' ? ctxResolver() : null;
   }
 
   function escapeHtml(s) {
+    const wc = getWC();
+    if (wc && typeof wc.escapeHtml === 'function') return wc.escapeHtml(s);
     return String(s == null ? '' : s)
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
@@ -139,13 +141,9 @@
     return global.WritingRules || {};
   }
 
-  function getCreativeDefaults(ctx) {
-    if (ctx && ctx.CREATIVE_DEFAULTS) return ctx.CREATIVE_DEFAULTS;
-    const wr = getWR();
-    return wr.CREATIVE_DEFAULTS || FALLBACK_CREATIVE_DEFAULTS;
-  }
-
   function normalizeWorkspaceMode(rawMode) {
+    const wc = getWC();
+    if (wc && typeof wc.normalizeWorkspaceMode === 'function') return wc.normalizeWorkspaceMode(rawMode);
     const m = String(rawMode || 'subject').trim();
     if (m === 'creative' || m === 'creative_auto_club' || m === 'creative_career') return 'creative';
     if (m === 'behavior') return 'behavior';
@@ -153,6 +151,8 @@
   }
 
   function inferCreativeAreaFromMeta(meta) {
+    const wc = getWC();
+    if (wc && typeof wc.inferCreativeArea === 'function') return wc.inferCreativeArea(meta);
     const m = meta || {};
     if (m.creativeArea === 'autonomy' || m.creativeArea === 'club' || m.creativeArea === 'career') {
       return m.creativeArea;
@@ -162,6 +162,10 @@
   }
 
   function getCreativeAreaSpec(areaKey) {
+    const wc = getWC();
+    if (wc && typeof wc.getCreativeAreaSpec === 'function') {
+      return wc.getCreativeAreaSpec(areaKey);
+    }
     const wr = getWR();
     if (typeof wr.getCreativeAreaSpec === 'function') {
       return wr.getCreativeAreaSpec(areaKey);
@@ -178,6 +182,10 @@
   }
 
   function getBehaviorPresets() {
+    const wc = getWC();
+    if (wc && typeof wc.getBehaviorPresets === 'function') {
+      return wc.getBehaviorPresets();
+    }
     const wr = getWR();
     if (typeof wr.getBehaviorDomainPresets === 'function') {
       return wr.getBehaviorDomainPresets();
@@ -186,6 +194,10 @@
   }
 
   function getModeLabelInfo(mode, creativeArea = 'autonomy') {
+    const wc = getWC();
+    if (wc && typeof wc.getModeLabelInfo === 'function') {
+      return wc.getModeLabelInfo(mode, creativeArea);
+    }
     const norm = normalizeWorkspaceMode(mode);
     if (norm === 'creative') {
       const spec = getCreativeAreaSpec(creativeArea);
@@ -260,8 +272,10 @@
   }
 
   function createEmptyStudentRow(ctx, no, name, seq = 0) {
-    const m = (ctx && ctx.state && ctx.state.ws && ctx.state.ws.meta) || {};
-    const cd = getCreativeDefaults(ctx);
+    const wc = getWC();
+    if (wc && typeof wc.createEmptyStudentRow === 'function') {
+      return wc.createEmptyStudentRow(no, name, seq);
+    }
     return {
       _id: `stu_${Date.now()}_${seq}_${Math.random().toString(36).slice(2, 7)}`,
       _checked: true,
@@ -269,9 +283,7 @@
       '이름': name,
       '개별고정활동': '',
       '개별고정활동_메모': '',
-      '자율·자치 참여도': cd.autonomyLevels[0] || '적극 참여',
-      '동아리명': m.clubName || '',
-      '성장·변화 유형': cd.growthTypes[0] || '없음',
+      '자동배정개수': 1,
       '종합관찰메모': ''
     };
   }
@@ -390,6 +402,7 @@
       ? ($('setupSubjectSelect') ? $('setupSubjectSelect').value : snap.subject)
       : (snap.subject || ($('setupSubjectSelect') ? $('setupSubjectSelect').value : ''));
 
+    renderSetupTypeButtons();
     renderModeSectionsVisibility();
     if (setupState.mode === 'subject') {
       renderSetupSubjectsAndDomains(subjToUse);
@@ -493,8 +506,50 @@
           <span id="setupTabGuideText">📝 현재 열려 있는 시트의 평가 설정을 수정합니다. 기존 학생 입력과 평가항목 변경 이관이 유지됩니다.</span>
         </div>
 
+        <!-- 0. 평가 유형 선택 (교과 · 창체 · 행특 3단 카드) -->
+        <section id="setupTypeSelectorSection" class="space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3 class="text-sm font-extrabold text-slate-800">0. 평가 유형 선택 <span class="ml-1 text-[11px] font-semibold text-slate-400">(선택 후 모든 유형이 동일한 교과형 입력 표로 작동)</span></h3>
+            <span id="setupTypeGuardHint" class="text-[11px] font-bold text-slate-500"></span>
+          </div>
+          <div id="setupTypeSelectorBar" class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <button type="button" data-setup-eval-mode="subject" class="setup-eval-type-card p-3 rounded-2xl border-2 border-indigo-600 bg-indigo-50/70 text-left transition flex items-start justify-between gap-2 shadow-sm">
+              <div class="space-y-0.5">
+                <div class="font-extrabold text-slate-900 text-xs flex items-center gap-1.5">
+                  <span>📘</span>
+                  <span>교과 수행평가</span>
+                </div>
+                <div class="text-[11px] text-slate-600">과목 · 2022 개정 영역 · 성취기준 · 수준+메모</div>
+              </div>
+              <span class="setup-type-check px-1.5 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-extrabold shrink-0">선택됨</span>
+            </button>
+
+            <button type="button" data-setup-eval-mode="creative" class="setup-eval-type-card p-3 rounded-2xl border border-slate-200 bg-white hover:border-emerald-300 hover:bg-emerald-50/30 text-left transition flex items-start justify-between gap-2">
+              <div class="space-y-0.5">
+                <div class="font-extrabold text-slate-900 text-xs flex items-center gap-1.5">
+                  <span>🌱</span>
+                  <span>창의적 체험활동</span>
+                </div>
+                <div class="text-[11px] text-slate-600">자율·자치 · 동아리 · 진로 3영역 독립 설정</div>
+              </div>
+              <span class="setup-type-check hidden px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-extrabold shrink-0">선택됨</span>
+            </button>
+
+            <button type="button" data-setup-eval-mode="behavior" class="setup-eval-type-card p-3 rounded-2xl border border-slate-200 bg-white hover:border-amber-300 hover:bg-amber-50/30 text-left transition flex items-start justify-between gap-2">
+              <div class="space-y-0.5">
+                <div class="font-extrabold text-slate-900 text-xs flex items-center gap-1.5">
+                  <span>💛</span>
+                  <span>행동특성·종합의견</span>
+                </div>
+                <div class="text-[11px] text-slate-600">행동영역 프리셋 8종 · 가변 관찰항목</div>
+              </div>
+              <span class="setup-type-check hidden px-1.5 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-extrabold shrink-0">선택됨</span>
+            </button>
+          </div>
+        </section>
+
         <!-- 1. 기본 학급 정보 (고정 유지 영역) -->
-        <section class="space-y-3">
+        <section class="space-y-3 pt-2 border-t border-slate-100">
           <div class="flex items-center justify-between gap-2">
             <h3 class="text-sm font-extrabold text-slate-800">1. 기본 학급 정보 <span class="ml-1 text-[11px] font-semibold text-slate-400">(일괄 비우기 시에도 유지됨)</span></h3>
           </div>
@@ -684,7 +739,7 @@
           <div id="setupItemsList" class="space-y-2"></div>
         </section>
 
-        <!-- 4. 수업·체험 활동 풀 (교과 & 창체 공용) -->
+        <!-- 4. 수업·체험 활동 풀 (전 모드 공용) -->
         <section id="setupActivitiesSection" class="space-y-2.5 pt-2 border-t border-slate-100">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -757,6 +812,156 @@
   // =========================================================================
   // 5. 모드별 섹션 전환 · 창체 3영역 · 행발 프리셋 · 가변 항목 · 활동 풀 렌더링
   // =========================================================================
+  function renderSetupTypeButtons() {
+    const activeMode = normalizeWorkspaceMode(setupState.mode);
+    const activeStyles = {
+      subject: 'setup-eval-type-card p-3 rounded-2xl border-2 border-indigo-600 bg-indigo-50/70 text-left transition flex items-start justify-between gap-2 shadow-sm',
+      creative: 'setup-eval-type-card p-3 rounded-2xl border-2 border-emerald-600 bg-emerald-50/70 text-left transition flex items-start justify-between gap-2 shadow-sm',
+      behavior: 'setup-eval-type-card p-3 rounded-2xl border-2 border-amber-500 bg-amber-50/70 text-left transition flex items-start justify-between gap-2 shadow-sm'
+    };
+    const idleStyles = {
+      subject: 'setup-eval-type-card p-3 rounded-2xl border border-slate-200 bg-white hover:border-indigo-300 hover:bg-indigo-50/30 text-left transition flex items-start justify-between gap-2',
+      creative: 'setup-eval-type-card p-3 rounded-2xl border border-slate-200 bg-white hover:border-emerald-300 hover:bg-emerald-50/30 text-left transition flex items-start justify-between gap-2',
+      behavior: 'setup-eval-type-card p-3 rounded-2xl border border-slate-200 bg-white hover:border-amber-300 hover:bg-amber-50/30 text-left transition flex items-start justify-between gap-2'
+    };
+
+    document.querySelectorAll('.setup-eval-type-card').forEach((card) => {
+      const m = card.dataset.setupEvalMode || 'subject';
+      const isAct = m === activeMode;
+      card.className = isAct ? (activeStyles[m] || activeStyles.subject) : (idleStyles[m] || idleStyles.subject);
+      const badge = card.querySelector('.setup-type-check');
+      if (badge) badge.classList.toggle('hidden', !isAct);
+    });
+
+    const guardHint = $('setupTypeGuardHint');
+    if (guardHint) {
+      guardHint.textContent = setupState.activeTab === 'edit'
+        ? '🛡️ 기존 시트 보호 중 · 다른 유형 클릭 시 [새 평가 만들기]로 자동 분리'
+        : '✨ 새 시트 유형 자유 전환 가능';
+    }
+  }
+
+  function switchSetupEvalMode(rawTargetMode, ctx) {
+    const nextMode = normalizeWorkspaceMode(rawTargetMode);
+    if (setupState.mode === nextMode) return;
+
+    hideSubjectChangeBanner();
+
+    const isLinked = Boolean(
+      global.SheetsSync &&
+      typeof global.SheetsSync.isLinked === 'function' &&
+      global.SheetsSync.isLinked()
+    );
+    const mustProtectCurrentSheet = setupState.activeTab === 'edit' && (isLinked || hasMeaningfulWorkspaceContent(ctx));
+
+    if (mustProtectCurrentSheet) {
+      // 기존 시트 수정 초안을 그대로 보존해 두고 [✨ 새 평가 만들기] 탭으로 안전 전환
+      setupState.editTabCache = captureDraftSnapshot('현재 시트 초안');
+      setupState.activeTab = 'new';
+      setupState.mode = nextMode;
+      setupState.newTabCache = null;
+
+      if ($('setupShortTitleInput')) $('setupShortTitleInput').value = '';
+      if ($('setupDomainInput')) $('setupDomainInput').value = '';
+      if ($('setupAchievementTa')) $('setupAchievementTa').value = '';
+      if ($('setupEvalCriteriaInput')) $('setupEvalCriteriaInput').value = '';
+      if ($('setupBehaviorFocusInput')) $('setupBehaviorFocusInput').value = '';
+
+      setupState.creativeSubConfigs = cloneCreativeSubConfigs(null, true);
+      setupState.activities = [];
+
+      if (nextMode === 'creative') {
+        loadCreativeAreaFromSubConfig(setupState.creativeArea || 'autonomy');
+      } else {
+        setupState.items = [createBlankItem(0)];
+      }
+
+      renderSetupTabModeUI();
+      renderSetupTypeButtons();
+      renderModeSectionsVisibility();
+      if (nextMode === 'subject') {
+        const curSubj = $('setupSubjectSelect') ? $('setupSubjectSelect').value : '국어';
+        renderSetupSubjectsAndDomains(curSubj);
+        setupState.lastSubject = $('setupSubjectSelect') ? $('setupSubjectSelect').value : curSubj;
+      } else if (nextMode === 'creative') {
+        renderCreativeAreaPanel();
+      } else {
+        renderBehaviorPresetsPanel();
+      }
+      renderSetupItemsList();
+      renderSetupActivitiesChips();
+      updateSetupTabPreview(ctx);
+
+      if (ctx && ctx.showToast) {
+        const info = getModeLabelInfo(nextMode, setupState.creativeArea);
+        ctx.showToast(`🛡️ 기존 시트와 섞이지 않도록 [✨ 새 평가 만들기 · ${info.label}] 탭으로 전환했습니다.`, 'info');
+      }
+      return;
+    }
+
+    pushUndoSnapshot('평가 유형 전환');
+    setupState.mode = nextMode;
+
+    if (nextMode === 'creative') {
+      if (!setupState.creativeSubConfigs || !Object.keys(setupState.creativeSubConfigs).length) {
+        setupState.creativeSubConfigs = cloneCreativeSubConfigs(null, setupState.activeTab === 'new');
+      }
+      loadCreativeAreaFromSubConfig(setupState.creativeArea || 'autonomy');
+    } else if (nextMode === 'behavior') {
+      if (setupState.activeTab === 'new') {
+        setupState.items = [createBlankItem(0)];
+      } else {
+        const wc = getWC();
+        const defBeh = (wc && typeof wc.getDefaultItemsForMode === 'function')
+          ? wc.getDefaultItemsForMode('behavior')
+          : [
+              { id: 'it_beh_1', name: '기본 생활 습관', category: '가치·태도' },
+              { id: 'it_beh_2', name: '수업 태도·발표', category: '과정·기능' },
+              { id: 'it_beh_3', name: '교우 관계·배려', category: '가치·태도' }
+            ];
+        setupState.items = defBeh.map((it, idx) => ({
+          id: it.id || `it_beh_${idx + 1}`,
+          oldName: '',
+          name: it.name,
+          category: it.category || '가치·태도'
+        }));
+      }
+    } else {
+      if (setupState.activeTab === 'new') {
+        setupState.items = [createBlankItem(0)];
+      } else {
+        const wc = getWC();
+        const defSubj = (wc && typeof wc.getDefaultItemsForMode === 'function')
+          ? wc.getDefaultItemsForMode('subject')
+          : [
+              { id: 'it_1', name: '듣기·말하기', category: '과정·기능' },
+              { id: 'it_2', name: '읽기·쓰기', category: '지식·이해' }
+            ];
+        setupState.items = defSubj.map((it, idx) => ({
+          id: it.id || `it_${idx + 1}`,
+          oldName: '',
+          name: it.name,
+          category: it.category || '지식·이해'
+        }));
+      }
+    }
+
+    renderSetupTypeButtons();
+    renderModeSectionsVisibility();
+    if (nextMode === 'subject') {
+      const curSubj = $('setupSubjectSelect') ? $('setupSubjectSelect').value : '국어';
+      renderSetupSubjectsAndDomains(curSubj);
+      setupState.lastSubject = $('setupSubjectSelect') ? $('setupSubjectSelect').value : curSubj;
+    } else if (nextMode === 'creative') {
+      renderCreativeAreaPanel();
+    } else {
+      renderBehaviorPresetsPanel();
+    }
+    renderSetupItemsList();
+    renderSetupActivitiesChips();
+    updateSetupTabPreview(ctx);
+  }
+
   function updateHeaderModeBadgeAndTitle() {
     const info = getModeLabelInfo(setupState.mode, setupState.creativeArea);
     const badge = $('setupModeBadge');
@@ -786,7 +991,7 @@
     if ($('setupCreativeSection')) $('setupCreativeSection').classList.toggle('hidden', !isCreative);
     if ($('setupBehaviorSection')) $('setupBehaviorSection').classList.toggle('hidden', !isBehavior);
     if ($('setupItemsSection')) $('setupItemsSection').classList.remove('hidden');
-    if ($('setupActivitiesSection')) $('setupActivitiesSection').classList.toggle('hidden', isBehavior);
+    if ($('setupActivitiesSection')) $('setupActivitiesSection').classList.remove('hidden');
 
     const sec3Title = $('setupItemsSectionTitle');
     const sec3Desc = $('setupItemsSectionDesc');
@@ -807,10 +1012,13 @@
       }
     }
 
-    if (sec4Title && sec4Desc && !isBehavior) {
+    if (sec4Title && sec4Desc) {
       if (isCreative) {
         sec4Title.textContent = '4. 공통 체험 활동 풀 (선택 · AI 생성 시 학생별 자동 분산 배정)';
         sec4Desc.textContent = '학급 공통 활동이 여러 개일 때 쉼표(,)로 추가해 두면 학생별로 자연스럽게 배정됩니다.';
+      } else if (isBehavior) {
+        sec4Title.textContent = '4. 공통 활동·사례 풀 (선택 · AI 생성 시 학생별 자동 분산 배정)';
+        sec4Desc.textContent = '학급 공동 활동이나 역할 사례를 쉼표(,)로 등록해 두면 학생별로 자동 분산 배정하거나 개별 선택할 수 있습니다.';
       } else {
         sec4Title.textContent = '4. 수업 활동 풀 (AI 생성 시 학생별 자동 분산 배정)';
         sec4Desc.textContent = '쉼표(,)로 여러 활동을 한 번에 추가할 수 있습니다. (예: 동화책 읽기, 낱말 카드 놀이, 짝 받아쓰기)';
@@ -974,6 +1182,7 @@
       }
     }
 
+    renderSetupTypeButtons();
     updateSetupDataModeFooterHint();
   }
 
@@ -1020,6 +1229,10 @@
   function hasMeaningfulWorkspaceContent(ctx) {
     const ws = ctx && ctx.state && ctx.state.ws;
     if (!ws) return false;
+    const wc = getWC();
+    if (wc && typeof wc.hasEnteredEvalContent === 'function') {
+      return wc.hasEnteredEvalContent(ws);
+    }
     const rows1 = Array.isArray(ws.tab1Rows) ? ws.tab1Rows : [];
     const rows2 = Array.isArray(ws.tab2Rows) ? ws.tab2Rows : [];
     const hasTab2Text = rows2.some((r) =>
@@ -1393,7 +1606,7 @@
         name: it.name || '',
         category: it.category || '가치·태도'
       }));
-      setupState.activities = [];
+      setupState.activities = Array.isArray(m.activities) ? [...m.activities] : [];
     } else {
       const srcItems = (normalizeWorkspaceMode(m.mode) === 'subject' && Array.isArray(m.items) && m.items.length)
         ? m.items
@@ -1410,12 +1623,15 @@
     setSelectedNewSheetDataMode('roster_only');
     updateSetupLocalDataHint(ctx);
 
+    renderSetupTypeButtons();
     renderModeSectionsVisibility();
     renderSetupSubjectsAndDomains(m.subject || '국어');
     setupState.lastSubject = $('setupSubjectSelect') ? $('setupSubjectSelect').value : (m.subject || '국어');
     if (activeMode === 'creative') {
       loadCreativeAreaFromSubConfig(setupState.creativeArea);
       renderCreativeAreaPanel();
+    } else if (activeMode === 'behavior') {
+      renderBehaviorPresetsPanel();
     }
     renderSetupItemsList();
     renderSetupActivitiesChips();
@@ -1515,7 +1731,7 @@
     } else {
       m.behaviorFocus = $('setupBehaviorFocusInput') ? $('setupBehaviorFocusInput').value.trim() : '';
       m.domain = '';
-      m.activities = [];
+      m.activities = [...setupState.activities];
     }
 
     if (!skipRender) {
@@ -1619,6 +1835,13 @@
     // 상단 2탭 전환 (현재 시트 수정 ↔ 새 평가 만들기)
     on('setupTabEditBtn', 'click', () => switchSetupTab('edit', resolveCtx()));
     on('setupTabNewBtn', 'click', () => switchSetupTab('new', resolveCtx()));
+
+    // 0번 평가 유형 선택 (교과 · 창체 · 행특 3단 카드)
+    on('setupTypeSelectorBar', 'click', (e) => {
+      const card = e.target.closest('.setup-eval-type-card');
+      if (!card) return;
+      switchSetupEvalMode(card.dataset.setupEvalMode, resolveCtx());
+    });
 
     // 비우기 & 되돌리기
     on('setupClearAll2to4Btn', 'click', () => clearSection2to4All(resolveCtx(), '2~4번 일괄 비우기'));
