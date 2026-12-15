@@ -21,6 +21,13 @@
 
   const batchState = {
     selectedLevel: '상',
+    userTouchedLevel: false,
+    activityDraft: {
+      mode: 'keep',      // 'keep' | 'auto' | 'manual'
+      autoCount: 1,
+      activities: [],
+      memos: {}
+    },
     undoStack: [],
     lastCheckedIdx: -1
   };
@@ -253,10 +260,6 @@
           <span class="text-[11px] text-slate-400 hidden sm:inline">· Shift+클릭 범위 선택 · ⤢ 클릭 시 장문 상세 메모장</span>
         </div>
         <div class="flex flex-wrap items-center gap-2">
-          <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 font-bold text-emerald-800 cursor-pointer">
-            <input type="checkbox" id="batchFillEmptyOnlyChk" checked class="accent-emerald-600" />
-            <span>🛡️ 빈 칸만 채우기</span>
-          </label>
           <label class="inline-flex items-center gap-1.5 font-bold text-slate-600 cursor-pointer">
             <input type="checkbox" id="batchUncheckAfterChk" checked class="accent-indigo-600" />
             <span>적용 후 체크 해제</span>
@@ -267,13 +270,246 @@
 
       <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/80">
         <div class="flex flex-wrap items-center gap-2 flex-1">
-          <select id="batchTargetColSelect" class="border border-slate-300 rounded-xl px-2.5 py-1.5 bg-white font-extrabold text-slate-800 min-w-[160px]"></select>
+          <select id="batchTargetColSelect" class="border border-slate-300 rounded-xl px-2.5 py-1.5 bg-white font-extrabold text-slate-800 min-w-[155px]"></select>
           <div id="batchLevelChipsWrap" class="inline-flex flex-wrap items-center gap-1"></div>
-          <input id="batchCommonMemoInput" type="text" placeholder="공통 메모(선택 · 비우면 수준만 반영)" class="flex-1 min-w-[180px] border border-slate-300 rounded-xl px-3 py-1.5 bg-white text-xs" />
+          <input id="batchCommonMemoInput" type="text" placeholder="공통 메모(선택 · 비우면 수준만 반영)" class="flex-1 min-w-[150px] border border-slate-300 rounded-xl px-3 py-1.5 bg-white text-xs" />
+          <div id="batchActivityAssignWrap" class="inline-flex items-center gap-1 shrink-0">
+            <span id="batchFixedActLabel" class="text-[11px] font-extrabold text-slate-600">체험·활동:</span>
+            <button type="button" id="batchFixedActTriggerBtn" title="클릭하여 선택 학생에게 일괄 적용할 활동 또는 자동배정 개수를 설정합니다" class="batch-fixed-act-trigger inline-flex items-center justify-between gap-1.5 min-w-[132px] max-w-[190px] border border-slate-300 hover:border-indigo-300 rounded-xl px-2.5 py-1.5 bg-white text-xs transition">
+              <span class="truncate text-slate-500 font-bold">(변경 안 함)</span>
+              <span class="text-[10px] text-slate-400 shrink-0">▾</span>
+            </button>
+            <button type="button" id="batchFixedActClearBtn" title="일괄 체험·활동 배정 해제 (변경 안 함으로 복귀)" class="hidden w-7 h-8 rounded-xl border border-slate-200 bg-white hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 text-slate-400 font-extrabold transition">×</button>
+          </div>
         </div>
         <button type="button" id="batchApplyNowBtn" class="px-4 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold shadow-sm whitespace-nowrap">✓ 선택 학생 일괄적용</button>
       </div>
     </div>`;
+  }
+
+  function renderBatchLevelChips() {
+    const wrap = $('batchLevelChipsWrap');
+    if (!wrap) return;
+    const chips = getLevelChips();
+    wrap.innerHTML = chips.map((c) => {
+      const act = batchState.selectedLevel === c.value;
+      return `<button type="button" data-batch-lvl="${c.value}" class="batch-lvl-chip px-2.5 py-1 rounded-lg border text-[11px] font-extrabold transition ${act ? c.activeCls : c.idleCls}">${c.label}</button>`;
+    }).join('');
+  }
+
+  function renderBatchActivityTrigger(ctxOrGetter) {
+    const ctx = resolveCtx(ctxOrGetter);
+    const labelEl = $('batchFixedActLabel');
+    const triggerBtn = $('batchFixedActTriggerBtn');
+    const clearBtn = $('batchFixedActClearBtn');
+    if (!triggerBtn) return;
+
+    const m = (ctx && ctx.state && ctx.state.ws && ctx.state.ws.meta) || {};
+    const normMode = normalizeWorkspaceMode(m.mode);
+    if (labelEl) {
+      labelEl.textContent = normMode === 'creative' ? '체험·활동:' : '활동:';
+    }
+
+    const poolMax = Array.isArray(m.activities)
+      ? Array.from(new Set(m.activities.map((a) => String(a || '').trim()).filter(Boolean))).length
+      : 0;
+    const draft = batchState.activityDraft || { mode: 'keep', autoCount: 1, activities: [], memos: {} };
+    const isActive = draft.mode === 'auto' || (draft.mode === 'manual' && Array.isArray(draft.activities) && draft.activities.length > 0);
+
+    if (global.ActivityTable && typeof global.ActivityTable.buildBatchTriggerInnerHtml === 'function') {
+      triggerBtn.innerHTML = global.ActivityTable.buildBatchTriggerInnerHtml(draft, poolMax || null);
+    } else {
+      const fallbackText = draft.mode === 'auto'
+        ? `🎲 자동배정 ${draft.autoCount || 1}개`
+        : (isActive ? draft.activities.join(', ') : '(변경 안 함)');
+      triggerBtn.innerHTML = `<span class="truncate ${isActive ? 'text-indigo-700 font-extrabold' : 'text-slate-500 font-bold'}">${escapeHtml(fallbackText)}</span><span class="text-[10px] text-slate-400 shrink-0">▾</span>`;
+    }
+
+    triggerBtn.className = isActive
+      ? 'batch-fixed-act-trigger inline-flex items-center justify-between gap-1.5 min-w-[132px] max-w-[190px] border border-indigo-300 bg-indigo-50/70 hover:bg-indigo-50 rounded-xl px-2.5 py-1.5 text-xs transition'
+      : 'batch-fixed-act-trigger inline-flex items-center justify-between gap-1.5 min-w-[132px] max-w-[190px] border border-slate-300 hover:border-indigo-300 bg-white rounded-xl px-2.5 py-1.5 text-xs transition';
+
+    if (clearBtn) {
+      clearBtn.classList.toggle('hidden', !isActive);
+    }
+  }
+
+  function refreshBatchBar(ctxOrGetter) {
+    const ctx = resolveCtx(ctxOrGetter);
+    if (!ctx || !ctx.state || !ctx.state.ws || !$('frameBatchBar')) return;
+    const rows = ctx.state.ws.tab1Rows || [];
+    const m = ctx.state.ws.meta || {};
+    const checkedCnt = rows.filter((r) => r._checked).length;
+
+    const cntEl = $('batchSelectedCount');
+    if (cntEl) cntEl.textContent = String(checkedCnt);
+
+    const undoBtn = $('batchUndoBtn');
+    if (undoBtn) {
+      undoBtn.disabled = batchState.undoStack.length === 0;
+      undoBtn.textContent = batchState.undoStack.length
+        ? `↩ 일괄적용 되돌리기 (${batchState.undoStack.length})`
+        : '↩ 일괄적용 되돌리기';
+    }
+
+    const sel = $('batchTargetColSelect');
+    const items = getEffectiveItems(ctx, m);
+
+    if (sel) {
+      const prevVal = sel.value;
+      const opts = [
+        { v: '__ALL_ITEMS__', l: '전체 항목 일괄' },
+        ...items.map((it) => ({ v: `ITEM::${it.name}`, l: `항목: ${it.name}` })),
+        { v: 'FIELD::종합관찰메모', l: '종합 관찰 메모' }
+      ];
+
+      sel.innerHTML = opts.map((o) => `<option value="${escapeHtml(o.v)}">${escapeHtml(o.l)}</option>`).join('');
+      if (opts.some((o) => o.v === prevVal)) sel.value = prevVal;
+    }
+
+    const lvlWrap = $('batchLevelChipsWrap');
+    if (lvlWrap) lvlWrap.classList.remove('hidden');
+
+    const memoInp = $('batchCommonMemoInput');
+    if (memoInp) {
+      memoInp.placeholder = '공통 메모(선택 · 비우면 수준만 반영)';
+    }
+
+    renderBatchLevelChips();
+    renderBatchActivityTrigger(ctx);
+  }
+
+  function applyBatchToSelected(ctx) {
+    if (!ctx || !ctx.state || !ctx.state.ws) return;
+    if (typeof ctx.guardLocked === 'function' && ctx.guardLocked('일괄 적용')) return;
+    const rows = ctx.state.ws.tab1Rows || [];
+    const targets = rows.filter((r) => r._checked);
+    if (!targets.length) {
+      if (ctx.showToast) ctx.showToast('일괄 적용할 학생을 먼저 선택해 주세요.', 'warn');
+      return;
+    }
+
+    const targetCol = $('batchTargetColSelect') ? $('batchTargetColSelect').value : '__ALL_ITEMS__';
+    const uncheckAfter = $('batchUncheckAfterChk') ? $('batchUncheckAfterChk').checked : true;
+    const commonMemo = $('batchCommonMemoInput') ? $('batchCommonMemoInput').value.trim() : '';
+    const m = ctx.state.ws.meta || {};
+    const items = getEffectiveItems(ctx, m);
+    const actDraft = batchState.activityDraft || { mode: 'keep', autoCount: 1, activities: [], memos: {} };
+    const hasActChange = actDraft.mode === 'auto' ||
+      (actDraft.mode === 'manual' && Array.isArray(actDraft.activities) && actDraft.activities.length > 0);
+
+    if (!batchState.selectedLevel && !commonMemo && !hasActChange) {
+      if (ctx.showToast) ctx.showToast('일괄 적용할 수준(상·중·성장·지원), 공통 메모, 또는 체험·활동 배정을 선택해 주세요.', 'warn');
+      return;
+    }
+
+    batchState.undoStack.push(JSON.stringify(rows));
+    if (batchState.undoStack.length > 10) batchState.undoStack.shift();
+
+    const poolList = Array.isArray(m.activities)
+      ? Array.from(new Set(m.activities.map((a) => String(a || '').trim()).filter(Boolean)))
+      : [];
+    const maxPool = Math.max(1, poolList.length);
+
+    let updatedCells = 0;
+    targets.forEach((r) => {
+      if (targetCol === '__ALL_ITEMS__') {
+        items.forEach((it) => {
+          if (batchState.selectedLevel) {
+            r[it.name] = batchState.selectedLevel;
+            updatedCells++;
+          }
+          if (commonMemo && typeof ctx.getItemMemo === 'function' && typeof ctx.setItemMemo === 'function') {
+            ctx.setItemMemo(r, it.name, commonMemo);
+            updatedCells++;
+          }
+        });
+      } else if (targetCol.startsWith('ITEM::')) {
+        const itemName = targetCol.slice(6);
+        if (batchState.selectedLevel) {
+          r[itemName] = batchState.selectedLevel;
+          updatedCells++;
+        }
+        if (commonMemo && typeof ctx.getItemMemo === 'function' && typeof ctx.setItemMemo === 'function') {
+          ctx.setItemMemo(r, itemName, commonMemo);
+          updatedCells++;
+        }
+      } else if (targetCol.startsWith('FIELD::')) {
+        const field = targetCol.slice(7);
+        if (commonMemo) {
+          r[field] = commonMemo;
+          updatedCells++;
+        }
+      }
+
+      if (hasActChange) {
+        if (actDraft.mode === 'auto') {
+          const nextAutoCnt = Math.max(1, Math.min(maxPool, Math.floor(Number(actDraft.autoCount) || 1)));
+          r['개별고정활동'] = '';
+          r['개별고정활동_메모'] = '';
+          r['자동배정개수'] = nextAutoCnt;
+          updatedCells++;
+        } else if (actDraft.mode === 'manual') {
+          const formattedActs = (global.ActivityTable && typeof global.ActivityTable.formatFixedActivities === 'function')
+            ? global.ActivityTable.formatFixedActivities(actDraft.activities)
+            : actDraft.activities.join(', ');
+          const parsedActs = (global.ActivityTable && typeof global.ActivityTable.parseFixedActivities === 'function')
+            ? global.ActivityTable.parseFixedActivities(formattedActs)
+            : actDraft.activities;
+          const formattedMemos = (global.ActivityTable && typeof global.ActivityTable.formatActivityMemos === 'function')
+            ? global.ActivityTable.formatActivityMemos(parsedActs, actDraft.memos || {})
+            : '';
+          r['개별고정활동'] = formattedActs;
+          r['개별고정활동_메모'] = formattedMemos;
+          updatedCells++;
+        }
+      }
+
+      if (uncheckAfter) r._checked = false;
+    });
+
+    if (typeof ctx.renderTab1 === 'function') ctx.renderTab1();
+    if (typeof ctx.markDirtyAndScheduleSync === 'function') ctx.markDirtyAndScheduleSync(false);
+    refreshBatchBar(ctx);
+    if (ctx.showToast) {
+      ctx.showToast(`✓ ${targets.length}명 대상 일괄 적용 완료 (${updatedCells}개 칸 반영)`, 'success');
+    }
+  }
+
+  function undoBatchApply(ctx) {
+    if (!ctx || !ctx.state || !ctx.state.ws || !batchState.undoStack.length) return;
+    if (typeof ctx.guardLocked === 'function' && ctx.guardLocked('일괄 적용 되돌리기')) return;
+    try {
+      const snap = batchState.undoStack.pop();
+      ctx.state.ws.tab1Rows = JSON.parse(snap);
+      if (typeof ctx.renderTab1 === 'function') ctx.renderTab1();
+      if (typeof ctx.markDirtyAndScheduleSync === 'function') ctx.markDirtyAndScheduleSync(false);
+      refreshBatchBar(ctx);
+      if (ctx.showToast) ctx.showToast('↩ 직전 일괄 적용을 되돌렸습니다.', 'info');
+    } catch (_) {}
+  }
+
+  /**
+   * 새 시트 생성·초기화 시 일괄 적용 되돌리기 스택 및 활동 배정 초안 초기화 (eval-setup.js 연동)
+   */
+  function resetBatchUndoState() {
+    batchState.undoStack = [];
+    batchState.lastCheckedIdx = -1;
+    batchState.selectedLevel = '상';
+    batchState.userTouchedLevel = false;
+    batchState.activityDraft = {
+      mode: 'keep',
+      autoCount: 1,
+      activities: [],
+      memos: {}
+    };
+    const undoBtn = $('batchUndoBtn');
+    if (undoBtn) {
+      undoBtn.disabled = true;
+      undoBtn.textContent = '↩ 일괄적용 되돌리기';
+    }
+    renderBatchLevelChips();
+    renderBatchActivityTrigger(resolveCtx());
   }
 
   function renderBatchLevelChips() {
@@ -987,8 +1223,42 @@
       const btn = e.target.closest('.batch-lvl-chip');
       if (!btn) return;
       const val = btn.dataset.batchLvl || '';
+      batchState.userTouchedLevel = true;
       batchState.selectedLevel = batchState.selectedLevel === val ? '' : val;
       renderBatchLevelChips();
+    });
+    on('batchFixedActTriggerBtn', 'click', () => {
+      const ctx = resolveCtx();
+      const triggerBtn = $('batchFixedActTriggerBtn');
+      if (!ctx || !triggerBtn) return;
+      if (global.ActivityTable && typeof global.ActivityTable.openBatchPopover === 'function') {
+        global.ActivityTable.openBatchPopover(ctx, batchState.activityDraft, triggerBtn, (updatedDraft) => {
+          const isActChosen = updatedDraft && updatedDraft.mode !== 'keep';
+          const hasMemo = Boolean($('batchCommonMemoInput') && $('batchCommonMemoInput').value.trim());
+          if (isActChosen && !batchState.userTouchedLevel && !hasMemo) {
+            batchState.selectedLevel = '';
+            renderBatchLevelChips();
+          }
+          renderBatchActivityTrigger(ctx);
+        });
+      }
+    });
+    on('batchFixedActClearBtn', 'click', () => {
+      const ctx = resolveCtx();
+      if (global.ActivityTable && typeof global.ActivityTable.closePopover === 'function') {
+        global.ActivityTable.closePopover();
+      }
+      batchState.activityDraft = {
+        mode: 'keep',
+        autoCount: 1,
+        activities: [],
+        memos: {}
+      };
+      if (!batchState.userTouchedLevel) {
+        batchState.selectedLevel = '상';
+        renderBatchLevelChips();
+      }
+      renderBatchActivityTrigger(ctx);
     });
     on('batchCommonMemoInput', 'keydown', (e) => {
       if (e.key === 'Enter') {
