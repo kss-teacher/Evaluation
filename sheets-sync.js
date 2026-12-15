@@ -5,7 +5,8 @@
  * - GAS 백엔드(Code.gs)와의 통신 추상화: ping / listSheets / createPair / loadPair / savePair
  * - sheetId(GID) 기반 양방향 추적: 구글시트에서 탭 이름을 바꿔도 연동 유지
  * - 1.5초 디바운스 자동 저장 + 동시 저장 충돌 방지(In-Flight Queue) + 로컬 안전망
- * - 교과 · 창의적 체험활동(자율·동아리·진로) · 행동특성·종합의견 가변 항목(1~N개) A형 탭 헤더 양방향 동기화
+ * - 교과 · 창의적 체험활동(자율·동아리·진로) · 행동특성·종합의견 가변 항목(1~N개) 및
+ *   개별고정활동 · 개별고정활동_메모 · 자동배정개수 A형 탭 헤더 전 모드 일원화
  * - _APP_META 미등록 시트 불러오기 시 1행 헤더 기반 모드·항목 자동 추론(inferMetaFromHeadersA_) 및 구버전 열 마이그레이션
  * - 상단 동기화 상태 배지(#syncStatusBadge) 실시간 갱신
  */
@@ -15,7 +16,8 @@
   const DEBOUNCE_MS = 1500;
 
   const NON_ITEM_HEADER_SET = new Set([
-    '번호', '이름', '학년', '반', '개별고정활동', '개별고정활동_메모', '종합관찰메모',
+    '번호', '이름', '학년', '반',
+    '개별고정활동', '개별고정활동_메모', '자동배정개수', '종합관찰메모',
     '최종동기화', '최종동기화일시', '최종 수정일시', '동기화일시',
     '자율·자치 활동', '자율·자치 참여도', '자율·자치 역할·메모', '동아리명',
     '진로 흥미·특기', '진로 활동', '진로 역할·메모',
@@ -58,24 +60,26 @@
   let modalEventsBound = false;
   let lastKnownCtx = null;
 
+  function getWC() {
+    return global.WorkspaceCommon || null;
+  }
+
   function $id(id) {
     return document.getElementById(id);
   }
 
   function resolveCtx(ctxOrGetter) {
-    if (typeof ctxOrGetter === 'function') {
-      const resolved = ctxOrGetter();
-      if (resolved) lastKnownCtx = resolved;
-      return resolved;
-    }
-    if (ctxOrGetter) {
-      lastKnownCtx = ctxOrGetter;
-      return ctxOrGetter;
-    }
-    return lastKnownCtx;
+    const wc = getWC();
+    const resolved = (wc && typeof wc.resolveCtx === 'function')
+      ? wc.resolveCtx(ctxOrGetter, () => lastKnownCtx)
+      : (typeof ctxOrGetter === 'function' ? ctxOrGetter() : (ctxOrGetter || lastKnownCtx));
+    if (resolved) lastKnownCtx = resolved;
+    return resolved || lastKnownCtx;
   }
 
   function escapeHtml(s) {
+    const wc = getWC();
+    if (wc && typeof wc.escapeHtml === 'function') return wc.escapeHtml(s);
     return String(s == null ? '' : s)
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
@@ -85,6 +89,8 @@
   }
 
   function normalizeWorkspaceMode(rawMode) {
+    const wc = getWC();
+    if (wc && typeof wc.normalizeWorkspaceMode === 'function') return wc.normalizeWorkspaceMode(rawMode);
     const m = String(rawMode || 'subject').trim();
     if (m === 'creative' || m === 'creative_auto_club' || m === 'creative_career') return 'creative';
     if (m === 'behavior') return 'behavior';
@@ -92,12 +98,24 @@
   }
 
   function inferCreativeAreaFromMeta(meta) {
+    const wc = getWC();
+    if (wc && typeof wc.inferCreativeArea === 'function') return wc.inferCreativeArea(meta);
     const m = meta || {};
     if (m.creativeArea === 'autonomy' || m.creativeArea === 'club' || m.creativeArea === 'career') {
       return m.creativeArea;
     }
     if (m.mode === 'creative_career') return 'career';
     return 'autonomy';
+  }
+
+  function isNonItemHeaderName(name) {
+    const wc = getWC();
+    if (wc && typeof wc.isValidEvalItemName === 'function') {
+      return !wc.isValidEvalItemName(name);
+    }
+    const s = String(name == null ? '' : name).trim();
+    if (!s) return true;
+    return NON_ITEM_HEADER_SET.has(s) || /동기화/.test(s) || /_메모$/.test(s) || /^메모\(/.test(s);
   }
 
   // =========================================================================
@@ -272,7 +290,7 @@
     const seen = new Set();
     const items = rawItems.filter((it) => {
       const n = String((it && it.name) || '').trim();
-      if (!n || NON_ITEM_HEADER_SET.has(n) || /동기화/.test(n) || /_메모$/.test(n) || /^메모\(/.test(n) || seen.has(n)) {
+      if (!n || isNonItemHeaderName(n) || seen.has(n)) {
         return false;
       }
       seen.add(n);
@@ -288,11 +306,8 @@
       cols.push(`${name}_메모`);
     });
 
-    if (normMode === 'subject') {
-      cols.push('개별고정활동', '개별고정활동_메모');
-    }
-
-    cols.push('종합관찰메모');
+    // 전 모드 공통 활동 풀 · 활동 메모 · 자동배정개수 및 종합관찰메모 헤더 일원화
+    cols.push('개별고정활동', '개별고정활동_메모', '자동배정개수', '종합관찰메모');
     return cols;
   }
 
@@ -328,8 +343,7 @@
     const extractedItems = [];
     const seen = new Set();
     cleanHeaders.forEach((col, idx) => {
-      if (NON_ITEM_HEADER_SET.has(col) || /동기화/.test(col)) return;
-      if (/_메모$/.test(col) || /^메모\(/.test(col)) return;
+      if (isNonItemHeaderName(col)) return;
       if (seen.has(col)) return;
       seen.add(col);
       extractedItems.push({
@@ -358,9 +372,7 @@
 
     if (!mode || hasDummyOnly) {
       const joinedHints = `${sheetNameA} ${extractedItems.map((x) => x.name).join(' ')} ${foundLegacyCols.join(' ')}`;
-      if (hasFixedActCol) {
-        mode = 'subject';
-      } else if (/진로|가치관|관련 직업|성격유형/.test(joinedHints)) {
+      if (/진로|가치관|관련 직업|성격유형/.test(joinedHints)) {
         mode = 'creative';
         creativeArea = 'career';
       } else if (/동아리/.test(joinedHints)) {
@@ -394,6 +406,11 @@
       headersA.forEach((col) => {
         if (col === '번호') {
           obj[col] = r['번호'] !== undefined && r['번호'] !== '' ? r['번호'] : idx + 1;
+          return;
+        }
+        if (col === '자동배정개수') {
+          const n = Number(r['자동배정개수']);
+          obj[col] = (Number.isFinite(n) && n >= 1) ? Math.floor(n) : 1;
           return;
         }
         if (col === '개별고정활동_메모') {
@@ -438,16 +455,20 @@
   }
 
   /**
-   * GAS loadPair 응답을 index.html의 state.ws 구조로 안전하게 복원
-   * - 교과 · 창체 · 행발 가변 항목 및 구버전 고정 열 시트까지 모두 자동 복원
+   * GAS loadPair 응답을 state.ws 구조로 안전하게 복원
+   * - 교과 · 창체 · 행발 가변 항목, 활동 배정 열(개별고정활동·메모·자동배정개수) 및 구버전 고정 열 시트까지 모두 자동 복원
    */
   function applyLoadedPairToWorkspace(res, ctx) {
     const ws = ctx.state.ws;
+    const wc = getWC();
     const rawLoadedMeta = res.meta || {};
     const prevMeta = ws.meta || {};
     const inferred = inferMetaFromHeadersA_(res.headersA, rawLoadedMeta, res.nameA || '');
 
     const sanitizeItems = (arr) => {
+      if (wc && typeof wc.sanitizeEvalItemsList === 'function') {
+        return wc.sanitizeEvalItemsList(arr);
+      }
       if (!Array.isArray(arr)) return [];
       const seen = new Set();
       return arr
@@ -461,9 +482,7 @@
           };
         })
         .filter((it) => {
-          if (!it.name || NON_ITEM_HEADER_SET.has(it.name) || /동기화/.test(it.name)) return false;
-          if (/_메모$/.test(it.name) || /^메모\(/.test(it.name)) return false;
-          if (seen.has(it.name)) return false;
+          if (!it.name || isNonItemHeaderName(it.name) || seen.has(it.name)) return false;
           seen.add(it.name);
           return true;
         });
@@ -491,7 +510,7 @@
     const nowStamp = Date.now();
     const migratedCols = inferred.migratedLegacyCols || [];
 
-    // 1) A형 시트 행 복원 (구버전 '메모(항목명)' 정규화 + 구버전 고정 열 메모 이관)
+    // 1) A형 시트 행 복원 (구버전 '메모(항목명)' 정규화 + 구버전 고정 열 메모 이관 + 자동배정개수 정규화)
     ws.tab1Rows = rawA.map((src, idx) => {
       const row = {
         _id: `stu_${nowStamp}_${idx}`,
@@ -516,13 +535,15 @@
         if (textVal && !String(row[memoKey] || '').trim()) {
           row[memoKey] = textVal;
         }
-        row[col] = ''; // 수준 칩 칸은 빈 값으로 초기화하여 메모 중심 표와 호환
+        row[col] = '';
       });
 
       if (row['번호'] === undefined || row['번호'] === '') row['번호'] = idx + 1;
       if (row['이름'] === undefined) row['이름'] = '';
       if (row['개별고정활동'] === undefined) row['개별고정활동'] = '';
       if (row['개별고정활동_메모'] === undefined) row['개별고정활동_메모'] = '';
+      const rawAutoCnt = Number(row['자동배정개수']);
+      row['자동배정개수'] = (Number.isFinite(rawAutoCnt) && rawAutoCnt >= 1) ? Math.floor(rawAutoCnt) : 1;
       if (row['종합관찰메모'] === undefined) row['종합관찰메모'] = '';
       return row;
     });
