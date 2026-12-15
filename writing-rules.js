@@ -121,9 +121,10 @@
   // =========================================================================
   // 4. 환각 방지 직책·수상 키워드 및 겹말/번역투 정제 사전
   // =========================================================================
+  // ('대상'은 일반 명사 '대상을 관찰/표현/배열' 오탐 방지를 위해 findHallucinationRoles에서 문맥 판별)
   const HALLUCINATION_ROLES = Object.freeze([
     '학급회장', '학급부회장', '전교회장', '전교부회장', '반장', '부반장',
-    '상장', '수상', '표창', '대상', '최우수상', '우수상', '장려상', '모둠장', '팀장'
+    '상장', '수상', '표창', '최우수상', '우수상', '장려상', '모둠장', '팀장'
   ]);
 
   const REDUNDANT_REPLACE_MAP = Object.freeze({
@@ -141,7 +142,9 @@
   const REDUNDANT_PHRASES = Object.freeze(Object.keys(REDUNDANT_REPLACE_MAP));
 
   // =========================================================================
-  // 5. 초등학교 권장 분량 기준 (하한 80자 / 기본값 100자 / 상한 120자, ±10자 경고 완충)
+  // 5. 초등학교 권장 분량 기준
+  //    - 교과·창체: 하한 80자 / 기본값 100자 / 상한 120자 (±10자 경고 완충)
+  //    - 행동특성·종합의견(행특): 하한 180자 / 기본값 220자 / 상한 280자 (±20자 경고 완충, 3~4문장)
   // =========================================================================
   const SUBJECT_LENGTH_BOUNDS = Object.freeze({
     minChars: 80,
@@ -182,6 +185,54 @@
     }
   });
 
+  // 행동특성·종합의견(행특) 전용 권장 분량 기준 (하한 180자 / 기본값 220자 / 상한 280자, ±20자 경고 완충)
+  const BEHAVIOR_LENGTH_BOUNDS = Object.freeze({
+    minChars: 180,
+    defaultChars: 220,
+    maxChars: 280,
+    warnBuffer: 20,
+    warnMinChars: 160,
+    warnMaxChars: 300,
+    minSentences: 3,
+    maxSentences: 4
+  });
+
+  const BEHAVIOR_DENSITY_RULES = Object.freeze({
+    compact: {
+      label: '간결',
+      minChars: 150,
+      defaultChars: 180,
+      maxChars: 220,
+      warnBuffer: 20,
+      minSentences: 2,
+      maxSentences: 3,
+      isSystemLimit: false,
+      desc: '핵심 생활·교우·성장을 간명하게 종합 (150~220자 권장, 2~3문장)'
+    },
+    standard: {
+      label: '표준',
+      minChars: 180,
+      defaultChars: 220,
+      maxChars: 280,
+      warnBuffer: 20,
+      minSentences: 3,
+      maxSentences: 4,
+      isSystemLimit: false,
+      desc: '기본값 220자를 중심으로 행동특성과 종합의견을 균형 있게 서술 (180~280자 권장, 3~4문장)'
+    },
+    detailed: {
+      label: '상세',
+      minChars: 220,
+      defaultChars: 260,
+      maxChars: 320,
+      warnBuffer: 20,
+      minSentences: 3,
+      maxSentences: 4,
+      isSystemLimit: false,
+      desc: '다양한 관찰 영역과 성장 변화 과정을 풍부하게 종합 서술 (220~320자 권장, 3~4문장)'
+    }
+  });
+
   const MODE_LENGTH_GUIDES = Object.freeze({
     subject: {
       recommendedMin: 80,
@@ -194,7 +245,16 @@
     creative: { recommendedMin: 80, recommendedDefault: 100, recommendedMax: 120, warnBuffer: 10, isSystemLimit: false, note: '창의적 체험활동 권장 기준: 80~120자 (±10자 경고 완충)' },
     creative_auto_club: { recommendedMin: 80, recommendedDefault: 100, recommendedMax: 120, warnBuffer: 10, isSystemLimit: false, note: '창체(자율·동아리) 권장 기준: 80~120자 (±10자 경고 완충)' },
     creative_career: { recommendedMin: 80, recommendedDefault: 100, recommendedMax: 120, warnBuffer: 10, isSystemLimit: false, note: '창체(진로) 권장 기준: 80~120자 (±10자 경고 완충)' },
-    behavior: { recommendedMin: 80, recommendedDefault: 100, recommendedMax: 120, warnBuffer: 10, isSystemLimit: false, note: '행동특성·종합의견 권장 기준: 80~120자 (±10자 경고 완충)' }
+    behavior: {
+      recommendedMin: 180,
+      recommendedDefault: 220,
+      recommendedMax: 280,
+      warnBuffer: 20,
+      minSentences: 3,
+      maxSentences: 4,
+      isSystemLimit: false,
+      note: '행동특성·종합의견 권장 기준: 하한 180자 · 기본값 220자 · 상한 280자 (±20자 경고 완충)'
+    }
   });
 
   // =========================================================================
@@ -530,6 +590,38 @@
     return SUBJECT_BANNED_WORDS.filter((w) => src.includes(w));
   }
 
+  /**
+   * 미입력 직책·수상 환각 문맥 정밀 판별
+   * - 일반 명사 '대상(대상을 관찰/표현/배열)'과 '수상 안전/수상 활동' 오탐 방지
+   */
+  function findHallucinationRoles(text, inputSummary = '') {
+    const t = String(text || '');
+    const inp = String(inputSummary || '');
+    if (!t) return [];
+    const hits = [];
+
+    const sanitizedForPrize = t.replace(/수상\s*(?:안전|구조|활동|레저|스포츠|체험)/g, ' ');
+
+    HALLUCINATION_ROLES.forEach((w) => {
+      if (w === '수상') {
+        if (sanitizedForPrize.includes('수상') && !inp.includes('수상')) {
+          hits.push(w);
+        }
+        return;
+      }
+      if (t.includes(w) && !inp.includes(w)) {
+        hits.push(w);
+      }
+    });
+
+    const prizeDaesangRe = /(?:대회|공모전|전시회|경연|축제)\s*대상|대상(?:을\s*(?:수상|받|차지)|에\s*(?:선정|입상)|으로\s*선정|\s*수상)/;
+    if (prizeDaesangRe.test(t) && !inp.includes('대상')) {
+      hits.push('대상');
+    }
+
+    return hits;
+  }
+
   function findMidClauseEnding(text) {
     const src = String(text || '').trim();
     const m = src.match(RECORD_GUARDRAILS_2026.midClauseEndingRegex);
@@ -572,6 +664,44 @@
 
   function getBehaviorDomainPresets() {
     return [...BEHAVIOR_DOMAIN_PRESETS];
+  }
+
+  /**
+   * 모드(subject | creative | behavior) 및 서술 밀도(compact | standard | detailed)별 권장 분량·문장 수 반환
+   * - 교과(subject) · 창체(creative): 기존 80~120자 (기본 100자, ±10자 완충) 100% 유지
+   * - 행동특성·종합의견(behavior): 전용 180~280자 (기본 220자, ±20자 완충, 3~4문장) 적용
+   */
+  function getLengthBoundsForMode(mode = 'subject', density = 'standard') {
+    const normMode = String(mode || 'subject').trim();
+    const normDensity = Object.prototype.hasOwnProperty.call(BEHAVIOR_DENSITY_RULES, density)
+      ? density
+      : 'standard';
+
+    if (normMode === 'behavior') {
+      const rule = BEHAVIOR_DENSITY_RULES[normDensity] || BEHAVIOR_DENSITY_RULES.standard;
+      return {
+        mode: 'behavior',
+        label: rule.label || '표준',
+        minChars: rule.minChars,
+        defaultChars: rule.defaultChars,
+        maxChars: rule.maxChars,
+        warnBuffer: rule.warnBuffer,
+        minSentences: rule.minSentences || 3,
+        maxSentences: rule.maxSentences || 4
+      };
+    }
+
+    const rule = NARRATIVE_DENSITY_RULES[normDensity] || NARRATIVE_DENSITY_RULES.standard;
+    return {
+      mode: normMode,
+      label: rule.label || '표준',
+      minChars: rule.minChars,
+      defaultChars: rule.defaultChars,
+      maxChars: rule.maxChars,
+      warnBuffer: rule.warnBuffer,
+      minSentences: 1,
+      maxSentences: 2
+    };
   }
 
   function getSentenceGroupingSpec(sentenceCount) {
@@ -710,6 +840,8 @@
     REDUNDANT_PHRASES,
     SUBJECT_LENGTH_BOUNDS,
     NARRATIVE_DENSITY_RULES,
+    BEHAVIOR_LENGTH_BOUNDS,
+    BEHAVIOR_DENSITY_RULES,
     MODE_LENGTH_GUIDES,
     MEMO_STOPWORDS,
     EUMSEUM_ENDINGS,
@@ -730,11 +862,13 @@
     getSubjectsForGrade,
     getDomainsForSubjectAndGrade,
     findSubjectBannedWords,
+    findHallucinationRoles,
     findMidClauseEnding,
     getGrowthAlternative,
     getTeacherVerbs,
     getCreativeAreaSpec,
     getBehaviorDomainPresets,
+    getLengthBoundsForMode,
     getLevelSemanticLabel,
     getSentenceGroupingSpec,
     buildGradeAndLevelGuidance,
