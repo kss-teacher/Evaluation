@@ -4,9 +4,10 @@
  * [역할]
  * - writing-rules.js(SSOT) 기반 6중 검증기(runSixGuards) 및 전체 재검증(revalidateAllTab2Rows)
  * - 2022 개정 교육과정·2026 기재요령·교사 서술어 변주 풀·성장 순화 가이드 동적 프롬프트 조립
+ * - 교과 · 창의적 체험활동(자율·자치 / 동아리 / 진로) · 행동특성·종합의견 일원화 지원
+ * - 창체·행발 빈칸(미참여·미관찰) 셀 자동 제외 프롬프트 및 입력 요약 조립
  * - 문장 설계(Blueprint: 하한 80 / 기본 100 / 상한 120자, ±10자 완충), 수업 활동 배정, 메모 키워드 추출
- * - 학급 유사도 정밀 계산(공백·구두점 정규화 후 100% 동일 판별 및 유사 대상 학생 번호·이름 명시)
- * - 확정 오타 7종·중복 부호·공백 검수 및 타 학생 전체 성명(3글자 이상) 혼입 차단
+ * - 학급 유사도 정밀 계산, 확정 오타 7종·중복 부호·타 학생 성명(3글자 이상) 혼입 차단
  * - 학생별 순차 AI 일괄 생성 루프(runBatchGeneration) 및 응답 정제(extractCleanNarrative)
  */
 (function (global) {
@@ -63,6 +64,7 @@
       },
       MODE_LENGTH_GUIDES: WR.MODE_LENGTH_GUIDES || {
         subject: { recommendedMin: 80, recommendedDefault: 100, recommendedMax: 120, warnBuffer: 10 },
+        creative: { recommendedMin: 80, recommendedDefault: 100, recommendedMax: 120, warnBuffer: 10 },
         creative_auto_club: { recommendedMin: 80, recommendedDefault: 100, recommendedMax: 120, warnBuffer: 10 },
         creative_career: { recommendedMin: 80, recommendedDefault: 100, recommendedMax: 120, warnBuffer: 10 },
         behavior: { recommendedMin: 80, recommendedDefault: 100, recommendedMax: 120, warnBuffer: 10 }
@@ -86,8 +88,29 @@
   const DUPLICATE_PUNCT_OR_SPACE_RE = /\s{2,}|\.\.+|,,+|\.,|,\./;
 
   // =========================================================================
-  // 2. 메모·활동·문장 설계·유사도 유틸리티
+  // 2. 모드 정규화 · 메모 · 활동 · 문장 설계 · 유사도 유틸리티
   // =========================================================================
+  function normalizeWorkspaceMode(rawMode) {
+    const m = String(rawMode || 'subject').trim();
+    if (m === 'creative' || m === 'creative_auto_club' || m === 'creative_career') return 'creative';
+    if (m === 'behavior') return 'behavior';
+    return 'subject';
+  }
+
+  function inferCreativeArea(meta) {
+    const m = meta || {};
+    if (m.creativeArea === 'autonomy' || m.creativeArea === 'club' || m.creativeArea === 'career') {
+      return m.creativeArea;
+    }
+    if (m.mode === 'creative_career') return 'career';
+    return 'autonomy';
+  }
+
+  function normalizeLevelVal(rawLvl) {
+    const s = String(rawLvl == null ? '' : rawLvl).trim();
+    return s === '하' ? '성장' : s;
+  }
+
   function defaultGetItemMemo(row, itemName) {
     if (!row || !itemName) return '';
     const newKey = `${itemName}_메모`;
@@ -116,11 +139,18 @@
     });
   }
 
+  /**
+   * 학생별 관찰 메모 수집
+   * - 교과 모드: 입력된 항목별 메모 + 개별고정활동_메모 + 종합관찰메모
+   * - 창체·행발 모드: 가변 항목 중 실제 메모가 작성된 열만 수집 (빈칸 자동 제외) + 종합관찰메모
+   */
   function defaultCollectStudentMemos(ws, r1) {
     const m = (ws && ws.meta) || {};
+    const normMode = normalizeWorkspaceMode(m.mode);
     const out = [];
     if (!r1) return out;
-    if (m.mode === 'subject') {
+
+    if (normMode === 'subject') {
       getCleanSubjectItems(m).forEach((it) => {
         const txt = defaultGetItemMemo(r1, it.name).trim();
         if (txt) out.push({ label: `${it.name} 메모`, text: txt });
@@ -129,27 +159,43 @@
       if (actMemo) {
         out.push({ label: '수업 활동 관찰 메모', text: actMemo });
       }
-    } else if (m.mode === 'creative_auto_club') {
-      const t1 = String(r1['자율·자치 역할·메모'] || '').trim();
-      if (t1) out.push({ label: '자율·자치 역할·메모', text: t1 });
-    } else if (m.mode === 'creative_career') {
-      const t1 = String(r1['진로 역할·메모'] || '').trim();
-      if (t1) out.push({ label: '진로 역할·메모', text: t1 });
     } else {
-      const t1 = String(r1['구체적 행동 사례'] || '').trim();
-      const t2 = String(r1['성장·변화 메모'] || '').trim();
-      if (t1) out.push({ label: '구체적 행동 사례', text: t1 });
-      if (t2) out.push({ label: '성장·변화 메모', text: t2 });
+      // 창체(자율·동아리·진로) & 행동특성·종합의견: 가변 항목 중 값이 있는 칸만 수집
+      getCleanSubjectItems(m).forEach((it) => {
+        const txt = defaultGetItemMemo(r1, it.name).trim();
+        if (txt) out.push({ label: `${it.name} 관찰`, text: txt });
+      });
+
+      // 구버전 시트 하위 호환 폴백 (가변 항목 메모가 전혀 없을 때만 확인)
+      if (!out.length) {
+        const legacyFields = [
+          { key: '자율·자치 역할·메모', label: '자율·자치 역할·메모' },
+          { key: '진로 역할·메모', label: '진로 역할·메모' },
+          { key: '구체적 행동 사례', label: '구체적 행동 사례' },
+          { key: '성장·변화 메모', label: '성장·변화 메모' }
+        ];
+        legacyFields.forEach((f) => {
+          const v = String(r1[f.key] || '').trim();
+          if (v) out.push({ label: f.label, text: v });
+        });
+      }
     }
+
     const gen = String(r1['종합관찰메모'] || '').trim();
     if (gen) out.push({ label: '종합관찰메모', text: gen });
     return out;
   }
 
+  /**
+   * 탭 2 입력 요약 및 AI 프롬프트용 [입력 요약] 생성
+   * - 창체·행발 모드에서는 수준과 메모가 모두 비어 있는 열(미참여·미관찰)을 완전히 제외
+   */
   function defaultBuildRowInputSummary(ws, r1) {
     const m = (ws && ws.meta) || {};
+    const normMode = normalizeWorkspaceMode(m.mode);
     if (!r1) return '';
-    if (m.mode === 'subject') {
+
+    if (normMode === 'subject') {
       const cleanItems = getCleanSubjectItems(m);
       const parts = cleanItems.map((it) => {
         const memo = defaultGetItemMemo(r1, it.name).trim();
@@ -167,13 +213,44 @@
       }
       return parts.join(' | ');
     }
-    if (m.mode === 'creative_auto_club') {
-      return `자율[${r1['자율·자치 활동'] || '-'}/${r1['자율·자치 참여도'] || '-'}${r1['자율·자치 역할·메모'] ? '/' + r1['자율·자치 역할·메모'] : ''}] · 동아리[${r1['동아리명'] || m.clubName || '-'}]`;
+
+    // 창체 · 행발: 실제 입력된 항목(수준 또는 메모)만 추려서 요약 조립
+    const cleanItems = getCleanSubjectItems(m);
+    const parts = [];
+
+    cleanItems.forEach((it) => {
+      const lvl = normalizeLevelVal(r1[it.name]);
+      const memo = defaultGetItemMemo(r1, it.name).trim();
+      if (!lvl && !memo) return; // 미참여·미관찰 빈칸 자동 제외
+
+      if (lvl && memo) {
+        parts.push(`${it.name}:${lvl}(${memo})`);
+      } else if (memo) {
+        parts.push(`${it.name}(${memo})`);
+      } else if (lvl) {
+        parts.push(`${it.name}:${lvl}`);
+      }
+    });
+
+    // 구버전 시트 하위 호환 폴백
+    if (!parts.length) {
+      if (String(r1['자율·자치 활동'] || '').trim() || String(r1['자율·자치 역할·메모'] || '').trim()) {
+        parts.push(`자율[${r1['자율·자치 활동'] || '-'}/${r1['자율·자치 참여도'] || '-'}${r1['자율·자치 역할·메모'] ? '/' + r1['자율·자치 역할·메모'] : ''}]`);
+      }
+      if (String(r1['진로 흥미·특기'] || '').trim() || String(r1['진로 활동'] || '').trim() || String(r1['진로 역할·메모'] || '').trim()) {
+        parts.push(`진로[${r1['진로 흥미·특기'] || '-'} · ${r1['진로 활동'] || '-'}${r1['진로 역할·메모'] ? '/' + r1['진로 역할·메모'] : ''}]`);
+      }
+      if (String(r1['구체적 행동 사례'] || '').trim() || String(r1['성장·변화 메모'] || '').trim()) {
+        parts.push(`행동[${r1['구체적 행동 사례'] || '-'} · ${r1['성장·변화 메모'] || ''}]`);
+      }
     }
-    if (m.mode === 'creative_career') {
-      return `흥미[${r1['진로 흥미·특기'] || '-'}] · 활동[${r1['진로 활동'] || '-'}${r1['진로 역할·메모'] ? '/' + r1['진로 역할·메모'] : ''}]`;
+
+    const gen = String(r1['종합관찰메모'] || '').trim();
+    if (gen) {
+      parts.push(`종합:${gen}`);
     }
-    return `사례[${r1['구체적 행동 사례'] || '-'}] · 성장[${r1['성장·변화 유형'] || '없음'} ${r1['성장·변화 메모'] || ''}]`;
+
+    return parts.length ? parts.join(' | ') : '관찰 기록 없음';
   }
 
   function extractMemoKeywords(memos, itemNames = []) {
@@ -199,7 +276,6 @@
     const count = Math.max(1, Number(itemCount) || 1);
     const chars = Math.max(0, Number(totalMemoChars) || 0);
 
-    // 불필요한 문장 수 부풀림과 장황한 서술을 줄이기 위해 1~3문장 중심으로 간결하게 산정
     let sentences = 1;
     if (chars >= 180 || count >= 6) {
       sentences = 3;
@@ -209,12 +285,10 @@
       sentences = 1;
     }
 
-    // 80~120자 분량에서는 1~2문장 모두 자연스러운 정상 범위로 허용
     const minSentences = sentences >= 3 ? 2 : 1;
     const maxSentences = sentences >= 3 ? 3 : 2;
     const sentRangeText = minSentences !== maxSentences ? `${minSentences}~${maxSentences}` : `${sentences}`;
 
-    // writing-rules.js의 문장 수별 묶음·연결 기준([2,2], [3,2], [3,3], '-고,' + '-며') 반영
     const groupingSpec = typeof WR.getSentenceGroupingSpec === 'function'
       ? WR.getSentenceGroupingSpec(sentences)
       : {
@@ -231,7 +305,6 @@
       ? `${sentRangeText}문장 ('~고, ~며' 자연 연결)`
       : groupingSpec.label;
 
-    // 제안서 합의 기준: 하한 80자 · 기본값(권장 기준) 100자 · 상한 120자 (±10자 경고 완충)
     const minChars = Number(rule.minChars || LENGTH_BOUNDS.minChars) || 80;
     const defaultChars = Number(rule.defaultChars || LENGTH_BOUNDS.defaultChars) || 100;
     const maxChars = Number(rule.maxChars || LENGTH_BOUNDS.maxChars) || 120;
@@ -255,7 +328,6 @@
   }
 
   function assignActivitiesForStudent(meta, r1, idx) {
-    // 개별고정활동이 지정되어 있으면 최우선 배정 (쉼표 구분 복수 활동 지원)
     const rawFixed = r1 && String(r1['개별고정활동'] || '').trim();
     if (rawFixed && rawFixed !== '(자동 배정)') {
       const parsedFixed = Array.from(new Set(
@@ -320,6 +392,7 @@
     const warnings = [];
     const t = String(text || '').trim();
     const m = (ws && ws.meta) || {};
+    const normMode = normalizeWorkspaceMode(m.mode);
 
     if (!t) {
       return {
@@ -365,13 +438,12 @@
     const memos = collectMemos(ws, r1);
     const bp = spec && spec.blueprint ? spec.blueprint : null;
     const cleanItems = getCleanSubjectItems(m);
-    const modeGuide = MODE_LENGTH_GUIDES[m.mode] || MODE_LENGTH_GUIDES.subject;
+    const modeGuide = MODE_LENGTH_GUIDES[m.mode] || MODE_LENGTH_GUIDES[normMode] || MODE_LENGTH_GUIDES.subject;
     const minChars = bp ? bp.minChars : (modeGuide.recommendedMin || LENGTH_BOUNDS.minChars || 80);
     const defaultChars = bp ? bp.defaultChars : (modeGuide.recommendedDefault || LENGTH_BOUNDS.defaultChars || 100);
     const maxChars = bp ? bp.maxChars : (modeGuide.recommendedMax || LENGTH_BOUNDS.maxChars || 120);
     const warnBuffer = bp ? bp.warnBuffer : (modeGuide.warnBuffer || LENGTH_BOUNDS.warnBuffer || 10);
 
-    // ±10자 완충 구간(70~79자, 121~130자)은 경고, 70자 미만 또는 130자 초과는 오류로 판정
     if (t.length < minChars - warnBuffer) {
       errors.push(`[A] 글자수 부족 (${t.length}자 / 하한 ${minChars}자, 기본 ${defaultChars}자)`);
     } else if (t.length < minChars) {
@@ -398,7 +470,7 @@
     let activityMissing = false;
     const missingActivities = [];
     const acts = (spec && spec.assignedActivities) || [];
-    if (m.mode === 'subject' && acts.length) {
+    if ((normMode === 'subject' || normMode === 'creative') && acts.length) {
       acts.forEach((act) => {
         const coreWords = String(act).replace(/활동|놀이|하기|수업/g, '').trim().split(/\s+/).filter((w) => w.length >= 2);
         const hit = t.includes(act) || (coreWords.length > 0 && coreWords.some((w) => t.includes(w)));
@@ -411,7 +483,7 @@
     }
 
     let sourceCopyHigh = false;
-    if (m.mode === 'subject' && cleanItems.length) {
+    if (normMode === 'subject' && cleanItems.length) {
       const srcTokens = cleanItems
         .map((x) => x.name)
         .join(' ')
@@ -419,7 +491,6 @@
         .split(/\s+/)
         .filter((w) => w.length >= 2);
       const uniq = Array.from(new Set(srcTokens));
-      // 짧은 교과 핵심어(덧셈·뺄셈·계산·원리 등) 오탐을 막기 위해 고유 단어 12개 이상의 긴 문장형 기준일 때만 검사
       if (uniq.length >= 12) {
         const hitCnt = uniq.filter((w) => t.includes(w)).length;
         if (hitCnt / uniq.length >= 0.75) {
@@ -431,7 +502,7 @@
 
     // [B] 2026 기재금지어 & 교과 지양어 & 시제/부정어
     FORBIDDEN_2026.forEach((w) => { if (t.includes(w)) errors.push(`[B] 기재금지어 '${w}'`); });
-    if (m.mode === 'subject') {
+    if (normMode === 'subject') {
       if (/^이는\s?/.test(t)) errors.push("[B] '이는~' 시작 금지");
       const bannedHits = typeof WR.findSubjectBannedWords === 'function'
         ? WR.findSubjectBannedWords(t)
@@ -443,12 +514,12 @@
 
     // [C] 낙인 표현 및 성취 불일치
     STIGMA_WORDS.forEach((w) => { if (t.includes(w)) errors.push(`[C] 낙인 표현 '${w}'`); });
-    if (m.mode === 'subject' && r1 && cleanItems.length && cleanItems.every((it) => r1[it.name] === '상') && /노력이 필요/.test(t)) {
+    if (normMode === 'subject' && r1 && cleanItems.length && cleanItems.every((it) => r1[it.name] === '상') && /노력이 필요/.test(t)) {
       warnings.push("[C] 전체 '상'인데 '노력이 필요' 혼입");
     }
 
     // [D] 구문 구조
-    if (m.mode === 'subject') {
+    if (normMode === 'subject') {
       const midHit = typeof WR.findMidClauseEnding === 'function'
         ? WR.findMidClauseEnding(t)
         : t.match(GUARDRAILS_2026.midClauseEndingRegex);
@@ -462,7 +533,6 @@
         const maxSents = bp.maxSentences || Math.max(2, bp.sentences || 2);
 
         if (t.length <= 130) {
-          // 80~120자(완충 포함 130자 이하) 분량에서는 1~2문장 모두 정상 통과
           if (sents.length > maxSents) {
             warnings.push(`[D] 문장이 너무 잘게 나뉨 (${sents.length}문장 · ${minSents}~${maxSents}문장 권장)`);
           }
@@ -472,7 +542,7 @@
       }
     }
 
-    // [E] 겹말/번역투 & 학급 유사도 (유사 대상 학생 번호·이름 명시)
+    // [E] 겹말/번역투 & 학급 유사도
     REDUNDANT_PHRASES.forEach((p) => { if (t.includes(p)) warnings.push(`[E] 겹말/번역투 '${p}'`); });
 
     let maxSim = 0;
@@ -559,6 +629,7 @@
     if (typeof ctx.syncTab2RowsFromTab1 === 'function') ctx.syncTab2RowsFromTab1();
 
     const ws = ctx.state.ws;
+    const normMode = normalizeWorkspaceMode(ws.meta && ws.meta.mode);
     const collectMemos = ctx.collectStudentMemos || defaultCollectStudentMemos;
     const peerEntries = (ws.tab2Rows || []).map((r2, i) => {
       const no = r2['번호'] !== undefined && r2['번호'] !== '' ? r2['번호'] : (i + 1);
@@ -578,10 +649,12 @@
       const otherPeers = peerEntries.filter((_, i) => i !== idx);
       const memos = collectMemos(ws, r1);
       const totalMemoChars = memos.reduce((acc, x) => acc + x.text.length, 0);
-      const bp = ws.meta.mode === 'subject'
+      const bp = normMode === 'subject'
         ? computeSentenceBlueprint(getCleanSubjectItems(ws.meta).length, totalMemoChars, ws.meta.narrativeDensity || 'standard')
         : null;
-      const acts = ws.meta.mode === 'subject' ? assignActivitiesForStudent(ws.meta, r1, idx) : [];
+      const acts = (normMode === 'subject' || normMode === 'creative')
+        ? assignActivitiesForStudent(ws.meta, r1, idx)
+        : [];
       r2._guardDetail = runSixGuards(ws, r1, disp, { blueprint: bp, assignedActivities: acts }, otherPeers, {
         collectStudentMemos: ctx.collectStudentMemos,
         buildRowInputSummary: ctx.buildRowInputSummary
@@ -614,7 +687,6 @@
     cleaned = cleaned.replace(/^["']|["']$/g, '').trim();
     if (!cleaned) return '';
 
-    // writing-rules.js(SSOT) 3단 필터 기반 '-고'/'-며' 쉼표 보정 연동 (비연결어미·짧은 밀착 동사구 보호)
     if (typeof WR.normalizeGoMyeoComma === 'function') {
       cleaned = WR.normalizeGoMyeoComma(cleaned);
     } else {
@@ -647,30 +719,36 @@
 
     const m = (ws && ws.meta) || {};
     const grade = Number(m.grade) || 3;
-    const mode = m.mode || 'subject';
+    const normMode = normalizeWorkspaceMode(m.mode);
+    const creativeArea = inferCreativeArea(m);
     const memos = collectMemos(ws, r1);
     const totalMemoChars = memos.reduce((acc, x) => acc + x.text.length, 0);
     const cleanItems = getCleanSubjectItems(m);
-    const bp = mode === 'subject'
+    const bp = normMode === 'subject'
       ? computeSentenceBlueprint(cleanItems.length, totalMemoChars, m.narrativeDensity || 'standard')
       : null;
-    const acts = mode === 'subject' ? assignActivitiesForStudent(m, r1, idx) : [];
-    const modeGuide = MODE_LENGTH_GUIDES[mode] || MODE_LENGTH_GUIDES.subject;
+    const acts = (normMode === 'subject' || normMode === 'creative')
+      ? assignActivitiesForStudent(m, r1, idx)
+      : [];
+    const modeGuide = MODE_LENGTH_GUIDES[m.mode] || MODE_LENGTH_GUIDES[normMode] || MODE_LENGTH_GUIDES.subject;
     const minChars = bp ? bp.minChars : (modeGuide.recommendedMin || LENGTH_BOUNDS.minChars || 80);
     const defaultChars = bp ? bp.defaultChars : (modeGuide.recommendedDefault || LENGTH_BOUNDS.defaultChars || 100);
     const maxChars = bp ? bp.maxChars : (modeGuide.recommendedMax || LENGTH_BOUNDS.maxChars || 120);
 
-    // 1) 2022 개정 교육과정 영역 조회 (사용자 설정 평가영역 우선, 없으면 공식 영역)
+    // 1) 2022 개정 교육과정 영역 조회
     const customDomain = String(m.domain || '').trim();
     const domains = customDomain
       ? [customDomain]
-      : ((mode === 'subject' && typeof WR.getDomainsForSubjectAndGrade === 'function')
+      : ((normMode === 'subject' && typeof WR.getDomainsForSubjectAndGrade === 'function')
         ? WR.getDomainsForSubjectAndGrade(m.subject, grade)
         : []);
 
-    // 2) 교과·모드별 교사 서술어 변주 풀 회전 추천 (학급 내 표현 중복 방지)
+    // 2) 교과·창체 영역·행발별 교사 서술어 변주 풀 회전 추천
+    const verbKey = normMode === 'subject'
+      ? m.subject
+      : (normMode === 'creative' ? creativeArea : 'behavior');
     const verbPool = typeof WR.getTeacherVerbs === 'function'
-      ? WR.getTeacherVerbs(mode === 'subject' ? m.subject : mode)
+      ? WR.getTeacherVerbs(verbKey)
       : [];
     const rotatedVerbs = verbPool.length
       ? verbPool.map((_, i) => verbPool[(i + idx) % verbPool.length]).slice(0, 3)
@@ -689,27 +767,34 @@
       });
     }
 
-    const modeLabelMap = {
-      subject: `교과학습발달상황 (${m.subject || '교과'})`,
-      creative_auto_club: '창의적 체험활동 (자율·자치 및 동아리활동)',
-      creative_career: '창의적 체험활동 (진로활동)',
-      behavior: '행동특성 및 종합의견'
+    const creativeAreaLabelMap = {
+      autonomy: '창의적 체험활동 (자율·자치활동)',
+      club: '창의적 체험활동 (동아리활동)',
+      career: '창의적 체험활동 (진로활동)'
     };
+    const domainLabel = normMode === 'subject'
+      ? `교과학습발달상황 (${m.subject || '교과'})`
+      : normMode === 'creative'
+        ? (creativeAreaLabelMap[creativeArea] || '창의적 체험활동')
+        : '행동특성 및 종합의견';
 
     const forbiddenSample = FORBIDDEN_2026.slice(0, 14).join(', ');
-    const bannedSubjectRule = mode === 'subject'
+    const bannedSubjectRule = normMode === 'subject'
       ? `\n- 교과 세특 지양어(${SUBJECT_BANNED_WORDS.join(', ')}) 사용 금지 (단, ${SUBJECT_BANNED_EXCEPTIONS.join('·')} 등 교육과정 복합어는 허용). 문두 '이는 ' 시작 금지.`
       : '';
 
-    // 1-1단계 반영: 학년군 및 성취수준별 서술 결 가이드 생성
-    const primaryLevel = mode === 'subject' && cleanItems[0] ? r1[cleanItems[0].name] : '';
+    // 학년군 및 수준별 서술 결 가이드 생성
+    const firstLevelItem = normMode === 'subject'
+      ? cleanItems[0]
+      : cleanItems.find((it) => Boolean(normalizeLevelVal(r1[it.name])));
+    const primaryLevel = firstLevelItem ? normalizeLevelVal(r1[firstLevelItem.name]) : '';
     const gradeLevelGuidance = typeof WR.buildGradeAndLevelGuidance === 'function'
       ? WR.buildGradeAndLevelGuidance(grade, primaryLevel)
       : '';
 
     const systemInstruction = `당신은 대한민국 공립 초등학교 ${grade}학년 담임교사다.
 [2026학년도 초등학교 학교생활기록부 기재요령 및 2022 개정 교육과정 준수]
-- 영역: ${modeLabelMap[mode] || '수행평가'}${domains.length ? ` (2022 개정 영역: ${domains.join(', ')})` : ''}
+- 영역: ${domainLabel}${domains.length ? ` (2022 개정 영역: ${domains.join(', ')})` : ''}
 - 문체: 자연스러운 초등 담임교사 관찰 서술, 표준 명사형 어미(음슴체: ~함, ~임, ~보임, ~나감, ~돋보임.)로 끝맺음. 하십시오/해요체 및 과거형(~했음, ~였음) 금지.
 - 길이 및 호흡: 기본 ${defaultChars}자(하한 ${minChars}자 ~ 상한 ${maxChars}자, ±10자 완충)에 맞추어 한 문장을 짧고 간결하게 작성.
 - 문장 수 및 연결 방식 규칙:
@@ -722,26 +807,52 @@
 - 사실 기반: 입력되지 않은 직책(회장·대표)·수상·상장 창작(환각) 금지. 부정적 낙인 대신 성장 지향적·교육적 표현 사용.
 - 출력 형식: 인사말·설명·따옴표·JSON 없이 오직 완성된 평가문 텍스트만 출력하라.`;
 
+    const summaryText = buildSummary(ws, r1);
     const memoLines = memos.length
       ? memos.map((x) => `- ${x.label}: ${x.text}`).join('\n')
       : '- 별도 관찰 메모 없음 (입력된 성취 수준과 활동 맥락을 자연스럽게 반영)';
 
     const promptParts = [
       `[학생 정보] ${grade}학년 ${r1['이름'] || ''} (${r1['번호'] || idx + 1}번)`,
-      `[입력 요약] ${buildSummary(ws, r1)}`,
+      `[입력 요약] ${summaryText}`,
       `[교사 관찰 메모]\n${memoLines}`
     ];
 
-    // 2단계 평가 설정 마법사 확장 필드 지원 (성취기준·평가기준)
-    if (mode === 'subject' && String(m.achievementStandard || '').trim()) {
-      promptParts.push(`[성취기준]\n${String(m.achievementStandard).trim()}`);
-    }
-    if (mode === 'subject' && String(m.evalCriteria || '').trim()) {
-      promptParts.push(`[평가기준 핵심] ${String(m.evalCriteria).trim()}`);
+    if (normMode === 'subject') {
+      if (String(m.achievementStandard || '').trim()) {
+        promptParts.push(`[성취기준]\n${String(m.achievementStandard).trim()}`);
+      }
+      if (String(m.evalCriteria || '').trim()) {
+        promptParts.push(`[평가기준 핵심] ${String(m.evalCriteria).trim()}`);
+      }
+    } else if (normMode === 'creative') {
+      const subCfg = (m.creativeSubConfigs && m.creativeSubConfigs[creativeArea]) || {};
+      if (creativeArea === 'club') {
+        const clubName = String(m.clubName || subCfg.topic || m.creativeTopic || '').trim();
+        const clubIntro = String(m.clubActivityDesc || subCfg.clubIntro || '').trim();
+        const clubType = String(m.clubType || subCfg.clubType || '').trim();
+        if (clubName) {
+          promptParts.push(`[동아리명] ${clubName}${clubType ? ` (${clubType})` : ''}`);
+        }
+        if (clubIntro) {
+          promptParts.push(`[동아리 활동 소개] ${clubIntro}`);
+        }
+      } else {
+        const topic = String(m.creativeTopic || subCfg.topic || '').trim();
+        if (topic) {
+          promptParts.push(`[${creativeArea === 'career' ? '진로 중점 활동' : '학기 중점 주제'}] ${topic}`);
+        }
+      }
+      promptParts.push('[미입력 항목 자동 제외 원칙] 위에 제시된 활동·관찰 기록만 바탕으로 자연스럽게 서술하라. 제시되지 않은 다른 활동(빈칸·미참여)은 절대로 언급하거나 추측하여 지어내지 마라.');
+    } else if (normMode === 'behavior') {
+      if (String(m.behaviorFocus || '').trim()) {
+        promptParts.push(`[학급 생활지도 · 핵심 관찰 초점] ${String(m.behaviorFocus).trim()}`);
+      }
+      promptParts.push('[미입력 항목 자동 제외 · 성장 순화 원칙] 위에 제시된 관찰 영역과 메모만 바탕으로 학생의 행동특성을 종합적으로 서술하라. 제시되지 않은 영역(빈칸)은 언급하지 말며, 보완이 필요한 행동 특성이 기록된 경우 낙인 표현 없이 변화 가능성과 성장 방향을 함께 담아 교육적으로 서술하라.');
     }
 
-    if (acts.length) promptParts.push(`[참고 수업 활동] ${acts.join(', ')}`);
-    if (gradeLevelGuidance) promptParts.push(`[학년·성취수준 서술 가이드] ${gradeLevelGuidance}`);
+    if (acts.length) promptParts.push(`[참고 활동] ${acts.join(', ')}`);
+    if (gradeLevelGuidance) promptParts.push(`[학년·수준 서술 가이드] ${gradeLevelGuidance}`);
     if (bp) {
       const sentRangeLabel = bp.minSentences && bp.maxSentences && bp.minSentences !== bp.maxSentences
         ? `${bp.minSentences}~${bp.maxSentences}문장(흐름에 맞게 자연 선택)`
@@ -797,6 +908,7 @@
 
     const myEpoch = state.workspaceEpoch;
     const usedEndings = [];
+    const normMode = normalizeWorkspaceMode(state.ws.meta && state.ws.meta.mode);
     const cleanItems = getCleanSubjectItems(state.ws.meta);
     let successCount = 0;
 
@@ -823,13 +935,16 @@
         if (res && res.ok && res.text && r2) {
           const extracted = extractCleanNarrative(res.text);
           const collectMemos = ctx.collectStudentMemos || defaultCollectStudentMemos;
+          const firstLvlItem = normMode === 'subject'
+            ? cleanItems[0]
+            : cleanItems.find((it) => Boolean(normalizeLevelVal(r1[it.name])));
           const cleaned = typeof WR.polishTeacherNarrative === 'function'
             ? WR.polishTeacherNarrative(extracted, {
-                mode: state.ws.meta.mode,
+                mode: normMode,
                 grade: state.ws.meta.grade,
                 subject: state.ws.meta.subject,
                 memos: collectMemos(state.ws, r1),
-                level: cleanItems[0] ? r1[cleanItems[0].name] : ''
+                level: firstLvlItem ? normalizeLevelVal(r1[firstLvlItem.name]) : ''
               })
             : extracted;
 
@@ -878,6 +993,7 @@
     runSixGuards,
     revalidateAllTab2Rows,
     extractCleanNarrative,
+    collectStudentMemos: defaultCollectStudentMemos,
     buildRowInputSummary: defaultBuildRowInputSummary,
     buildAiPromptForStudent,
     runBatchGeneration
