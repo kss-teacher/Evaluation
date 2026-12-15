@@ -2,7 +2,7 @@
  * 초등 수행평가·창체·행발 한국어 규칙 및 교육과정 상수 모음 (writing-rules.js)
  * - 기준: 2022 개정 초등학교 교육과정(1~6학년 전 학년 적용, 국교위 고시 제2026-1호 수시개정 반영) & 2026학년도 초등학교 학교생활기록부 기재요령
  * - 규범: 국립국어원 표준국어대사전 · 한글 맞춤법(문장 부호 규정) 형태론적 판별·정제 엔진
- * - 역할: 화면·흐름 제어(index.html), 생성 엔진(ai-engine.js), 교정 엔진(repair-engine.js)이 공통 참조하는 단일 규칙 저장소(SSOT)
+ * - 역할: 화면·흐름 제어(index.html/app.js), 생성 엔진(ai-engine.js), 교정 엔진(repair-engine.js)이 공통 참조하는 단일 규칙 저장소(SSOT)
  */
 (function (global) {
   'use strict';
@@ -252,6 +252,11 @@
     '관찰하고 기록하며', '관찰하고 기록함'
   ]);
 
+  // 빠른 O(1) 조회용 Set
+  const SINGLE_CHAR_EUMSEUM_SET = new Set(SINGLE_CHAR_EUMSEUM_ENDINGS);
+  const NON_PREDICATE_NOUN_SET = new Set(NON_PREDICATE_M_NOUNS);
+  const NON_CONNECTIVE_GO_SET = new Set(NON_CONNECTIVE_GO_WORDS);
+
   // 교과·영역별 자연스러운 교사 관찰 서술어 변주 풀 (반복 어미 방지)
   const TEACHER_VERB_BANK = Object.freeze({
     '국어': ['끝까지 경청하며 소통함', '근거를 들어 조리 있게 표현함', '중심 내용을 정확히 파악하여 정리함', '바른 문장으로 자신의 생각을 씀'],
@@ -370,6 +375,72 @@
     Object.freeze({ name: '수업 태도·발표', category: '과정·기능' }),
     Object.freeze({ name: '교우 관계·배려', category: '가치·태도' })
   ]);
+
+  // =========================================================================
+  // 7. 문장 연결 규칙 & 2026 생기부 검증 가드레일 상수 (SSOT)
+  // =========================================================================
+  const SENTENCE_CONNECTION_RULES = Object.freeze({
+    shortChainMaxSentences: 3,
+    guidanceByGradeBand: Object.freeze({
+      '1-2': '1~2학년군: 기초 학습 습관과 학교생활 적응, 구체적 활동 참여 모습을 따뜻하고 명료하게 서술',
+      '3-4': '3~4학년군: 교과 핵심 개념 이해와 탐구 과정, 또래와의 협력적 태도를 균형 있게 서술',
+      '5-6': '5~6학년군: 자기주도적 탐구 역량, 근거 기반 표현력, 성찰과 성장 과정을 구체적으로 서술'
+    }),
+    guidanceByLevel: Object.freeze({
+      '상': '성취수준 상: 핵심 개념을 깊이 이해하고 스스로 응용·확장하며 주도적으로 수행하는 강점 중심 서술',
+      '중': '성취수준 중: 학습 목표를 성실히 이해하고 활동 과정에 꾸준히 참여하며 안정적으로 수행하는 모습 서술',
+      '성장': '성장 단계: 교사의 안내와 연습을 바탕으로 개념을 차근차근 익히며 점차 발전하는 변화 과정 중심 서술',
+      '지원': '지원 단계: 기초 원리를 단계별로 익히며 교사의 격려 속에 과제에 끝까지 참여하려는 긍정적 태도 중심 서술'
+    })
+  });
+
+  const RECORD_GUARDRAILS_2026 = Object.freeze({
+    awardAndInstitutionTerms: CAUTION_TERMS_2026,
+    forbiddenSymbolsRegex: /[①-⑮★☆♥♡※◆◇■□●○▲△▶▷☞☎]/,
+    midClauseEndingRegex: /(?:[가-힣]{1,3}\s+(?:감|함|임|됨|봄|옴|냄|씀)|(?!(?:사물함|보관함|우편함|교구함|준비물함|도서함|포함),)[가-힣]*(?:[가-힣]함|[가-힣]됨|나감|보임|지님|읽음|여김|익힘|이룸|갖춤|돋보임|기대됨|뛰어남|우수함|두드러짐|알아냄|나타냄|드러냄|있음|없음|높음|낮음|많음|적음|좋음|깊음|넓음|바름|다름|같음)),\s+/,
+    validEndWithDotRegex: new RegExp(`[가-힣](?:${EUMSEUM_ENDINGS.join('|')})\\.$`),
+    pastTenseEndingRegex: /(?:이었음|였음|했음|되었음)(?:[.,\s]|$)/,
+    politeEndingRegex: /(?:합니다|습니다|해요|이에요|예요|입니다)(?:[.!?\s]|$)/,
+    negativePhraseRegex: /(?:못함|부족함|미흡함)/,
+    duplicateGoRegex: /고,\s*[^.]+고,/
+  });
+
+  // =========================================================================
+  // 8. 형태론적 음슴체 종결 판별 · 구문 정제 · 교육과정 조회 함수
+  // =========================================================================
+  /**
+   * 한글 음절의 종성이 명사형 전성어미 '-(으)ㅁ' 계열(ㅁ: 16, ㄻ: 10)인지 유니코드 분해 판별
+   */
+  function hasEumseumJongseong(ch) {
+    const s = String(ch || '');
+    if (!s) return false;
+    const code = s.charCodeAt(s.length - 1);
+    if (code < 0xac00 || code > 0xd7a3) return false;
+    const jong = (code - 0xac00) % 28;
+    return jong === 16 || jong === 10;
+  }
+
+  /**
+   * 문장 끝맺음이 표준국어대사전 기반 용언 명사형 전성어미 '-(으)ㅁ' + 마침표(.) 종결인지 검증
+   * - '읽고 씀.', '다져 감.', '자라남.', '만듦.' 등 정상 용언 명사형 통과
+   * - '마음.', '그림.', '사물함.' 등 순수 체언(명사) 단독 종결은 차단
+   */
+  function isValidEumseumEnding(rawText) {
+    const src = String(rawText || '').trim();
+    if (!src || !/\.$/.test(src)) return false;
+
+    const body = src.slice(0, -1).trim();
+    const lastTokenMatch = body.match(/([가-힣]+)$/);
+    if (!lastTokenMatch) return false;
+
+    const lastWord = lastTokenMatch[1];
+    if (NON_PREDICATE_NOUN_SET.has(lastWord)) return false;
+    if (lastWord.length === 1) {
+      return SINGLE_CHAR_EUMSEUM_SET.has(lastWord);
+    }
+    return hasEumseumJongseong(lastWord);
+  }
+
   function normalizeGoMyeoComma(rawText) {
     let text = String(rawText || '').trim();
     if (!text) return '';
@@ -519,11 +590,6 @@
   function getBehaviorDomainPresets() {
     return [...BEHAVIOR_DOMAIN_PRESETS];
   }
-    if (subjectOrMode === 'behavior') {
-      return [...TEACHER_VERB_BANK['행발']];
-    }
-    return [...TEACHER_VERB_BANK['창체']];
-  }
 
   /**
    * 문장 수에 따른 묶음 구조([2,2], [3,2], [3,3]) 및 연결 방식 가이드 반환
@@ -592,7 +658,7 @@
    * - 관찰 근거 없는 상투적 자동 생성 제거 (빈 입력 시 빈 문자열 반환)
    * - 3단 필터 기반 normalizeGoMyeoComma 및 명시적 치환 사전(REDUNDANT_REPLACE_MAP) 적용
    */
-  function polishTeacherNarrative(rawText, options = {}) {
+  function polishTeacherNarrative(rawText) {
     let text = String(rawText || '').trim();
     if (!text) return '';
 
