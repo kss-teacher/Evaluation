@@ -91,6 +91,8 @@
       locked: false,
       meta: {
         mode: 'subject',
+        creativeArea: 'autonomy',
+        creativeSubConfigs: {},
         year: new Date().getFullYear(),
         semester: 2,
         grade: 3,
@@ -106,13 +108,41 @@
           { id: 'it_2', name: '읽기·쓰기', category: '지식·이해' }
         ],
         activities: [],
-        clubName: CREATIVE_DEFAULTS.clubName,
-        clubActivityDesc: CREATIVE_DEFAULTS.clubActivityDesc
+        clubName: '',
+        clubActivityDesc: ''
       },
       tab1Rows: [],
       tab2Rows: []
     }
   };
+
+  function normalizeWorkspaceMode(rawMode) {
+    const m = String(rawMode || 'subject').trim();
+    if (m === 'creative' || m === 'creative_auto_club' || m === 'creative_career') return 'creative';
+    if (m === 'behavior') return 'behavior';
+    return 'subject';
+  }
+
+  function inferCreativeAreaFromMeta(meta) {
+    const m = meta || {};
+    if (m.creativeArea === 'autonomy' || m.creativeArea === 'club' || m.creativeArea === 'career') {
+      return m.creativeArea;
+    }
+    if (m.mode === 'creative_career') return 'career';
+    return 'autonomy';
+  }
+
+  function normalizeLoadedWorkspaceMeta() {
+    if (!state.ws || !state.ws.meta) return;
+    const m = state.ws.meta;
+    const rawMode = String(m.mode || 'subject').trim();
+    m.mode = normalizeWorkspaceMode(rawMode);
+    if (m.mode === 'creative') {
+      m.creativeArea = inferCreativeAreaFromMeta({ ...m, mode: rawMode });
+    } else if (!m.creativeArea) {
+      m.creativeArea = 'autonomy';
+    }
+  }
 
   // GAS 웹앱 통신 및 Gemini 직접 호출·자동 폴백 (api-io.js 위임)
   const callGasApi = typeof API.createGasCaller === 'function'
@@ -125,6 +155,7 @@
   function loadLocal() {
     if (typeof API.loadLocal === 'function') {
       API.loadLocal(state, { sanitizeEvalItemsList });
+      normalizeLoadedWorkspaceMeta();
     }
   }
 
@@ -338,10 +369,14 @@
   }
 
   function collectStudentMemos(ws, r1) {
+    if (global.AiEngine && typeof global.AiEngine.collectStudentMemos === 'function') {
+      return global.AiEngine.collectStudentMemos(ws, r1);
+    }
     const m = (ws && ws.meta) || {};
+    const normMode = normalizeWorkspaceMode(m.mode);
     const out = [];
     if (!r1) return out;
-    if (m.mode === 'subject') {
+    if (normMode === 'subject') {
       sanitizeEvalItemsList(m.items).forEach((it) => {
         const txt = getItemMemo(r1, it.name).trim();
         if (txt) out.push({ label: `${it.name} 메모`, text: txt });
@@ -350,17 +385,11 @@
       if (actMemo) {
         out.push({ label: '수업 활동 관찰 메모', text: actMemo });
       }
-    } else if (m.mode === 'creative_auto_club') {
-      const t1 = String(r1['자율·자치 역할·메모'] || '').trim();
-      if (t1) out.push({ label: '자율·자치 역할·메모', text: t1 });
-    } else if (m.mode === 'creative_career') {
-      const t1 = String(r1['진로 역할·메모'] || '').trim();
-      if (t1) out.push({ label: '진로 역할·메모', text: t1 });
     } else {
-      const t1 = String(r1['구체적 행동 사례'] || '').trim();
-      const t2 = String(r1['성장·변화 메모'] || '').trim();
-      if (t1) out.push({ label: '구체적 행동 사례', text: t1 });
-      if (t2) out.push({ label: '성장·변화 메모', text: t2 });
+      sanitizeEvalItemsList(m.items).forEach((it) => {
+        const txt = getItemMemo(r1, it.name).trim();
+        if (txt) out.push({ label: `${it.name} 관찰`, text: txt });
+      });
     }
     const gen = String(r1['종합관찰메모'] || '').trim();
     if (gen) out.push({ label: '종합관찰메모', text: gen });
@@ -372,8 +401,9 @@
       return global.AiEngine.buildRowInputSummary(ws, r1);
     }
     const m = (ws && ws.meta) || {};
+    const normMode = normalizeWorkspaceMode(m.mode);
     if (!r1) return '';
-    if (m.mode === 'subject') {
+    if (normMode === 'subject') {
       const parts = sanitizeEvalItemsList(m.items).map((it) => {
         const memo = getItemMemo(r1, it.name).trim();
         return `${it.name}:${r1[it.name] || '미입력'}${memo ? `(${memo})` : ''}`;
@@ -388,13 +418,17 @@
       if (String(r1['종합관찰메모'] || '').trim()) parts.push(`종합:${String(r1['종합관찰메모']).trim()}`);
       return parts.join(' | ');
     }
-    if (m.mode === 'creative_auto_club') {
-      return `자율[${r1['자율·자치 활동'] || '-'}/${r1['자율·자치 참여도'] || '-'}${r1['자율·자치 역할·메모'] ? '/' + r1['자율·자치 역할·메모'] : ''}] · 동아리[${r1['동아리명'] || m.clubName || '-'}]`;
-    }
-    if (m.mode === 'creative_career') {
-      return `흥미[${r1['진로 흥미·특기'] || '-'}] · 활동[${r1['진로 활동'] || '-'}${r1['진로 역할·메모'] ? '/' + r1['진로 역할·메모'] : ''}]`;
-    }
-    return `사례[${r1['구체적 행동 사례'] || '-'}] · 성장[${r1['성장·변화 유형'] || '없음'} ${r1['성장·변화 메모'] || ''}]`;
+    const parts = [];
+    sanitizeEvalItemsList(m.items).forEach((it) => {
+      const lvl = String(r1[it.name] || '').trim();
+      const memo = getItemMemo(r1, it.name).trim();
+      if (!lvl && !memo) return;
+      if (lvl && memo) parts.push(`${it.name}:${lvl}(${memo})`);
+      else if (memo) parts.push(`${it.name}(${memo})`);
+      else if (lvl) parts.push(`${it.name}:${lvl}`);
+    });
+    if (String(r1['종합관찰메모'] || '').trim()) parts.push(`종합:${String(r1['종합관찰메모']).trim()}`);
+    return parts.length ? parts.join(' | ') : '관찰 기록 없음';
   }
 
   function syncTab2RowsFromTab1() {
@@ -437,12 +471,181 @@
   }
 
   // =========================================================================
-  // 5. 헤더 · 탭 위임 렌더링 · 그리드 포커스 · 뷰 전환
+  // 5. 시트 섞임 방지 전환 가드 · 헤더 · 탭 위임 렌더링 · 그리드 포커스 · 뷰 전환
   // =========================================================================
+  function hasEnteredEvalContent() {
+    const ws = state.ws;
+    if (!ws) return false;
+    const rows1 = Array.isArray(ws.tab1Rows) ? ws.tab1Rows : [];
+    const rows2 = Array.isArray(ws.tab2Rows) ? ws.tab2Rows : [];
+
+    const hasTab2Output = rows2.some((r2) =>
+      String(r2['AI 중간 결과값'] || '').trim() ||
+      String(r2['최종 출력본(교사 수정)'] || '').trim()
+    );
+    if (hasTab2Output) return true;
+
+    const items = sanitizeEvalItemsList((ws.meta && ws.meta.items) || []);
+    return rows1.some((r1) => {
+      if (String(r1['종합관찰메모'] || '').trim()) return true;
+      if (String(r1['개별고정활동'] || '').trim() || String(r1['개별고정활동_메모'] || '').trim()) return true;
+      return items.some((it) => {
+        const lvl = String(r1[it.name] || '').trim();
+        const memo = getItemMemo(r1, it.name).trim();
+        return Boolean(lvl || memo);
+      });
+    });
+  }
+
+  function shouldGuardModeOrAreaSwitch() {
+    const isLinked = Boolean(
+      global.SheetsSync &&
+      typeof global.SheetsSync.isLinked === 'function' &&
+      global.SheetsSync.isLinked()
+    );
+    return isLinked || hasEnteredEvalContent();
+  }
+
+  function getDefaultItemsForMode(mode, creativeArea = 'autonomy') {
+    const normMode = normalizeWorkspaceMode(mode);
+    if (normMode === 'creative') {
+      const spec = typeof WR.getCreativeAreaSpec === 'function'
+        ? WR.getCreativeAreaSpec(creativeArea)
+        : null;
+      if (spec && Array.isArray(spec.defaultItems) && spec.defaultItems.length) {
+        return spec.defaultItems.map((it, idx) => ({
+          id: it.id || `it_${creativeArea}_${idx + 1}`,
+          name: it.name,
+          category: it.category || '과정·기능'
+        }));
+      }
+      return [
+        { id: 'it_autonomy_1', name: '학급 자치·역할 수행', category: '가치·태도' },
+        { id: 'it_autonomy_2', name: '학급 행사·계기교육 참여', category: '과정·기능' }
+      ];
+    }
+    if (normMode === 'behavior') {
+      const behDefaults = Array.isArray(WR.BEHAVIOR_DEFAULT_ITEMS) && WR.BEHAVIOR_DEFAULT_ITEMS.length
+        ? WR.BEHAVIOR_DEFAULT_ITEMS
+        : [
+            { id: 'it_beh_1', name: '기본 생활 습관', category: '가치·태도' },
+            { id: 'it_beh_2', name: '수업 태도·발표', category: '과정·기능' },
+            { id: 'it_beh_3', name: '교우 관계·배려', category: '가치·태도' }
+          ];
+      return behDefaults.map((it, idx) => ({
+        id: it.id || `it_beh_${idx + 1}`,
+        name: it.name,
+        category: it.category || '가치·태도'
+      }));
+    }
+    return [
+      { id: 'it_1', name: '듣기·말하기', category: '과정·기능' },
+      { id: 'it_2', name: '읽기·쓰기', category: '지식·이해' }
+    ];
+  }
+
+  function syncCreativeSubConfigItems(meta) {
+    if (!meta || normalizeWorkspaceMode(meta.mode) !== 'creative') return;
+    const area = inferCreativeAreaFromMeta(meta);
+    if (!meta.creativeSubConfigs || typeof meta.creativeSubConfigs !== 'object') {
+      meta.creativeSubConfigs = {};
+    }
+    const prev = meta.creativeSubConfigs[area] || {};
+    meta.creativeSubConfigs[area] = {
+      ...prev,
+      items: sanitizeEvalItemsList(meta.items)
+    };
+  }
+
+  function openNewEvalModalWithGuard(targetMode, targetCreativeArea) {
+    const isLinked = Boolean(
+      global.SheetsSync &&
+      typeof global.SheetsSync.isLinked === 'function' &&
+      global.SheetsSync.isLinked()
+    );
+    if (global.EvalSetup && typeof global.EvalSetup.openEvalSetupModal === 'function') {
+      global.EvalSetup.openEvalSetupModal(getFrameContext(), {
+        startInNewTab: true,
+        targetMode,
+        targetCreativeArea
+      });
+    } else if (global.AppFrame && typeof global.AppFrame.openEvalSetupModal === 'function') {
+      global.AppFrame.openEvalSetupModal(getFrameContext());
+    }
+    showToast(
+      isLinked
+        ? '🛡️ 기존 연동 시트와 섞이지 않도록 [✨ 새 평가 만들기] 창을 열었습니다. 새 시트를 생성해 시작해 주세요.'
+        : '🛡️ 기존 입력 자료 보호를 위해 [✨ 새 평가 만들기] 창을 열었습니다. 데이터 준비 방식을 선택해 주세요.',
+      'info'
+    );
+  }
+
+  function handleModeSwitch(rawTargetMode) {
+    const targetMode = normalizeWorkspaceMode(rawTargetMode);
+    const m = state.ws.meta;
+    const currentMode = normalizeWorkspaceMode(m.mode);
+    if (targetMode === currentMode) return;
+
+    if (shouldGuardModeOrAreaSwitch()) {
+      openNewEvalModalWithGuard(
+        targetMode,
+        targetMode === 'creative' ? (m.creativeArea || 'autonomy') : undefined
+      );
+      return;
+    }
+
+    if (guardLocked('모드 변경')) return;
+
+    m.mode = targetMode;
+    if (targetMode === 'creative') {
+      const area = inferCreativeAreaFromMeta(m);
+      m.creativeArea = area;
+      const subCfg = m.creativeSubConfigs && m.creativeSubConfigs[area];
+      const subItems = subCfg && Array.isArray(subCfg.items) ? sanitizeEvalItemsList(subCfg.items) : [];
+      m.items = subItems.length ? subItems : getDefaultItemsForMode('creative', area);
+      syncCreativeSubConfigItems(m);
+    } else {
+      m.items = getDefaultItemsForMode(targetMode);
+    }
+
+    renderHeaderAndMeta();
+    renderTab1();
+    markDirtyAndScheduleSync(false);
+  }
+
+  function handleCreativeAreaSwitch(targetArea) {
+    if (targetArea !== 'autonomy' && targetArea !== 'club' && targetArea !== 'career') return;
+    const m = state.ws.meta;
+    if (normalizeWorkspaceMode(m.mode) !== 'creative') return;
+    const currentArea = inferCreativeAreaFromMeta(m);
+    if (targetArea === currentArea) return;
+
+    if (shouldGuardModeOrAreaSwitch()) {
+      openNewEvalModalWithGuard('creative', targetArea);
+      return;
+    }
+
+    if (guardLocked('창체 영역 변경')) return;
+
+    syncCreativeSubConfigItems(m);
+    m.creativeArea = targetArea;
+    const nextSubCfg = m.creativeSubConfigs && m.creativeSubConfigs[targetArea];
+    const nextItems = nextSubCfg && Array.isArray(nextSubCfg.items) ? sanitizeEvalItemsList(nextSubCfg.items) : [];
+    m.items = nextItems.length ? nextItems : getDefaultItemsForMode('creative', targetArea);
+    syncCreativeSubConfigItems(m);
+
+    renderHeaderAndMeta();
+    renderTab1();
+    markDirtyAndScheduleSync(false);
+  }
+
   function renderHeaderAndMeta() {
     const m = state.ws.meta;
+    const normMode = normalizeWorkspaceMode(m.mode);
+    m.mode = normMode;
+
     document.querySelectorAll('.mode-btn').forEach((btn) => {
-      const active = btn.dataset.mode === m.mode;
+      const active = normalizeWorkspaceMode(btn.dataset.mode) === normMode;
       btn.className = `mode-btn px-3 py-1.5 rounded-xl text-xs transition ${
         active ? 'font-extrabold bg-indigo-600 text-white shadow-sm' : 'font-bold bg-slate-100 text-slate-700 hover:bg-slate-200'
       }`;
@@ -456,17 +659,51 @@
         : 'px-2.5 py-1.5 rounded-xl text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100';
     }
 
-    const isSubject = m.mode === 'subject';
-    if ($('subjectConfigBar')) $('subjectConfigBar').classList.toggle('hidden', !isSubject);
+    const isSubject = normMode === 'subject';
+    const isCreative = normMode === 'creative';
+
+    if ($('subjectConfigBar')) $('subjectConfigBar').classList.remove('hidden');
     if ($('subjectWrap')) $('subjectWrap').classList.toggle('hidden', !isSubject);
+    if ($('creativeAreaQuickBar')) $('creativeAreaQuickBar').classList.toggle('hidden', !isCreative);
+
+    if (isCreative) {
+      const activeArea = inferCreativeAreaFromMeta(m);
+      m.creativeArea = activeArea;
+      document.querySelectorAll('.quick-creative-area-btn').forEach((btn) => {
+        const act = btn.dataset.quickCreativeArea === activeArea;
+        btn.className = `quick-creative-area-btn px-2 py-1 rounded-lg text-[11px] transition ${
+          act
+            ? 'font-extrabold bg-emerald-600 text-white shadow-sm'
+            : 'font-bold bg-slate-100 text-slate-700 hover:bg-slate-200'
+        }`;
+      });
+    }
+
+    const itemsLabelEl = $('itemsBarLabel');
+    if (itemsLabelEl) {
+      itemsLabelEl.textContent = normMode === 'creative'
+        ? '활동·항목:'
+        : normMode === 'behavior'
+          ? '관찰항목:'
+          : '평가항목:';
+    }
+
+    const newItemInp = $('newItemInput');
+    if (newItemInp) {
+      newItemInp.placeholder = normMode === 'creative'
+        ? '새 활동·항목명 입력'
+        : normMode === 'behavior'
+          ? '새 관찰항목명 입력'
+          : '새 평가항목명 입력';
+    }
+
     if ($('gradeSelect')) $('gradeSelect').value = String(m.grade || 3);
     if ($('densitySelect')) $('densitySelect').value = String(m.narrativeDensity || 'standard');
 
-    const wr = global.WritingRules || {};
     const subjSel = $('subjectSelect');
     if (subjSel && isSubject) {
-      const list = typeof wr.getSubjectsForGrade === 'function'
-        ? wr.getSubjectsForGrade(m.grade || 3)
+      const list = typeof WR.getSubjectsForGrade === 'function'
+        ? WR.getSubjectsForGrade(m.grade || 3)
         : ['국어', '수학', '사회', '도덕', '과학', '체육', '음악', '미술', '영어'];
       const chosen = list.includes(m.subject) ? m.subject : list[0];
       m.subject = chosen;
@@ -474,13 +711,25 @@
     }
 
     const chipBox = $('itemsChipList');
-    if (chipBox && isSubject) {
-      const cleanItems = sanitizeEvalItemsList(m.items);
+    if (chipBox) {
+      const cleanItems = (global.Tab1Table && typeof global.Tab1Table.getEffectiveTab1Items === 'function')
+        ? global.Tab1Table.getEffectiveTab1Items(getTab1Context(), m)
+        : sanitizeEvalItemsList(m.items);
       m.items = cleanItems;
+      const chipStyle = normMode === 'creative'
+        ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+        : normMode === 'behavior'
+          ? 'bg-amber-50 border-amber-200 text-amber-800'
+          : 'bg-indigo-50 border-indigo-200 text-indigo-800';
+      const delBtnStyle = normMode === 'creative'
+        ? 'text-emerald-600 hover:text-rose-600'
+        : normMode === 'behavior'
+          ? 'text-amber-600 hover:text-rose-600'
+          : 'text-indigo-500 hover:text-rose-600';
       chipBox.innerHTML = cleanItems.map((it, i) => `
-        <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-800 font-bold">
+        <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border font-bold ${chipStyle}">
           <span>${escapeHtml(it.name)}</span>
-          ${cleanItems.length > 1 ? `<button type="button" data-del-item-idx="${i}" title="항목 삭제" class="del-item-chip-btn text-indigo-500 hover:text-rose-600 font-extrabold">×</button>` : ''}
+          ${cleanItems.length > 1 ? `<button type="button" data-del-item-idx="${i}" title="항목 삭제" class="del-item-chip-btn font-extrabold ${delBtnStyle}">×</button>` : ''}
         </span>
       `).join('');
     }
@@ -623,11 +872,13 @@
 
     document.querySelectorAll('.mode-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
-        if (guardLocked('모드 변경')) return;
-        state.ws.meta.mode = btn.dataset.mode || 'subject';
-        renderHeaderAndMeta();
-        renderTab1();
-        markDirtyAndScheduleSync(false);
+        handleModeSwitch(btn.dataset.mode || 'subject');
+      });
+    });
+
+    document.querySelectorAll('.quick-creative-area-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        handleCreativeAreaSwitch(btn.dataset.quickCreativeArea || 'autonomy');
       });
     });
 
@@ -659,13 +910,13 @@
     });
 
     on('addItemBtn', 'click', () => {
-      if (guardLocked('평가항목 추가')) return;
+      if (guardLocked('항목 추가')) return;
       const inp = $('newItemInput');
       const name = inp ? inp.value.trim() : '';
-      if (!name) return showToast('추가할 평가항목명을 입력해 주세요.', 'warn');
-      if (!isValidEvalItemName(name)) return showToast('메타·제어 열 이름은 평가항목으로 추가할 수 없습니다.', 'warn');
+      if (!name) return showToast('추가할 항목명을 입력해 주세요.', 'warn');
+      if (!isValidEvalItemName(name)) return showToast('메타·제어 열 이름은 항목으로 추가할 수 없습니다.', 'warn');
       if ((state.ws.meta.items || []).some((it) => it.name === name)) {
-        return showToast('이미 같은 이름의 평가항목이 있습니다.', 'warn');
+        return showToast('이미 같은 이름의 항목이 있습니다.', 'warn');
       }
       const cats = ['지식·이해', '과정·기능', '가치·태도'];
       state.ws.meta.items.push({
@@ -673,6 +924,7 @@
         name,
         category: cats[state.ws.meta.items.length % cats.length]
       });
+      syncCreativeSubConfigItems(state.ws.meta);
       if (inp) inp.value = '';
       renderHeaderAndMeta();
       renderTab1();
@@ -689,11 +941,12 @@
     on('itemsChipList', 'click', (e) => {
       const btn = e.target.closest('.del-item-chip-btn');
       if (!btn) return;
-      if (guardLocked('평가항목 삭제')) return;
+      if (guardLocked('항목 삭제')) return;
       if ((state.ws.meta.items || []).length <= 1) {
-        return showToast('평가항목은 최소 1개 이상 필요합니다.', 'warn');
+        return showToast('항목은 최소 1개 이상 필요합니다.', 'warn');
       }
       state.ws.meta.items.splice(Number(btn.dataset.delItemIdx), 1);
+      syncCreativeSubConfigItems(state.ws.meta);
       renderHeaderAndMeta();
       renderTab1();
       markDirtyAndScheduleSync(false);
