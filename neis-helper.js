@@ -3,12 +3,13 @@
  *
  * [역할]
  * - 모드 1: Windows 내장 PowerShell 기반 일회용 반자동 입력 스크립트(.bat) 생성 및 다운로드
+ *   · 교과 수행평가 모드: 기본 Tab 3회 (평가결과 → 체크박스 → 임의입력 드롭다운 → 다음 학생)
+ *   · 창체(자율·동아리·진로) · 행동특성·종합의견 모드: 기본 Tab 2회 (특기사항 → 글자수/바이트 → 다음 학생)
  *   · 기본 순수 Ctrl+V 단독 입력 (Ctrl+A 미사용으로 나이스 전체선택·그리드 충돌 원천 차단)
  *   · 도움반·평가 미실시(빈 평가문) 학생은 붙여넣기·Enter 없이 Tab×N으로 안전하게 건너뜀
  *   · 기본값으로 '마지막 평가문이 있는 학생'까지만 자동 입력 후 종료 (뒤쪽 빈 행 헛돔 방지)
  *   · UTF-8 Base64 데이터 내장 + 환경변수 SELF_BAT 로드 방식으로 한글 경로·문장 깨짐 0% 보장
  * - 모드 2: 항상 위 순차 복사 미니창 (Chrome/Edge Document PiP 우선, 미지원 시 경량 팝업 폴백)
- *   · 보안 정책으로 .bat 실행이 제한된 학교 PC에서도 1클릭으로 학생별 순차 복사 가능
  * - 모드 3: 기존 전체 줄바꿈(\n) 일괄 복사 (빈 평가문은 빈 줄 유지로 엑셀·한글 표 행 정렬 보존)
  */
 (function (global) {
@@ -22,6 +23,7 @@
 
   const helperState = {
     tabCount: 3,
+    lastAutoMode: '',
     speedKey: 'normal',
     countdownSec: 5,
     startIndex: 0,
@@ -34,7 +36,7 @@
   let boundEvents = false;
 
   // =========================================================================
-  // 1. 공용 헬퍼 & 인코딩 유틸리티
+  // 1. 공용 헬퍼 & 모드 판별 · 인코딩 유틸리티
   // =========================================================================
   function $(id) {
     return document.getElementById(id);
@@ -63,6 +65,37 @@
     if (global.ApiIO && typeof global.ApiIO.showToast === 'function') {
       global.ApiIO.showToast(msg, type);
     }
+  }
+
+  function resolveWorkspaceMode(ctx) {
+    const m = (ctx && ctx.state && ctx.state.ws && ctx.state.ws.meta) || {};
+    if (global.WorkspaceCommon && typeof global.WorkspaceCommon.normalizeWorkspaceMode === 'function') {
+      return global.WorkspaceCommon.normalizeWorkspaceMode(m.mode);
+    }
+    const raw = String(m.mode || 'subject').trim();
+    if (raw === 'creative' || raw === 'creative_auto_club' || raw === 'creative_career') return 'creative';
+    if (raw === 'behavior') return 'behavior';
+    return 'subject';
+  }
+
+  function getDefaultTabCountForMode(normMode) {
+    return (normMode === 'creative' || normMode === 'behavior') ? 2 : 3;
+  }
+
+  function getModeDisplayShortName(meta, normMode) {
+    const m = meta || {};
+    if (String(m.shortTitle || '').trim()) return String(m.shortTitle).trim();
+    if (normMode === 'creative') {
+      const area = (global.WorkspaceCommon && typeof global.WorkspaceCommon.inferCreativeArea === 'function')
+        ? global.WorkspaceCommon.inferCreativeArea(m)
+        : (m.creativeArea || 'autonomy');
+      const areaLabel = area === 'club' ? '창체_동아리' : area === 'career' ? '창체_진로' : '창체_자율';
+      return areaLabel;
+    }
+    if (normMode === 'behavior') {
+      return '행동특성_종합의견';
+    }
+    return String(m.subject || '수행평가').trim();
   }
 
   function calcNeisBytes(text) {
@@ -196,13 +229,24 @@
   // 3. 모드 1: Windows 내장 PowerShell 일회용 반자동 입력 스크립트(.bat) 생성
   // =========================================================================
   function buildBatchScriptContent(meta, slice, options) {
-    const tabCount = Math.max(1, Math.min(5, Number(options.tabCount) || 3));
+    const normMode = options.normMode || 'subject';
+    const tabCount = Math.max(1, Math.min(5, Number(options.tabCount) || getDefaultTabCountForMode(normMode)));
     const delayMs = Math.max(150, Math.min(1500, Number(options.delayMs) || 400));
     const countdownSec = Math.max(3, Math.min(15, Number(options.countdownSec) || 5));
     const overwriteCell = Boolean(options.overwriteCell);
+    const modeLabel = normMode === 'creative'
+      ? '창의적 체험활동'
+      : normMode === 'behavior'
+        ? '행동특성·종합의견'
+        : '교과 수행평가';
+    const targetCellLabel = (normMode === 'creative' || normMode === 'behavior')
+      ? '특기사항(또는 행동특성)'
+      : '평가결과';
 
     const payloadObj = {
-      title: `${meta.grade || ''}학년 ${meta.classNo || 1}반 ${meta.shortTitle || meta.subject || meta.mode || '수행평가'}`.trim(),
+      title: `${meta.grade || ''}학년 ${meta.classNo || 1}반 ${getModeDisplayShortName(meta, normMode)}`.trim(),
+      modeLabel,
+      targetCellLabel,
       tabCount,
       delayMs,
       countdownSec,
@@ -245,8 +289,8 @@
       '',
       'Clear-Host',
       'Write-Host "========================================================" -ForegroundColor Cyan',
-      'Write-Host "  나이스(NEIS) 반자동 입력 도우미" -ForegroundColor Yellow',
-      'Write-Host ("  대상: " + $cfg.title + " (총 " + $items.Count + "명 / Tab " + $tabCount + "회)") -ForegroundColor White',
+      'Write-Host ("  나이스(NEIS) 반자동 입력 도우미 [" + $cfg.modeLabel + "]") -ForegroundColor Yellow',
+      'Write-Host ("  대상: " + $cfg.title + " (총 " + $items.Count + "명 / Tab " + $tabCount + "회 이동)") -ForegroundColor White',
       'Write-Host "========================================================" -ForegroundColor Cyan',
       'Write-Host ""',
       'if ($items.Count -eq 0) {',
@@ -258,10 +302,10 @@
       '$last = $items[$items.Count - 1]',
       'Write-Host ("  시작 학생: " + $first.no + "번 " + $first.name) -ForegroundColor Green',
       'Write-Host ("  종료 학생: " + $last.no + "번 " + $last.name) -ForegroundColor Green',
-      'Write-Host ("  방식: 순수 Ctrl+V" + $(if ($overwriteCell) { " (기존 글 지우고 덮어쓰기 ON)" } else { " (빈 칸 입력 기본)" })) -ForegroundColor Gray',
+      'Write-Host ("  방식: 순수 Ctrl+V + Tab " + $tabCount + "회" + $(if ($overwriteCell) { " (기존 글 지우고 덮어쓰기 ON)" } else { " (빈 칸 입력 기본)" })) -ForegroundColor Gray',
       'Write-Host "  비상 정지: 언제든 Ctrl+C 또는 이 창 닫기" -ForegroundColor DarkYellow',
       'Write-Host ""',
-      'Write-Host ("지금 나이스 창으로 이동해 [" + $first.no + "번 " + $first.name + "] 평가결과 칸을 마우스로 클릭하세요!") -ForegroundColor Yellow',
+      'Write-Host ("지금 나이스 창으로 이동해 [" + $first.no + "번 " + $first.name + "] " + $cfg.targetCellLabel + " 칸을 마우스로 클릭하세요!") -ForegroundColor Yellow',
       'Write-Host ""',
       '',
       'for ($sec = $countdownSec; $sec -ge 1; $sec--) {',
@@ -346,6 +390,12 @@
     const ctx = resolveCtx(ctxOrGetter);
     if (!ctx || !ctx.state || !ctx.state.ws) return false;
 
+    const normMode = resolveWorkspaceMode(ctx);
+    if (helperState.lastAutoMode !== normMode) {
+      helperState.tabCount = getDefaultTabCountForMode(normMode);
+      helperState.lastAutoMode = normMode;
+    }
+
     const entries = collectStudentEntries(ctx);
     const { slice, filledCount, skipCount } = computeActiveSlice(
       entries,
@@ -361,6 +411,7 @@
     const m = ctx.state.ws.meta || {};
     const speedCfg = SPEED_PRESETS[helperState.speedKey] || SPEED_PRESETS.normal;
     const batText = buildBatchScriptContent(m, slice, {
+      normMode,
       tabCount: helperState.tabCount,
       delayMs: speedCfg.delayMs,
       countdownSec: helperState.countdownSec,
@@ -371,7 +422,7 @@
       const blob = new Blob([batText], { type: 'application/octet-stream' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      const safeTitle = String(m.shortTitle || m.subject || m.mode || '수행평가').replace(/[\\/?*:"<>|]/g, '_');
+      const safeTitle = getModeDisplayShortName(m, normMode).replace(/[\\/?*:"<>|]/g, '_');
       const fname = `나이스반자동_${m.grade || ''}학년_${safeTitle}.bat`;
       a.href = url;
       a.download = fname;
@@ -381,9 +432,10 @@
       setTimeout(() => URL.revokeObjectURL(url), 1200);
 
       const skipHint = skipCount > 0 ? ` · 빈 칸 ${skipCount}명 자동 건너뜀` : '';
+      const targetHint = (normMode === 'creative' || normMode === 'behavior') ? '특기사항 칸' : '평가결과 칸';
       notify(
         ctx,
-        `🚀 '${fname}' 다운로드 완료! (입력 ${filledCount}명${skipHint} · 실행 후 ${helperState.countdownSec}초 안에 나이스 첫 칸 클릭)`,
+        `🚀 '${fname}' 다운로드 완료! (Tab ${helperState.tabCount}회 · 입력 ${filledCount}명${skipHint} · 실행 후 ${helperState.countdownSec}초 안에 나이스 첫 ${targetHint} 클릭)`,
         'success'
       );
       return true;
@@ -456,6 +508,8 @@
     const ctx = resolveCtx(ctxOrGetter);
     if (!ctx || !ctx.state || !ctx.state.ws) return false;
 
+    const normMode = resolveWorkspaceMode(ctx);
+    const defaultTabs = getDefaultTabCountForMode(normMode);
     const entries = collectStudentEntries(ctx);
     const { slice, filledCount } = computeActiveSlice(
       entries,
@@ -477,7 +531,7 @@
     } catch (_) {}
 
     const m = ctx.state.ws.meta || {};
-    const titleText = `${m.grade || ''}학년 ${m.classNo || 1}반 · ${m.shortTitle || m.subject || m.mode || '평가'}`;
+    const titleText = `${m.grade || ''}학년 ${m.classNo || 1}반 · ${getModeDisplayShortName(m, normMode)}`;
     let miniWin = null;
     let isDocPip = false;
 
@@ -532,7 +586,7 @@
       if (previewEl) {
         if (item.isEmpty) {
           previewEl.className = 'preview empty';
-          previewEl.textContent = '(평가문 없음 · 도움반/미실시 — 나이스에서 Tab 3회로 건너뛰세요)';
+          previewEl.textContent = `(평가문 없음 · 도움반/미실시 — 나이스에서 Tab ${defaultTabs}회로 건너뛰세요)`;
         } else {
           previewEl.className = 'preview';
           previewEl.textContent = item.text;
@@ -676,12 +730,13 @@
         <section class="p-4 rounded-2xl border-2 border-indigo-200 bg-indigo-50/40 space-y-3">
           <div class="flex flex-wrap items-start justify-between gap-2">
             <div>
-              <div class="flex items-center gap-1.5">
+              <div class="flex flex-wrap items-center gap-1.5">
                 <span class="px-2 py-0.5 rounded-md bg-indigo-600 text-white text-[10px] font-extrabold">추천 ⭐</span>
                 <h3 class="text-sm font-extrabold text-slate-900">1. 반자동 입력 도우미 (.bat 내려받기 · 설치 없음)</h3>
+                <span id="neisTabAutoHintBadge" class="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[10px] font-extrabold">📘 교과 수행평가 · Tab 3회 자동 설정</span>
               </div>
-              <p class="text-[11px] text-slate-600 mt-1">
-                실행 후 첫 학생 칸만 마우스로 클릭하면 <strong>순수 Ctrl+V → Tab×N</strong>으로 마지막 평가 학생까지 자동 입력합니다. (도움반·미실시 빈 칸은 자동 건너뜀)
+              <p id="neisBatModeDesc" class="text-[11px] text-slate-600 mt-1">
+                실행 후 첫 학생 칸만 마우스로 클릭하면 <strong>순수 Ctrl+V → Tab×3</strong>으로 마지막 평가 학생까지 자동 입력합니다. (도움반·미실시 빈 칸은 자동 건너뜀)
               </p>
             </div>
           </div>
@@ -691,8 +746,8 @@
               <label class="block text-[10px] font-bold text-slate-500 mb-1">다음 학생 이동 Tab 횟수</label>
               <select id="neisTabCountSelect" class="w-full font-extrabold text-slate-800 bg-white focus:outline-none">
                 <option value="1">Tab 1회</option>
-                <option value="2">Tab 2회</option>
-                <option value="3" selected>Tab 3회 (나이스 임의입력 기본)</option>
+                <option value="2">Tab 2회 (창체·행발 특기사항 기본)</option>
+                <option value="3" selected>Tab 3회 (교과 임의입력 기본)</option>
                 <option value="4">Tab 4회</option>
                 <option value="5">Tab 5회</option>
               </select>
@@ -725,7 +780,7 @@
           </div>
 
           <div class="p-2.5 rounded-xl bg-white/90 border border-indigo-100 text-[11px] text-slate-600 leading-relaxed space-y-0.5">
-            <div><strong>사용 순서:</strong> ① 내려받은 <code>.bat</code> 실행 → ② 5초 안에 나이스에서 <strong>임의입력</strong> 선택 후 <strong>시작 학생 평가결과 칸 클릭</strong> → ③ 완료 후 나이스에서 직접 <strong>[저장]</strong> 클릭</div>
+            <div id="neisBatStepGuide"><strong>사용 순서:</strong> ① 내려받은 <code>.bat</code> 실행 → ② 5초 안에 나이스에서 <strong>임의입력</strong> 선택 후 <strong>시작 학생 평가결과 칸 클릭</strong> → ③ 완료 후 나이스에서 직접 <strong>[저장]</strong> 클릭</div>
             <div class="text-[10px] text-slate-500">※ Windows 파란 경고창(SmartScreen)이 뜨면 <strong>[추가 정보] → [실행]</strong>을 눌러 주세요. 진행 중 <strong>Ctrl+C</strong>로 언제든 즉시 중단됩니다.</div>
           </div>
         </section>
@@ -761,6 +816,40 @@
       </div>
     </div>
   </div>`;
+  }
+
+  function refreshModeSpecificHints(normMode) {
+    const isCreativeOrBehavior = normMode === 'creative' || normMode === 'behavior';
+    const tabCnt = helperState.tabCount;
+    const badgeEl = $('neisTabAutoHintBadge');
+    const descEl = $('neisBatModeDesc');
+    const guideEl = $('neisBatStepGuide');
+
+    if (badgeEl) {
+      if (normMode === 'creative') {
+        badgeEl.className = 'px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-extrabold';
+        badgeEl.textContent = `🌱 창체 모드 · Tab ${tabCnt}회 자동 설정`;
+      } else if (normMode === 'behavior') {
+        badgeEl.className = 'px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-extrabold';
+        badgeEl.textContent = `💛 행발 모드 · Tab ${tabCnt}회 자동 설정`;
+      } else {
+        badgeEl.className = 'px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[10px] font-extrabold';
+        badgeEl.textContent = `📘 교과 수행평가 · Tab ${tabCnt}회 자동 설정`;
+      }
+    }
+
+    if (descEl) {
+      const cellName = isCreativeOrBehavior ? '특기사항' : '평가결과';
+      descEl.innerHTML = `실행 후 첫 학생 <strong>${cellName}</strong> 칸만 마우스로 클릭하면 <strong>순수 Ctrl+V → Tab×${tabCnt}</strong>으로 마지막 평가 학생까지 자동 입력합니다. (도움반·미실시 빈 칸은 자동 건너뜀)`;
+    }
+
+    if (guideEl) {
+      if (isCreativeOrBehavior) {
+        guideEl.innerHTML = `<strong>사용 순서:</strong> ① 내려받은 <code>.bat</code> 실행 → ② 5초 안에 나이스 창체·행발 화면에서 <strong>시작 학생 특기사항 칸 클릭</strong> → ③ 완료 후 나이스에서 직접 <strong>[저장]</strong> 클릭`;
+      } else {
+        guideEl.innerHTML = `<strong>사용 순서:</strong> ① 내려받은 <code>.bat</code> 실행 → ② 5초 안에 나이스에서 <strong>임의입력</strong> 선택 후 <strong>시작 학생 평가결과 칸 클릭</strong> → ③ 완료 후 나이스에서 직접 <strong>[저장]</strong> 클릭`;
+      }
+    }
   }
 
   function refreshModalSummary(ctx) {
@@ -875,6 +964,7 @@
 
     on('neisTabCountSelect', 'change', (e) => {
       helperState.tabCount = Math.max(1, Math.min(5, Number(e.target.value) || 3));
+      refreshModeSpecificHints(resolveWorkspaceMode(resolveCtx()));
     });
 
     on('neisSpeedSelect', 'change', (e) => {
@@ -904,13 +994,18 @@
       ctx.revalidateAllTab2Rows(true);
     }
 
+    const normMode = resolveWorkspaceMode(ctx);
+    helperState.tabCount = getDefaultTabCountForMode(normMode);
+    helperState.lastAutoMode = normMode;
     helperState.startIndex = 0;
+
     if ($('neisTabCountSelect')) $('neisTabCountSelect').value = String(helperState.tabCount);
     if ($('neisSpeedSelect')) $('neisSpeedSelect').value = helperState.speedKey;
     if ($('neisCountdownSelect')) $('neisCountdownSelect').value = String(helperState.countdownSec);
     if ($('neisStopAtLastFilledChk')) $('neisStopAtLastFilledChk').checked = Boolean(helperState.stopAtLastFilled);
     if ($('neisOverwriteChk')) $('neisOverwriteChk').checked = Boolean(helperState.overwriteCell);
 
+    refreshModeSpecificHints(normMode);
     refreshModalSummary(ctx);
     if ($('neisHelperModal')) $('neisHelperModal').classList.remove('hidden');
   }
