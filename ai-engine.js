@@ -168,7 +168,66 @@
   }
 
   /**
-   * 학생별 관찰 메모 수집 (전 모드 일원화)
+   * 메모 문자열에서 '[지시: 내용]' (또는 '[지시 내용]', '[지시] 내용') 구간만 AI 작성 지침으로 분리하고
+   * 대괄호 바깥쪽 텍스트는 일반 관찰 메모(memoText)로 반환
+   */
+  function splitMemoAndDirectives(rawText) {
+    const src = String(rawText == null ? '' : rawText).trim();
+    if (!src) return { memoText: '', directives: [] };
+
+    const directives = [];
+    let remaining = src.replace(/\[\s*지시(?:\s*[:：]\s*|\s+)([^\]]+?)\s*\]/g, (_, body) => {
+      const cleanDir = String(body || '').trim();
+      if (cleanDir) directives.push(cleanDir);
+      return ' ';
+    });
+
+    // 닫는 대괄호 없이 맨 앞에 '[지시] 내용' 형태로 적은 경우 하위 호환 처리
+    const legacyPrefixMatch = remaining.match(/^\[\s*지시\s*\]\s*[:：]?\s*(.+)$/);
+    if (legacyPrefixMatch) {
+      const cleanDir = String(legacyPrefixMatch[1] || '').trim();
+      if (cleanDir) directives.push(cleanDir);
+      remaining = '';
+    }
+
+    const memoText = remaining.replace(/\s{2,}/g, ' ').trim();
+    return {
+      memoText,
+      directives: Array.from(new Set(directives))
+    };
+  }
+
+  /**
+   * 학생 행 전체 메모 칸에서 '[지시: ...]' AI 작성 지침만 중복 없이 추출
+   */
+  function collectStudentDirectives(ws, r1) {
+    const m = (ws && ws.meta) || {};
+    const normMode = normalizeWorkspaceMode(m.mode);
+    const out = new Set();
+    if (!r1) return [];
+
+    const pushFromRaw = (rawVal) => {
+      const parsed = splitMemoAndDirectives(rawVal);
+      parsed.directives.forEach((d) => out.add(d));
+    };
+
+    pushFromRaw(r1['종합관찰메모']);
+    getCleanSubjectItems(m).forEach((it) => {
+      pushFromRaw(defaultGetItemMemo(r1, it.name));
+    });
+    pushFromRaw(r1['개별고정활동_메모']);
+
+    if (normMode !== 'subject') {
+      ['자율·자치 역할·메모', '진로 역할·메모', '구체적 행동 사례', '성장·변화 메모'].forEach((k) => {
+        pushFromRaw(r1[k]);
+      });
+    }
+
+    return Array.from(out);
+  }
+
+  /**
+   * 학생별 관찰 메모 수집 (전 모드 일원화 · '[지시: ...]' 제외 순수 관찰 사실만 수집)
    * - 교과 · 창체(자율·동아리·진로) · 행발 모두 가변 항목 중 실제 메모가 작성된 열만 수집 (빈칸 자동 제외)
    * - 개별고정활동_메모 및 종합관찰메모 전 모드 공통 수집
    */
@@ -180,8 +239,8 @@
 
     const itemSuffix = normMode === 'subject' ? '메모' : '관찰';
     getCleanSubjectItems(m).forEach((it) => {
-      const txt = defaultGetItemMemo(r1, it.name).trim();
-      if (txt) out.push({ label: `${it.name} ${itemSuffix}`, text: txt });
+      const { memoText } = splitMemoAndDirectives(defaultGetItemMemo(r1, it.name));
+      if (memoText) out.push({ label: `${it.name} ${itemSuffix}`, text: memoText });
     });
 
     // 구버전 창체·행발 시트 하위 호환 폴백 (가변 항목 메모가 전혀 없을 때만 확인)
@@ -193,19 +252,19 @@
         { key: '성장·변화 메모', label: '성장·변화 메모' }
       ];
       legacyFields.forEach((f) => {
-        const v = String(r1[f.key] || '').trim();
-        if (v) out.push({ label: f.label, text: v });
+        const { memoText } = splitMemoAndDirectives(r1[f.key]);
+        if (memoText) out.push({ label: f.label, text: memoText });
       });
     }
 
-    const actMemo = String(r1['개별고정활동_메모'] || '').trim();
+    const { memoText: actMemo } = splitMemoAndDirectives(r1['개별고정활동_메모']);
     if (actMemo) {
       const actLabel = normMode === 'subject' ? '수업 활동 관찰 메모' : '체험·활동 관찰 메모';
       out.push({ label: actLabel, text: actMemo });
     }
 
-    const gen = String(r1['종합관찰메모'] || '').trim();
-    if (gen) out.push({ label: '종합관찰메모', text: gen });
+    const { memoText: genMemo } = splitMemoAndDirectives(r1['종합관찰메모']);
+    if (genMemo) out.push({ label: '종합관찰메모', text: genMemo });
     return out;
   }
 
@@ -227,24 +286,24 @@
     if (normMode === 'subject') {
       cleanItems.forEach((it) => {
         const lvl = normalizeLevelVal(r1[it.name]);
-        const memo = defaultGetItemMemo(r1, it.name).trim();
-        parts.push(`${it.name}:${lvl || '미입력'}${memo ? `(${memo})` : ''}`);
+        const { memoText } = splitMemoAndDirectives(defaultGetItemMemo(r1, it.name));
+        parts.push(`${it.name}:${lvl || '미입력'}${memoText ? `(${memoText})` : ''}`);
       });
     } else {
       // 창체 · 행발: 실제 입력된 항목(수준 또는 메모)만 추려서 조립 (빈칸 100% 자동 제외)
       cleanItems.forEach((it) => {
         const lvl = normalizeLevelVal(r1[it.name]);
-        const memo = defaultGetItemMemo(r1, it.name).trim();
-        if (!lvl && !memo) return;
+        const { memoText } = splitMemoAndDirectives(defaultGetItemMemo(r1, it.name));
+        if (!lvl && !memoText) return;
 
         const lvlText = (lvl && useSemanticLevels && typeof WR.getLevelSemanticLabel === 'function')
           ? WR.getLevelSemanticLabel(normMode, lvl)
           : lvl;
 
-        if (lvlText && memo) {
-          parts.push(`${it.name}:${lvlText}(${memo})`);
-        } else if (memo) {
-          parts.push(`${it.name}(${memo})`);
+        if (lvlText && memoText) {
+          parts.push(`${it.name}:${lvlText}(${memoText})`);
+        } else if (memoText) {
+          parts.push(`${it.name}(${memoText})`);
         } else if (lvlText) {
           parts.push(`${it.name}:${lvlText}`);
         }
@@ -253,29 +312,39 @@
       // 구버전 시트 하위 호환 폴백
       if (!parts.length) {
         if (String(r1['자율·자치 활동'] || '').trim() || String(r1['자율·자치 역할·메모'] || '').trim()) {
-          parts.push(`자율[${r1['자율·자치 활동'] || '-'}/${r1['자율·자치 참여도'] || '-'}${r1['자율·자치 역할·메모'] ? '/' + r1['자율·자치 역할·메모'] : ''}]`);
+          const { memoText: autoMemo } = splitMemoAndDirectives(r1['자율·자치 역할·메모']);
+          parts.push(`자율[${r1['자율·자치 활동'] || '-'}/${r1['자율·자치 참여도'] || '-'}${autoMemo ? '/' + autoMemo : ''}]`);
         }
         if (String(r1['진로 흥미·특기'] || '').trim() || String(r1['진로 활동'] || '').trim() || String(r1['진로 역할·메모'] || '').trim()) {
-          parts.push(`진로[${r1['진로 흥미·특기'] || '-'} · ${r1['진로 활동'] || '-'}${r1['진로 역할·메모'] ? '/' + r1['진로 역할·메모'] : ''}]`);
+          const { memoText: careerMemo } = splitMemoAndDirectives(r1['진로 역할·메모']);
+          parts.push(`진로[${r1['진로 흥미·특기'] || '-'} · ${r1['진로 활동'] || '-'}${careerMemo ? '/' + careerMemo : ''}]`);
         }
         if (String(r1['구체적 행동 사례'] || '').trim() || String(r1['성장·변화 메모'] || '').trim()) {
-          parts.push(`행동[${r1['구체적 행동 사례'] || '-'} · ${r1['성장·변화 메모'] || ''}]`);
+          const { memoText: behMemo } = splitMemoAndDirectives(r1['성장·변화 메모']);
+          parts.push(`행동[${r1['구체적 행동 사례'] || '-'} · ${behMemo}]`);
         }
       }
     }
 
     // 전 모드 공통: 개별고정활동(수동 선택 활동) 및 활동 메모 반영
     const fixedAct = String(r1['개별고정활동'] || '').trim();
-    const fixedActMemo = String(r1['개별고정활동_메모'] || '').trim();
+    const { memoText: fixedActMemo } = splitMemoAndDirectives(r1['개별고정활동_메모']);
     if (fixedAct && !/^\(자동 배정/.test(fixedAct)) {
       parts.push(`활동:${fixedAct}${fixedActMemo ? `(${fixedActMemo})` : ''}`);
     } else if (fixedActMemo) {
       parts.push(`활동메모:${fixedActMemo}`);
     }
 
-    const gen = String(r1['종합관찰메모'] || '').trim();
-    if (gen) {
-      parts.push(`종합:${gen}`);
+    const { memoText: genMemo } = splitMemoAndDirectives(r1['종합관찰메모']);
+    if (genMemo) {
+      parts.push(`종합:${genMemo}`);
+    }
+
+    if (!useSemanticLevels) {
+      const directives = collectStudentDirectives(ws, r1);
+      if (directives.length) {
+        parts.push(`지시:${directives.join(' / ')}`);
+      }
     }
 
     return parts.length ? parts.join(' | ') : '관찰 기록 없음';
@@ -862,12 +931,17 @@
     const memoLines = memos.length
       ? memos.map((x) => `- ${x.label}: ${x.text}`).join('\n')
       : '- 별도 관찰 메모 없음 (입력된 참여·행동 수준과 활동 맥락을 자연스럽게 반영)';
+    const directives = collectStudentDirectives(ws, r1);
 
     const promptParts = [
       `[학생 정보] ${grade}학년 ${r1['이름'] || ''} (${r1['번호'] || idx + 1}번)`,
       `[입력 요약] ${summaryText}`,
       `[교사 관찰 메모]\n${memoLines}`
     ];
+
+    if (directives.length) {
+      promptParts.push(`[교사 추가 작성 지침 (우선 반영)]\n${directives.map((d) => `- ${d}`).join('\n')}\n※ 위 지침은 문장 구성·반영 방식에 대한 교사의 요청이므로 결과 문장에 지시문 자체를 그대로 복사하지 말고 자연스럽게 반영하라.`);
+    }
 
     if (normMode === 'subject') {
       if (String(m.achievementStandard || '').trim()) {
@@ -1041,6 +1115,8 @@
     runSixGuards,
     revalidateAllTab2Rows,
     extractCleanNarrative,
+    splitMemoAndDirectives,
+    collectStudentDirectives,
     collectStudentMemos: defaultCollectStudentMemos,
     buildRowInputSummary: defaultBuildRowInputSummary,
     buildAiPromptForStudent,
