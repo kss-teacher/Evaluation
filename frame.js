@@ -1,29 +1,18 @@
 /**
  * 초등 수행평가·창체·행발 올인원 AI 워크스페이스 - 프레임·모달·시각화 모듈 (frame.js)
  *
- * [역할 - 4-1 ~ 4-5단계 통합]
- * - 4-1: 평가 설정 마법사(eval-setup.js 위임), 헤더 시트명 배지, 3색 분포 바, 행 높이 제어
- * - 4-3: 일괄 선택·원클릭 일괄 적용 툴바(#frameBatchBarMount), Shift+클릭 범위 선택, 되돌리기
- * - 4-4: 명단 일괄 붙여넣기, 우리 반 명단 저장/불러오기, 샘플 5명, 장문 상세 메모장(⤢), 행 삭제
- * - 4-5: 백업·가이드 탭(#frameBackupTabMount) — JSON 백업/미리보기 복원 & 단축키·연동 가이드
+ * [역할]
+ * - 평가 설정 마법사(eval-setup.js 위임), 헤더 시트명 배지, 전 모드 공용 3색 분포 바, 행 높이 제어
+ * - 일괄 선택·원클릭 일괄 적용 툴바(#frameBatchBarMount), Shift+클릭 범위 선택, 되돌리기
+ * - 명단 일괄 붙여넣기, 우리 반 명단 저장/불러오기, 샘플 5명, 장문 상세 메모장(⤢), 행 삭제
+ * - 백업·가이드 탭(#frameBackupTabMount) — JSON 백업/미리보기 복원 & 단축키·연동 가이드
  */
 (function (global) {
   'use strict';
 
-  const LEVEL_CHIPS_PREF_KEY = 'ELEM_ASSESS_SHOW_LEVEL_CHIPS_V1';
-
-  const FALLBACK_CREATIVE_DEFAULTS = {
-    clubName: '',
-    clubActivityDesc: '',
-    autonomyLevels: ['적극 참여', '성실 참여', '참여'],
-    careerLevels: ['적극 탐색', '성실 탐색', '탐색'],
-    behaviorChips: ['협동심', '배려', '책임감', '성실성'],
-    growthTypes: ['없음', '태도 변화', '관계 개선', '자기주도 성장']
-  };
-
   const ROSTER_STORAGE_KEY = 'ELEM_ASSESS_SAVED_ROSTER_V1';
 
-  const BATCH_LEVEL_CHIPS = [
+  const FALLBACK_LEVEL_CHIPS = [
     { value: '상', label: '상', activeCls: 'bg-indigo-600 text-white border-indigo-600 shadow-sm', idleCls: 'bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-50' },
     { value: '중', label: '중', activeCls: 'bg-emerald-600 text-white border-emerald-600 shadow-sm', idleCls: 'bg-white text-emerald-700 border-emerald-200 hover:bg-emerald-50' },
     { value: '성장', label: '🌱 성장', activeCls: 'bg-amber-500 text-white border-amber-500 shadow-sm', idleCls: 'bg-white text-amber-700 border-amber-200 hover:bg-amber-50' },
@@ -49,19 +38,29 @@
   let ctxResolver = null;
 
   // =========================================================================
-  // 1. 공용 헬퍼
+  // 1. WorkspaceCommon 위임 및 공용 헬퍼
   // =========================================================================
+  function getWC() {
+    return global.WorkspaceCommon || null;
+  }
+
   function $(id) {
     return document.getElementById(id);
   }
 
   function resolveCtx(ctxOrGetter) {
+    const wc = getWC();
+    if (wc && typeof wc.resolveCtx === 'function') {
+      return wc.resolveCtx(ctxOrGetter, ctxResolver);
+    }
     if (typeof ctxOrGetter === 'function') return ctxOrGetter();
     if (ctxOrGetter) return ctxOrGetter;
     return typeof ctxResolver === 'function' ? ctxResolver() : null;
   }
 
   function escapeHtml(s) {
+    const wc = getWC();
+    if (wc && typeof wc.escapeHtml === 'function') return wc.escapeHtml(s);
     return String(s == null ? '' : s)
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
@@ -70,23 +69,21 @@
       .replace(/'/g, '&#39;');
   }
 
-  function getWR() {
-    return global.WritingRules || {};
-  }
-
-  function getCreativeDefaults(ctx) {
-    if (ctx && ctx.CREATIVE_DEFAULTS) return ctx.CREATIVE_DEFAULTS;
-    const wr = getWR();
-    return wr.CREATIVE_DEFAULTS || FALLBACK_CREATIVE_DEFAULTS;
+  function getLevelChips() {
+    const wc = getWC();
+    return (wc && Array.isArray(wc.LEVEL_CHIPS) && wc.LEVEL_CHIPS.length) ? wc.LEVEL_CHIPS : FALLBACK_LEVEL_CHIPS;
   }
 
   function normalizeLevelVal(v) {
+    const wc = getWC();
+    if (wc && typeof wc.normalizeLevelVal === 'function') return wc.normalizeLevelVal(v);
     const s = String(v || '').trim();
-    if (s === '하') return '성장';
-    return s;
+    return s === '하' ? '성장' : s;
   }
 
   function normalizeWorkspaceMode(rawMode) {
+    const wc = getWC();
+    if (wc && typeof wc.normalizeWorkspaceMode === 'function') return wc.normalizeWorkspaceMode(rawMode);
     const m = String(rawMode || 'subject').trim();
     if (m === 'creative' || m === 'creative_auto_club' || m === 'creative_career') return 'creative';
     if (m === 'behavior') return 'behavior';
@@ -94,6 +91,8 @@
   }
 
   function inferCreativeArea(meta) {
+    const wc = getWC();
+    if (wc && typeof wc.inferCreativeArea === 'function') return wc.inferCreativeArea(meta);
     const m = meta || {};
     if (m.creativeArea === 'autonomy' || m.creativeArea === 'club' || m.creativeArea === 'career') {
       return m.creativeArea;
@@ -103,56 +102,50 @@
   }
 
   function getModeLabelInfo(mode, creativeArea = 'autonomy') {
+    const wc = getWC();
+    if (wc && typeof wc.getModeLabelInfo === 'function') {
+      return wc.getModeLabelInfo(mode, creativeArea);
+    }
     const norm = normalizeWorkspaceMode(mode);
     if (norm === 'creative') {
-      const wr = getWR();
-      const spec = typeof wr.getCreativeAreaSpec === 'function' ? wr.getCreativeAreaSpec(creativeArea) : null;
-      const shortLbl = (spec && spec.shortLabel) || (creativeArea === 'club' ? '동아리' : creativeArea === 'career' ? '진로' : '자율·자치');
-      const icon = (spec && spec.icon) || (creativeArea === 'club' ? '🎨' : creativeArea === 'career' ? '🧭' : '🌱');
-      return { icon, label: `창의적 체험활동 · ${shortLbl}`, cls: 'bg-emerald-100 text-emerald-800' };
+      const shortLbl = creativeArea === 'club' ? '동아리' : creativeArea === 'career' ? '진로' : '자율·자치';
+      const icon = creativeArea === 'club' ? '🎨' : creativeArea === 'career' ? '🧭' : '🌱';
+      return { icon, label: `창의적 체험활동 · ${shortLbl}`, cls: 'bg-emerald-100 text-emerald-800 border-emerald-200' };
     }
     if (norm === 'behavior') {
-      return { icon: '💛', label: '행동특성·종합의견', cls: 'bg-amber-100 text-amber-800' };
+      return { icon: '💛', label: '행동특성·종합의견', cls: 'bg-amber-100 text-amber-800 border-amber-200' };
     }
-    return { icon: '📘', label: '교과 수행평가', cls: 'bg-indigo-100 text-indigo-800' };
+    return { icon: '📘', label: '교과 수행평가', cls: 'bg-indigo-100 text-indigo-800 border-indigo-200' };
   }
 
   function getEffectiveItems(ctx, meta) {
     if (global.Tab1Table && typeof global.Tab1Table.getEffectiveTab1Items === 'function') {
       return global.Tab1Table.getEffectiveTab1Items(ctx, meta);
     }
+    const wc = getWC();
+    if (wc && typeof wc.getEffectiveItems === 'function') {
+      const resolved = wc.getEffectiveItems(meta);
+      if (meta) meta.items = resolved;
+      return resolved;
+    }
     const m = meta || {};
     return Array.isArray(m.items) ? m.items.filter((it) => it && String(it.name || '').trim()) : [];
-  }
-
-  function resolveShowLevelChips(state, normMode) {
-    if (normMode === 'subject') return true;
-    if (!state) return false;
-    if (typeof state.showLevelChipsInNonSubject === 'boolean') {
-      return state.showLevelChipsInNonSubject;
-    }
-    try {
-      state.showLevelChipsInNonSubject = localStorage.getItem(LEVEL_CHIPS_PREF_KEY) === '1';
-    } catch (_) {
-      state.showLevelChipsInNonSubject = false;
-    }
-    return state.showLevelChipsInNonSubject;
   }
 
   // =========================================================================
   // 2. 평가 설정 마법사 모달 위임 (독립 모듈 eval-setup.js 연결)
   // =========================================================================
-  function openEvalSetupModal(ctxOrGetter) {
+  function openEvalSetupModal(ctxOrGetter, options = {}) {
     const ctx = resolveCtx(ctxOrGetter);
     if (global.EvalSetup && typeof global.EvalSetup.openEvalSetupModal === 'function') {
-      global.EvalSetup.openEvalSetupModal(ctx);
+      global.EvalSetup.openEvalSetupModal(ctx, options);
     } else if (ctx && ctx.showToast) {
       ctx.showToast('평가 설정 모듈(eval-setup.js)이 로드되지 않았습니다. index.html 스크립트 연결을 확인해 주세요.', 'error');
     }
   }
 
   // =========================================================================
-  // 3. 상단 헤더 시트명 배지 · 3색 성취도 분포 바 · 행 높이 제어 (3단계 이관)
+  // 3. 상단 헤더 시트명 배지 · 전 모드 3색 분포 바 · 행 높이 제어
   // =========================================================================
   function renderHeaderSheetBadge(ctxOrGetter) {
     const ctx = resolveCtx(ctxOrGetter);
@@ -189,28 +182,8 @@
     if (!sumEl || !barWrap) return;
 
     const items = getEffectiveItems(ctx, m);
-    const showLevels = resolveShowLevelChips(ctx.state, normMode);
-
-    if (normMode !== 'subject') {
-      const info = getModeLabelInfo(normMode, inferCreativeArea(m));
-      const writtenCnt = rows.filter((r) => {
-        if (String(r['종합관찰메모'] || '').trim()) return true;
-        return items.some((it) => typeof ctx.getItemMemo === 'function' && ctx.getItemMemo(r, it.name).trim());
-      }).length;
-
-      if (!showLevels) {
-        barWrap.classList.add('hidden');
-        sumEl.innerHTML = `
-          <span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">총 ${rows.length}명</span>
-          <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">메모 입력 ${writtenCnt}명</span>
-          <span class="px-2 py-0.5 rounded-full ${info.cls}">${info.icon} ${info.label}</span>
-        `;
-        refreshBatchBar(ctx);
-        return;
-      }
-    }
-
     barWrap.classList.remove('hidden');
+
     let cHigh = 0;
     let cMid = 0;
     let cGrowth = 0;
@@ -229,12 +202,15 @@
     const total = cHigh + cMid + cGrowth + cSupport;
     const pct = (n) => (total ? Math.round((n / total) * 100) : 0);
     const lowTotal = cGrowth + cSupport;
-
-    if (normMode !== 'subject' && total === 0) {
-      barWrap.classList.add('hidden');
-    }
+    const modeTagHtml = normMode !== 'subject'
+      ? (() => {
+          const info = getModeLabelInfo(normMode, inferCreativeArea(m));
+          return `<span class="px-2 py-0.5 rounded-full border ${info.cls}">${info.icon} ${info.shortLabel || info.label}</span>`;
+        })()
+      : '';
 
     sumEl.innerHTML = `
+      ${modeTagHtml}
       <span class="text-slate-600">총 ${rows.length}명</span>
       <span class="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700">상 ${cHigh}(${pct(cHigh)}%)</span>
       <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">중 ${cMid}(${pct(cMid)}%)</span>
@@ -263,7 +239,7 @@
   }
 
   // =========================================================================
-  // 4. 일괄 선택 · 원클릭 일괄 적용 툴바 (4-3단계)
+  // 4. 전 모드 100% 일원화 일괄 선택 · 원클릭 일괄 적용 툴바
   // =========================================================================
   function buildBatchBarHtml() {
     return `
@@ -277,10 +253,6 @@
           <span class="text-[11px] text-slate-400 hidden sm:inline">· Shift+클릭 범위 선택 · ⤢ 클릭 시 장문 상세 메모장</span>
         </div>
         <div class="flex flex-wrap items-center gap-2">
-          <label id="batchShowLevelChipsWrap" title="창체·행발 입력 칸에 상·중·성장·지원 수준 칩을 함께 표시합니다" class="hidden inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 font-bold text-indigo-800 cursor-pointer">
-            <input type="checkbox" id="batchShowLevelChipsChk" class="accent-indigo-600" />
-            <span>🏷️ 수준 칩 표시</span>
-          </label>
           <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 font-bold text-emerald-800 cursor-pointer">
             <input type="checkbox" id="batchFillEmptyOnlyChk" checked class="accent-emerald-600" />
             <span>🛡️ 빈 칸만 채우기</span>
@@ -307,7 +279,8 @@
   function renderBatchLevelChips() {
     const wrap = $('batchLevelChipsWrap');
     if (!wrap) return;
-    wrap.innerHTML = BATCH_LEVEL_CHIPS.map((c) => {
+    const chips = getLevelChips();
+    wrap.innerHTML = chips.map((c) => {
       const act = batchState.selectedLevel === c.value;
       return `<button type="button" data-batch-lvl="${c.value}" class="batch-lvl-chip px-2.5 py-1 rounded-lg border text-[11px] font-extrabold transition ${act ? c.activeCls : c.idleCls}">${c.label}</button>`;
     }).join('');
@@ -332,9 +305,7 @@
     }
 
     const sel = $('batchTargetColSelect');
-    const normMode = normalizeWorkspaceMode(m.mode);
     const items = getEffectiveItems(ctx, m);
-    const showLevels = resolveShowLevelChips(ctx.state, normMode);
 
     if (sel) {
       const prevVal = sel.value;
@@ -348,19 +319,12 @@
       if (opts.some((o) => o.v === prevVal)) sel.value = prevVal;
     }
 
-    const toggleWrap = $('batchShowLevelChipsWrap');
-    const toggleChk = $('batchShowLevelChipsChk');
-    if (toggleWrap) toggleWrap.classList.toggle('hidden', normMode === 'subject');
-    if (toggleChk) toggleChk.checked = Boolean(showLevels);
-
     const lvlWrap = $('batchLevelChipsWrap');
-    if (lvlWrap) lvlWrap.classList.toggle('hidden', !showLevels);
+    if (lvlWrap) lvlWrap.classList.remove('hidden');
 
     const memoInp = $('batchCommonMemoInput');
     if (memoInp) {
-      memoInp.placeholder = showLevels
-        ? '공통 메모(선택 · 비우면 수준만 반영)'
-        : '선택 학생에 일괄 입력할 공통 활동·관찰 메모';
+      memoInp.placeholder = '공통 메모(선택 · 비우면 수준만 반영)';
     }
 
     renderBatchLevelChips();
@@ -381,14 +345,10 @@
     const uncheckAfter = $('batchUncheckAfterChk') ? $('batchUncheckAfterChk').checked : true;
     const commonMemo = $('batchCommonMemoInput') ? $('batchCommonMemoInput').value.trim() : '';
     const m = ctx.state.ws.meta || {};
-    const normMode = normalizeWorkspaceMode(m.mode);
     const items = getEffectiveItems(ctx, m);
-    const allowLevelApply = resolveShowLevelChips(ctx.state, normMode);
 
-    if (!allowLevelApply && !commonMemo) {
-      if (ctx.showToast) ctx.showToast('일괄 적용할 공통 메모를 입력해 주세요.', 'warn');
-      const memoInp = $('batchCommonMemoInput');
-      if (memoInp) memoInp.focus();
+    if (!batchState.selectedLevel && !commonMemo) {
+      if (ctx.showToast) ctx.showToast('일괄 적용할 수준(상·중·성장·지원) 또는 공통 메모를 선택해 주세요.', 'warn');
       return;
     }
 
@@ -399,7 +359,7 @@
     targets.forEach((r) => {
       if (targetCol === '__ALL_ITEMS__') {
         items.forEach((it) => {
-          if (allowLevelApply && batchState.selectedLevel && (!fillEmptyOnly || !String(r[it.name] || '').trim())) {
+          if (batchState.selectedLevel && (!fillEmptyOnly || !String(r[it.name] || '').trim())) {
             r[it.name] = batchState.selectedLevel;
             updatedCells++;
           }
@@ -412,7 +372,7 @@
         });
       } else if (targetCol.startsWith('ITEM::')) {
         const itemName = targetCol.slice(6);
-        if (allowLevelApply && batchState.selectedLevel && (!fillEmptyOnly || !String(r[itemName] || '').trim())) {
+        if (batchState.selectedLevel && (!fillEmptyOnly || !String(r[itemName] || '').trim())) {
           r[itemName] = batchState.selectedLevel;
           updatedCells++;
         }
@@ -562,18 +522,18 @@
   }
 
   function createEmptyStudentRow(ctx, no, name, seq = 0) {
-    const m = (ctx.state && ctx.state.ws && ctx.state.ws.meta) || {};
-    const cd = getCreativeDefaults(ctx);
+    const wc = getWC();
+    if (wc && typeof wc.createEmptyStudentRow === 'function') {
+      return wc.createEmptyStudentRow(no, name, seq);
+    }
     return {
       _id: `stu_${Date.now()}_${seq}_${Math.random().toString(36).slice(2, 7)}`,
       _checked: true,
       '번호': no,
-      '이름': name,
+      '이름': name == null ? '' : String(name),
       '개별고정활동': '',
       '개별고정활동_메모': '',
-      '자율·자치 참여도': cd.autonomyLevels[0] || '적극 참여',
-      '동아리명': m.clubName || '',
-      '성장·변화 유형': cd.growthTypes[0] || '없음',
+      '자동배정개수': 1,
       '종합관찰메모': ''
     };
   }
@@ -612,7 +572,6 @@
     const m = ctx.state.ws.meta || {};
     const normMode = normalizeWorkspaceMode(m.mode);
     const items = getEffectiveItems(ctx, m);
-    const showLevels = resolveShowLevelChips(ctx.state, normMode);
 
     const subjectSamples = [
       { no: 1, name: '강지유', lvs: ['중', '중', '상'], memos: ['받침 규칙을 익혀 가며 꾸준히 연습함', '', ''], gen: '발표 태도가 차분하고 성실함' },
@@ -636,9 +595,7 @@
       const row = createEmptyStudentRow(ctx, s.no, s.name, idx);
       row['종합관찰메모'] = s.gen;
       items.forEach((it, i) => {
-        if (showLevels) {
-          row[it.name] = s.lvs[i % s.lvs.length];
-        }
+        row[it.name] = s.lvs[i % s.lvs.length];
         if (s.memos[i] && typeof ctx.setItemMemo === 'function') {
           ctx.setItemMemo(row, it.name, s.memos[i]);
         }
@@ -661,9 +618,8 @@
 
     const r = rows[idx];
     const m = ctx.state.ws.meta || {};
-    const normMode = normalizeWorkspaceMode(m.mode);
     const items = getEffectiveItems(ctx, m);
-    const showLevels = resolveShowLevelChips(ctx.state, normMode);
+    const levelChips = getLevelChips();
 
     if (title) title.textContent = `${r['번호'] || idx + 1}번 ${r['이름'] || '(이름 없음)'}`;
     if ($('detailMemoPrevBtn')) $('detailMemoPrevBtn').disabled = idx <= 0;
@@ -673,14 +629,12 @@
     items.forEach((it) => {
       const curLvl = normalizeLevelVal(r[it.name]);
       const curMemo = typeof ctx.getItemMemo === 'function' ? ctx.getItemMemo(r, it.name) : '';
-      const levelChipsRow = showLevels
-        ? `<div class="inline-flex flex-wrap gap-1">
-            ${BATCH_LEVEL_CHIPS.map((c) => {
-              const act = curLvl === c.value;
-              return `<button type="button" data-dm-item="${escapeHtml(it.name)}" data-dm-lvl="${c.value}" class="dm-lvl-btn px-2 py-0.5 rounded-lg border text-[11px] font-extrabold transition ${act ? c.activeCls : c.idleCls}">${c.label}</button>`;
-            }).join('')}
-          </div>`
-        : '';
+      const levelChipsRow = `<div class="inline-flex flex-wrap gap-1">
+        ${levelChips.map((c) => {
+          const act = curLvl === c.value;
+          return `<button type="button" data-dm-item="${escapeHtml(it.name)}" data-dm-lvl="${c.value}" class="dm-lvl-btn px-2 py-0.5 rounded-lg border text-[11px] font-extrabold transition ${act ? c.activeCls : c.idleCls}">${c.label}</button>`;
+        }).join('')}
+      </div>`;
 
       html += `<div class="p-2.5 rounded-xl border border-slate-200 bg-slate-50/60 space-y-1.5">
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -1020,28 +974,13 @@
         const empty = normMode === 'subject'
           ? items.some((it) => !String(r[it.name] || '').trim())
           : (!String(r['종합관찰메모'] || '').trim() &&
-             items.every((it) => !(typeof ctx.getItemMemo === 'function' && ctx.getItemMemo(r, it.name).trim())));
+             items.every((it) => !String(r[it.name] || '').trim() && !(typeof ctx.getItemMemo === 'function' && ctx.getItemMemo(r, it.name).trim())));
         r._checked = empty;
         if (empty) hit++;
       });
       if (typeof ctx.renderTab1 === 'function') ctx.renderTab1();
       if (ctx.showToast) {
         ctx.showToast(hit ? `미입력 학생 ${hit}명을 선택했습니다.` : '미입력 학생이 없습니다!', hit ? 'info' : 'success');
-      }
-    });
-    on('batchShowLevelChipsChk', 'change', (e) => {
-      const ctx = resolveCtx();
-      if (!ctx || !ctx.state) return;
-      const nextVal = Boolean(e.target.checked);
-      ctx.state.showLevelChipsInNonSubject = nextVal;
-      try { localStorage.setItem(LEVEL_CHIPS_PREF_KEY, nextVal ? '1' : '0'); } catch (_) {}
-      if (typeof ctx.renderTab1 === 'function') ctx.renderTab1();
-      refreshBatchBar(ctx);
-      if (ctx.showToast) {
-        ctx.showToast(
-          nextVal ? '🏷️ 창체·행발 입력 칸에 수준 칩(상·중·성장·지원)을 표시합니다.' : '📝 창체·행발 입력 칸을 메모 중심 모드로 전환했습니다.',
-          'info'
-        );
       }
     });
     on('batchLevelChipsWrap', 'click', (e) => {
