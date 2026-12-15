@@ -14,12 +14,16 @@
   'use strict';
 
   const NON_EVAL_ITEM_NAMES = new Set([
-    '번호', '이름', '학년', '반', '개별고정활동', '개별고정활동_메모', '종합관찰메모',
+    '번호', '이름', '학년', '반', '개별고정활동', '개별고정활동_메모', '자동배정개수', '종합관찰메모',
     '최종동기화', '최종동기화일시', '최종 수정일시', '동기화일시',
     '자율·자치 활동', '자율·자치 참여도', '자율·자치 역할·메모', '동아리명',
     '진로 흥미·특기', '진로 활동', '진로 역할·메모',
     '구체적 행동 사례', '성장·변화 유형', '성장·변화 메모'
   ]);
+
+  function getWC() {
+    return global.WorkspaceCommon || null;
+  }
 
   // =========================================================================
   // 1. writing-rules.js (SSOT) 동적 참조 및 안전 폴백
@@ -91,6 +95,10 @@
   // 2. 모드 정규화 · 메모 · 활동 · 문장 설계 · 유사도 유틸리티
   // =========================================================================
   function normalizeWorkspaceMode(rawMode) {
+    const wc = getWC();
+    if (wc && typeof wc.normalizeWorkspaceMode === 'function') {
+      return wc.normalizeWorkspaceMode(rawMode);
+    }
     const m = String(rawMode || 'subject').trim();
     if (m === 'creative' || m === 'creative_auto_club' || m === 'creative_career') return 'creative';
     if (m === 'behavior') return 'behavior';
@@ -98,6 +106,10 @@
   }
 
   function inferCreativeArea(meta) {
+    const wc = getWC();
+    if (wc && typeof wc.inferCreativeArea === 'function') {
+      return wc.inferCreativeArea(meta);
+    }
     const m = meta || {};
     if (m.creativeArea === 'autonomy' || m.creativeArea === 'club' || m.creativeArea === 'career') {
       return m.creativeArea;
@@ -107,11 +119,19 @@
   }
 
   function normalizeLevelVal(rawLvl) {
+    const wc = getWC();
+    if (wc && typeof wc.normalizeLevelVal === 'function') {
+      return wc.normalizeLevelVal(rawLvl);
+    }
     const s = String(rawLvl == null ? '' : rawLvl).trim();
     return s === '하' ? '성장' : s;
   }
 
   function defaultGetItemMemo(row, itemName) {
+    const wc = getWC();
+    if (wc && typeof wc.getItemMemo === 'function') {
+      return wc.getItemMemo(row, itemName);
+    }
     if (!row || !itemName) return '';
     const newKey = `${itemName}_메모`;
     if (Object.prototype.hasOwnProperty.call(row, newKey)) {
@@ -122,6 +142,10 @@
   }
 
   function isNonEvalMetaName(name) {
+    const wc = getWC();
+    if (wc && typeof wc.isValidEvalItemName === 'function') {
+      return !wc.isValidEvalItemName(name);
+    }
     const s = String(name == null ? '' : name).trim();
     if (!s) return true;
     return NON_EVAL_ITEM_NAMES.has(s) ||
@@ -129,6 +153,10 @@
   }
 
   function getCleanSubjectItems(meta) {
+    const wc = getWC();
+    if (wc && typeof wc.getEffectiveItems === 'function') {
+      return wc.getEffectiveItems(meta);
+    }
     const raw = (meta && Array.isArray(meta.items)) ? meta.items : [];
     const seen = new Set();
     return raw.filter((it) => {
@@ -140,9 +168,9 @@
   }
 
   /**
-   * 학생별 관찰 메모 수집
-   * - 교과 모드: 입력된 항목별 메모 + 개별고정활동_메모 + 종합관찰메모
-   * - 창체·행발 모드: 가변 항목 중 실제 메모가 작성된 열만 수집 (빈칸 자동 제외) + 종합관찰메모
+   * 학생별 관찰 메모 수집 (전 모드 일원화)
+   * - 교과 · 창체(자율·동아리·진로) · 행발 모두 가변 항목 중 실제 메모가 작성된 열만 수집 (빈칸 자동 제외)
+   * - 개별고정활동_메모 및 종합관찰메모 전 모드 공통 수집
    */
   function defaultCollectStudentMemos(ws, r1) {
     const m = (ws && ws.meta) || {};
@@ -150,35 +178,30 @@
     const out = [];
     if (!r1) return out;
 
-    if (normMode === 'subject') {
-      getCleanSubjectItems(m).forEach((it) => {
-        const txt = defaultGetItemMemo(r1, it.name).trim();
-        if (txt) out.push({ label: `${it.name} 메모`, text: txt });
-      });
-      const actMemo = String(r1['개별고정활동_메모'] || '').trim();
-      if (actMemo) {
-        out.push({ label: '수업 활동 관찰 메모', text: actMemo });
-      }
-    } else {
-      // 창체(자율·동아리·진로) & 행동특성·종합의견: 가변 항목 중 값이 있는 칸만 수집
-      getCleanSubjectItems(m).forEach((it) => {
-        const txt = defaultGetItemMemo(r1, it.name).trim();
-        if (txt) out.push({ label: `${it.name} 관찰`, text: txt });
-      });
+    const itemSuffix = normMode === 'subject' ? '메모' : '관찰';
+    getCleanSubjectItems(m).forEach((it) => {
+      const txt = defaultGetItemMemo(r1, it.name).trim();
+      if (txt) out.push({ label: `${it.name} ${itemSuffix}`, text: txt });
+    });
 
-      // 구버전 시트 하위 호환 폴백 (가변 항목 메모가 전혀 없을 때만 확인)
-      if (!out.length) {
-        const legacyFields = [
-          { key: '자율·자치 역할·메모', label: '자율·자치 역할·메모' },
-          { key: '진로 역할·메모', label: '진로 역할·메모' },
-          { key: '구체적 행동 사례', label: '구체적 행동 사례' },
-          { key: '성장·변화 메모', label: '성장·변화 메모' }
-        ];
-        legacyFields.forEach((f) => {
-          const v = String(r1[f.key] || '').trim();
-          if (v) out.push({ label: f.label, text: v });
-        });
-      }
+    // 구버전 창체·행발 시트 하위 호환 폴백 (가변 항목 메모가 전혀 없을 때만 확인)
+    if (normMode !== 'subject' && !out.length) {
+      const legacyFields = [
+        { key: '자율·자치 역할·메모', label: '자율·자치 역할·메모' },
+        { key: '진로 역할·메모', label: '진로 역할·메모' },
+        { key: '구체적 행동 사례', label: '구체적 행동 사례' },
+        { key: '성장·변화 메모', label: '성장·변화 메모' }
+      ];
+      legacyFields.forEach((f) => {
+        const v = String(r1[f.key] || '').trim();
+        if (v) out.push({ label: f.label, text: v });
+      });
+    }
+
+    const actMemo = String(r1['개별고정활동_메모'] || '').trim();
+    if (actMemo) {
+      const actLabel = normMode === 'subject' ? '수업 활동 관찰 메모' : '체험·활동 관찰 메모';
+      out.push({ label: actLabel, text: actMemo });
     }
 
     const gen = String(r1['종합관찰메모'] || '').trim();
@@ -187,62 +210,67 @@
   }
 
   /**
-   * 탭 2 입력 요약 및 AI 프롬프트용 [입력 요약] 생성
+   * 탭 2 입력 요약 및 AI 프롬프트용 [입력 요약] 생성 (전 모드 일원화)
    * - 창체·행발 모드에서는 수준과 메모가 모두 비어 있는 열(미참여·미관찰)을 완전히 제외
+   * - options.semanticLevels === true 일 때 창체·행발의 '상·중·성장·지원'을 NEIS 안전 의미 서술어로 변환
    */
-  function defaultBuildRowInputSummary(ws, r1) {
+  function defaultBuildRowInputSummary(ws, r1, options = {}) {
+    const { WR } = getRules();
     const m = (ws && ws.meta) || {};
     const normMode = normalizeWorkspaceMode(m.mode);
+    const useSemanticLevels = Boolean(options && options.semanticLevels);
     if (!r1) return '';
 
-    if (normMode === 'subject') {
-      const cleanItems = getCleanSubjectItems(m);
-      const parts = cleanItems.map((it) => {
-        const memo = defaultGetItemMemo(r1, it.name).trim();
-        return `${it.name}:${r1[it.name] || '미입력'}${memo ? `(${memo})` : ''}`;
-      });
-      const fixedAct = String(r1['개별고정활동'] || '').trim();
-      const fixedActMemo = String(r1['개별고정활동_메모'] || '').trim();
-      if (fixedAct && fixedAct !== '(자동 배정)') {
-        parts.push(`활동:${fixedAct}${fixedActMemo ? `(${fixedActMemo})` : ''}`);
-      } else if (fixedActMemo) {
-        parts.push(`활동메모:${fixedActMemo}`);
-      }
-      if (String(r1['종합관찰메모'] || '').trim()) {
-        parts.push(`종합:${String(r1['종합관찰메모']).trim()}`);
-      }
-      return parts.join(' | ');
-    }
-
-    // 창체 · 행발: 실제 입력된 항목(수준 또는 메모)만 추려서 요약 조립
     const cleanItems = getCleanSubjectItems(m);
     const parts = [];
 
-    cleanItems.forEach((it) => {
-      const lvl = normalizeLevelVal(r1[it.name]);
-      const memo = defaultGetItemMemo(r1, it.name).trim();
-      if (!lvl && !memo) return; // 미참여·미관찰 빈칸 자동 제외
+    if (normMode === 'subject') {
+      cleanItems.forEach((it) => {
+        const lvl = normalizeLevelVal(r1[it.name]);
+        const memo = defaultGetItemMemo(r1, it.name).trim();
+        parts.push(`${it.name}:${lvl || '미입력'}${memo ? `(${memo})` : ''}`);
+      });
+    } else {
+      // 창체 · 행발: 실제 입력된 항목(수준 또는 메모)만 추려서 조립 (빈칸 100% 자동 제외)
+      cleanItems.forEach((it) => {
+        const lvl = normalizeLevelVal(r1[it.name]);
+        const memo = defaultGetItemMemo(r1, it.name).trim();
+        if (!lvl && !memo) return;
 
-      if (lvl && memo) {
-        parts.push(`${it.name}:${lvl}(${memo})`);
-      } else if (memo) {
-        parts.push(`${it.name}(${memo})`);
-      } else if (lvl) {
-        parts.push(`${it.name}:${lvl}`);
-      }
-    });
+        const lvlText = (lvl && useSemanticLevels && typeof WR.getLevelSemanticLabel === 'function')
+          ? WR.getLevelSemanticLabel(normMode, lvl)
+          : lvl;
 
-    // 구버전 시트 하위 호환 폴백
-    if (!parts.length) {
-      if (String(r1['자율·자치 활동'] || '').trim() || String(r1['자율·자치 역할·메모'] || '').trim()) {
-        parts.push(`자율[${r1['자율·자치 활동'] || '-'}/${r1['자율·자치 참여도'] || '-'}${r1['자율·자치 역할·메모'] ? '/' + r1['자율·자치 역할·메모'] : ''}]`);
+        if (lvlText && memo) {
+          parts.push(`${it.name}:${lvlText}(${memo})`);
+        } else if (memo) {
+          parts.push(`${it.name}(${memo})`);
+        } else if (lvlText) {
+          parts.push(`${it.name}:${lvlText}`);
+        }
+      });
+
+      // 구버전 시트 하위 호환 폴백
+      if (!parts.length) {
+        if (String(r1['자율·자치 활동'] || '').trim() || String(r1['자율·자치 역할·메모'] || '').trim()) {
+          parts.push(`자율[${r1['자율·자치 활동'] || '-'}/${r1['자율·자치 참여도'] || '-'}${r1['자율·자치 역할·메모'] ? '/' + r1['자율·자치 역할·메모'] : ''}]`);
+        }
+        if (String(r1['진로 흥미·특기'] || '').trim() || String(r1['진로 활동'] || '').trim() || String(r1['진로 역할·메모'] || '').trim()) {
+          parts.push(`진로[${r1['진로 흥미·특기'] || '-'} · ${r1['진로 활동'] || '-'}${r1['진로 역할·메모'] ? '/' + r1['진로 역할·메모'] : ''}]`);
+        }
+        if (String(r1['구체적 행동 사례'] || '').trim() || String(r1['성장·변화 메모'] || '').trim()) {
+          parts.push(`행동[${r1['구체적 행동 사례'] || '-'} · ${r1['성장·변화 메모'] || ''}]`);
+        }
       }
-      if (String(r1['진로 흥미·특기'] || '').trim() || String(r1['진로 활동'] || '').trim() || String(r1['진로 역할·메모'] || '').trim()) {
-        parts.push(`진로[${r1['진로 흥미·특기'] || '-'} · ${r1['진로 활동'] || '-'}${r1['진로 역할·메모'] ? '/' + r1['진로 역할·메모'] : ''}]`);
-      }
-      if (String(r1['구체적 행동 사례'] || '').trim() || String(r1['성장·변화 메모'] || '').trim()) {
-        parts.push(`행동[${r1['구체적 행동 사례'] || '-'} · ${r1['성장·변화 메모'] || ''}]`);
-      }
+    }
+
+    // 전 모드 공통: 개별고정활동(수동 선택 활동) 및 활동 메모 반영
+    const fixedAct = String(r1['개별고정활동'] || '').trim();
+    const fixedActMemo = String(r1['개별고정활동_메모'] || '').trim();
+    if (fixedAct && !/^\(자동 배정/.test(fixedAct)) {
+      parts.push(`활동:${fixedAct}${fixedActMemo ? `(${fixedActMemo})` : ''}`);
+    } else if (fixedActMemo) {
+      parts.push(`활동메모:${fixedActMemo}`);
     }
 
     const gen = String(r1['종합관찰메모'] || '').trim();
@@ -329,20 +357,41 @@
 
   function assignActivitiesForStudent(meta, r1, idx) {
     const rawFixed = r1 && String(r1['개별고정활동'] || '').trim();
-    if (rawFixed && rawFixed !== '(자동 배정)') {
+    if (rawFixed && !/^\(자동 배정/.test(rawFixed)) {
       const parsedFixed = Array.from(new Set(
         rawFixed
           .split(',')
           .map((s) => s.trim())
-          .filter((s) => s && s !== '(자동 배정)')
+          .filter((s) => s && !/^\(자동 배정/.test(s))
       ));
       if (parsedFixed.length > 0) {
         return parsedFixed;
       }
     }
-    const pool = (meta && Array.isArray(meta.activities)) ? meta.activities.filter(Boolean) : [];
+
+    const pool = (meta && Array.isArray(meta.activities))
+      ? Array.from(new Set(meta.activities.map((a) => String(a || '').trim()).filter(Boolean)))
+      : [];
     if (!pool.length) return [];
-    return [pool[idx % pool.length]];
+
+    // 학생별 자동배정개수(1 ~ pool.length)에 따라 중복 없는 균등 분산 배정
+    const rawCount = Number((r1 && r1['자동배정개수']) || (meta && meta.defaultAutoAssignCount) || 1);
+    const count = Math.max(1, Math.min(pool.length, Number.isFinite(rawCount) ? Math.floor(rawCount) : 1));
+
+    if (count === 1) {
+      return [pool[idx % pool.length]];
+    }
+
+    const poolLen = pool.length;
+    const baseOffset = idx * count;
+    const phaseShift = (poolLen % count === 0) ? Math.floor(baseOffset / poolLen) : 0;
+    const startIdx = (baseOffset + phaseShift) % poolLen;
+
+    const picked = [];
+    for (let k = 0; k < count; k++) {
+      picked.push(pool[(startIdx + k) % poolLen]);
+    }
+    return picked;
   }
 
   function normalizeForSimilarity(str) {
@@ -466,11 +515,11 @@
       }
     }
 
-    // [D] 활동 반영 & 원문 복사율
+    // [D] 활동 반영 & 원문 복사율 (전 모드 공통)
     let activityMissing = false;
     const missingActivities = [];
     const acts = (spec && spec.assignedActivities) || [];
-    if ((normMode === 'subject' || normMode === 'creative') && acts.length) {
+    if (acts.length) {
       acts.forEach((act) => {
         const coreWords = String(act).replace(/활동|놀이|하기|수업/g, '').trim().split(/\s+/).filter((w) => w.length >= 2);
         const hit = t.includes(act) || (coreWords.length > 0 && coreWords.some((w) => t.includes(w)));
@@ -536,7 +585,7 @@
           if (sents.length > maxSents) {
             warnings.push(`[D] 문장이 너무 잘게 나뉨 (${sents.length}문장 · ${minSents}~${maxSents}문장 권장)`);
           }
-        } else if (t.length < 140 && (sents.length < minSents || sents.length > maxSents)) {
+        } else if (sents.length < minSents || sents.length > maxSents) {
           warnings.push(`[D] 권장 ${minSents}~${maxSents}문장 ≠ 실제 ${sents.length}문장`);
         }
       }
@@ -649,12 +698,12 @@
       const otherPeers = peerEntries.filter((_, i) => i !== idx);
       const memos = collectMemos(ws, r1);
       const totalMemoChars = memos.reduce((acc, x) => acc + x.text.length, 0);
-      const bp = normMode === 'subject'
-        ? computeSentenceBlueprint(getCleanSubjectItems(ws.meta).length, totalMemoChars, ws.meta.narrativeDensity || 'standard')
-        : null;
-      const acts = (normMode === 'subject' || normMode === 'creative')
-        ? assignActivitiesForStudent(ws.meta, r1, idx)
-        : [];
+      const cleanItems = getCleanSubjectItems(ws.meta);
+      const activeItemCount = normMode === 'subject'
+        ? cleanItems.length
+        : Math.max(1, cleanItems.filter((it) => Boolean(normalizeLevelVal(r1 && r1[it.name]) || defaultGetItemMemo(r1, it.name).trim())).length);
+      const bp = computeSentenceBlueprint(activeItemCount, totalMemoChars, ws.meta.narrativeDensity || 'standard');
+      const acts = assignActivitiesForStudent(ws.meta, r1, idx);
       r2._guardDetail = runSixGuards(ws, r1, disp, { blueprint: bp, assignedActivities: acts }, otherPeers, {
         collectStudentMemos: ctx.collectStudentMemos,
         buildRowInputSummary: ctx.buildRowInputSummary
@@ -724,12 +773,11 @@
     const memos = collectMemos(ws, r1);
     const totalMemoChars = memos.reduce((acc, x) => acc + x.text.length, 0);
     const cleanItems = getCleanSubjectItems(m);
-    const bp = normMode === 'subject'
-      ? computeSentenceBlueprint(cleanItems.length, totalMemoChars, m.narrativeDensity || 'standard')
-      : null;
-    const acts = (normMode === 'subject' || normMode === 'creative')
-      ? assignActivitiesForStudent(m, r1, idx)
-      : [];
+    const activeItemCount = normMode === 'subject'
+      ? cleanItems.length
+      : Math.max(1, cleanItems.filter((it) => Boolean(normalizeLevelVal(r1 && r1[it.name]) || defaultGetItemMemo(r1, it.name).trim())).length);
+    const bp = computeSentenceBlueprint(activeItemCount, totalMemoChars, m.narrativeDensity || 'standard');
+    const acts = assignActivitiesForStudent(m, r1, idx);
     const modeGuide = MODE_LENGTH_GUIDES[m.mode] || MODE_LENGTH_GUIDES[normMode] || MODE_LENGTH_GUIDES.subject;
     const minChars = bp ? bp.minChars : (modeGuide.recommendedMin || LENGTH_BOUNDS.minChars || 80);
     const defaultChars = bp ? bp.defaultChars : (modeGuide.recommendedDefault || LENGTH_BOUNDS.defaultChars || 100);
@@ -784,12 +832,13 @@
       : '';
 
     // 학년군 및 수준별 서술 결 가이드 생성
+    // 학년군 및 모드별 수준 서술 결 가이드 생성
     const firstLevelItem = normMode === 'subject'
       ? cleanItems[0]
       : cleanItems.find((it) => Boolean(normalizeLevelVal(r1[it.name])));
     const primaryLevel = firstLevelItem ? normalizeLevelVal(r1[firstLevelItem.name]) : '';
     const gradeLevelGuidance = typeof WR.buildGradeAndLevelGuidance === 'function'
-      ? WR.buildGradeAndLevelGuidance(grade, primaryLevel)
+      ? WR.buildGradeAndLevelGuidance(grade, primaryLevel, normMode)
       : '';
 
     const systemInstruction = `당신은 대한민국 공립 초등학교 ${grade}학년 담임교사다.
@@ -807,10 +856,12 @@
 - 사실 기반: 입력되지 않은 직책(회장·대표)·수상·상장 창작(환각) 금지. 부정적 낙인 대신 성장 지향적·교육적 표현 사용.
 - 출력 형식: 인사말·설명·따옴표·JSON 없이 오직 완성된 평가문 텍스트만 출력하라.`;
 
-    const summaryText = buildSummary(ws, r1);
+    const summaryText = buildSummary === defaultBuildRowInputSummary
+      ? defaultBuildRowInputSummary(ws, r1, { semanticLevels: true })
+      : buildSummary(ws, r1);
     const memoLines = memos.length
       ? memos.map((x) => `- ${x.label}: ${x.text}`).join('\n')
-      : '- 별도 관찰 메모 없음 (입력된 성취 수준과 활동 맥락을 자연스럽게 반영)';
+      : '- 별도 관찰 메모 없음 (입력된 참여·행동 수준과 활동 맥락을 자연스럽게 반영)';
 
     const promptParts = [
       `[학생 정보] ${grade}학년 ${r1['이름'] || ''} (${r1['번호'] || idx + 1}번)`,
@@ -843,21 +894,18 @@
           promptParts.push(`[${creativeArea === 'career' ? '진로 중점 활동' : '학기 중점 주제'}] ${topic}`);
         }
       }
-      promptParts.push('[미입력 항목 자동 제외 원칙] 위에 제시된 활동·관찰 기록만 바탕으로 자연스럽게 서술하라. 제시되지 않은 다른 활동(빈칸·미참여)은 절대로 언급하거나 추측하여 지어내지 마라.');
+      promptParts.push('[미입력 제외 · 등급어 금지 원칙] 위에 제시된 활동·관찰 기록만 바탕으로 자연스럽게 서술하며, 제시되지 않은 빈칸(미참여·미관찰)은 절대 언급하거나 추측하지 마라. 또한 결과 문장에 "상", "중", "등급", "수준" 같은 평가 등급 단어를 직접 표기하지 마라.');
     } else if (normMode === 'behavior') {
       if (String(m.behaviorFocus || '').trim()) {
         promptParts.push(`[학급 생활지도 · 핵심 관찰 초점] ${String(m.behaviorFocus).trim()}`);
       }
-      promptParts.push('[미입력 항목 자동 제외 · 성장 순화 원칙] 위에 제시된 관찰 영역과 메모만 바탕으로 학생의 행동특성을 종합적으로 서술하라. 제시되지 않은 영역(빈칸)은 언급하지 말며, 보완이 필요한 행동 특성이 기록된 경우 낙인 표현 없이 변화 가능성과 성장 방향을 함께 담아 교육적으로 서술하라.');
+      promptParts.push('[미입력 제외 · 등급어 금지 · 성장 순화 원칙] 위에 제시된 관찰 영역과 메모만 바탕으로 학생의 행동특성을 종합 서술하며, 제시되지 않은 빈칸 영역은 언급하지 마라. 결과 문장에 "상", "중", "등급", "수준" 같은 평가 등급 단어를 직접 쓰지 말고, 보완이 필요한 행동 특성은 낙인 없이 변화 가능성과 성장 방향을 함께 담아 교육적으로 서술하라.');
     }
 
     if (acts.length) promptParts.push(`[참고 활동] ${acts.join(', ')}`);
     if (gradeLevelGuidance) promptParts.push(`[학년·수준 서술 가이드] ${gradeLevelGuidance}`);
     if (bp) {
-      const sentRangeLabel = bp.minSentences && bp.maxSentences && bp.minSentences !== bp.maxSentences
-        ? `${bp.minSentences}~${bp.maxSentences}문장(흐름에 맞게 자연 선택)`
-        : `총 ${bp.sentences}문장`;
-      promptParts.push(`[목표 문장 설계] ${sentRangeLabel} · 연결 구조(${bp.groupingLabel}) · ${bp.groupingGuide} · 기본 ${bp.defaultChars}자(하한 ${bp.minChars}자 ~ 상한 ${bp.maxChars}자, ±10자 완충) 범위 내로 간결하게 작성`);
+      promptParts.push(`[목표 문장 설계] ${bp.groupingLabel} · ${bp.groupingGuide} · 기본 ${bp.defaultChars}자(하한 ${bp.minChars}자 ~ 상한 ${bp.maxChars}자, ±10자 완충) 범위 내로 간결하게 작성`);
     } else {
       promptParts.push(`[분량 가이드] 기본 ${defaultChars}자 내외(하한 ${minChars}자 ~ 상한 ${maxChars}자, ±10자 완충)로 짧고 간결하게 작성`);
     }
