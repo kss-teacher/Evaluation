@@ -10,14 +10,37 @@
 (function (global) {
   'use strict';
 
+  const LEVEL_CHIPS_PREF_KEY = 'ELEM_ASSESS_SHOW_LEVEL_CHIPS_V1';
+
   const FALLBACK_CREATIVE_DEFAULTS = {
-    clubName: '창의탐구동아리',
-    clubActivityDesc: '주제 탐구 및 협력 활동 참여',
+    clubName: '',
+    clubActivityDesc: '',
     autonomyLevels: ['적극 참여', '성실 참여', '참여'],
     careerLevels: ['적극 탐색', '성실 탐색', '탐색'],
     behaviorChips: ['협동심', '배려', '책임감', '성실성'],
     growthTypes: ['없음', '태도 변화', '관계 개선', '자기주도 성장']
   };
+
+  const FALLBACK_CREATIVE_DEFAULT_ITEMS = Object.freeze({
+    autonomy: [
+      { id: 'it_autonomy_1', name: '학급 자치·역할 수행', category: '가치·태도' },
+      { id: 'it_autonomy_2', name: '학급 행사·계기교육 참여', category: '과정·기능' }
+    ],
+    club: [
+      { id: 'it_club_1', name: '동아리 주제 탐구·실습', category: '과정·기능' },
+      { id: 'it_club_2', name: '모둠 협력 및 역할 수행', category: '가치·태도' }
+    ],
+    career: [
+      { id: 'it_career_1', name: '자기 이해·흥미 탐색', category: '지식·이해' },
+      { id: 'it_career_2', name: '진로 체험·직업 탐색', category: '과정·기능' }
+    ]
+  });
+
+  const FALLBACK_BEHAVIOR_DEFAULT_ITEMS = Object.freeze([
+    { id: 'it_beh_1', name: '기본 생활 습관', category: '가치·태도' },
+    { id: 'it_beh_2', name: '수업 태도·발표', category: '과정·기능' },
+    { id: 'it_beh_3', name: '교우 관계·배려', category: '가치·태도' }
+  ]);
 
   // 4색 성취도 칩 정의 (상 / 중 / 성장 / 지원)
   const LEVEL_CHIPS = Object.freeze([
@@ -168,13 +191,109 @@
     return Array.isArray(rawItems) ? rawItems : [];
   }
 
+  function normalizeWorkspaceMode(rawMode) {
+    const m = String(rawMode || 'subject').trim();
+    if (m === 'creative' || m === 'creative_auto_club' || m === 'creative_career') return 'creative';
+    if (m === 'behavior') return 'behavior';
+    return 'subject';
+  }
+
+  function inferCreativeArea(meta) {
+    const m = meta || {};
+    if (m.creativeArea === 'autonomy' || m.creativeArea === 'club' || m.creativeArea === 'career') {
+      return m.creativeArea;
+    }
+    if (m.mode === 'creative_career') return 'career';
+    return 'autonomy';
+  }
+
+  function isUntouchedDefaultSubjectItems(items) {
+    return Array.isArray(items) &&
+      items.length === 2 &&
+      items[0] && items[0].id === 'it_1' && items[0].name === '듣기·말하기' &&
+      items[1] && items[1].id === 'it_2' && items[1].name === '읽기·쓰기';
+  }
+
+  function getEffectiveTab1Items(ctx, meta) {
+    const m = meta || {};
+    const normMode = normalizeWorkspaceMode(m.mode);
+    const wr = global.WritingRules || {};
+
+    if (normMode === 'subject') {
+      const cleaned = getCleanItems(ctx, m.items);
+      m.items = cleaned;
+      return cleaned;
+    }
+
+    if (normMode === 'creative') {
+      const area = inferCreativeArea(m);
+      const subCfg = m.creativeSubConfigs && m.creativeSubConfigs[area];
+      if (subCfg && Array.isArray(subCfg.items) && subCfg.items.length) {
+        const subCleaned = getCleanItems(ctx, subCfg.items);
+        if (subCleaned.length) {
+          m.items = subCleaned;
+          return subCleaned;
+        }
+      }
+      const cleaned = getCleanItems(ctx, m.items);
+      if (cleaned.length && !isUntouchedDefaultSubjectItems(cleaned)) {
+        m.items = cleaned;
+        return cleaned;
+      }
+      const spec = typeof wr.getCreativeAreaSpec === 'function' ? wr.getCreativeAreaSpec(area) : null;
+      const defaults = (spec && Array.isArray(spec.defaultItems) && spec.defaultItems.length)
+        ? spec.defaultItems.map((it, idx) => ({
+            id: it.id || `it_${area}_${idx + 1}`,
+            name: it.name,
+            category: it.category || '과정·기능'
+          }))
+        : (FALLBACK_CREATIVE_DEFAULT_ITEMS[area] || FALLBACK_CREATIVE_DEFAULT_ITEMS.autonomy).map((it) => ({ ...it }));
+      m.items = defaults;
+      return defaults;
+    }
+
+    // behavior 모드
+    const cleaned = getCleanItems(ctx, m.items);
+    if (cleaned.length && !isUntouchedDefaultSubjectItems(cleaned)) {
+      m.items = cleaned;
+      return cleaned;
+    }
+    const behDefaults = (Array.isArray(wr.BEHAVIOR_DEFAULT_ITEMS) && wr.BEHAVIOR_DEFAULT_ITEMS.length)
+      ? wr.BEHAVIOR_DEFAULT_ITEMS.map((it, idx) => ({
+          id: it.id || `it_beh_${idx + 1}`,
+          name: it.name,
+          category: it.category || '가치·태도'
+        }))
+      : FALLBACK_BEHAVIOR_DEFAULT_ITEMS.map((it) => ({ ...it }));
+    m.items = behDefaults;
+    return behDefaults;
+  }
+
+  function resolveShowLevelChips(state, normMode) {
+    if (normMode === 'subject') return true;
+    if (typeof state.showLevelChipsInNonSubject === 'boolean') {
+      return state.showLevelChipsInNonSubject;
+    }
+    try {
+      const saved = localStorage.getItem(LEVEL_CHIPS_PREF_KEY);
+      state.showLevelChipsInNonSubject = saved === '1';
+    } catch (_) {
+      state.showLevelChipsInNonSubject = false;
+    }
+    return state.showLevelChipsInNonSubject;
+  }
+
   // =========================================================================
   // 2. 메모 입력칸 자동 높이 & 그리드 키보드 포커스 이동
   // =========================================================================
-  function autoResizeTa(el, density = 'normal') {
+  function autoResizeTa(el, density = 'normal', memoOnly = false) {
     if (!el) return;
-    const minH = density === 'compact' ? 24 : density === 'wide' ? 46 : 30;
-    const maxH = density === 'compact' ? 44 : density === 'wide' ? 96 : 62;
+    const minH = memoOnly
+      ? (density === 'compact' ? 32 : density === 'wide' ? 64 : 44)
+      : (density === 'compact' ? 24 : density === 'wide' ? 46 : 30);
+    const maxH = memoOnly
+      ? (density === 'compact' ? 68 : density === 'wide' ? 124 : 92)
+      : (density === 'compact' ? 44 : density === 'wide' ? 96 : 62);
     el.style.height = 'auto';
     const nextH = Math.max(minH, Math.min(maxH, el.scrollHeight));
     el.style.height = `${nextH}px`;
@@ -184,7 +303,9 @@
   function resizeAllTab1Textareas(density = 'normal') {
     const tbody = $('tab1Tbody');
     if (!tbody) return;
-    tbody.querySelectorAll('textarea.auto-ta').forEach((el) => autoResizeTa(el, density));
+    tbody.querySelectorAll('textarea.auto-ta').forEach((el) => {
+      autoResizeTa(el, density, el.dataset.memoOnly === '1');
+    });
   }
 
   function moveFocusInTab1(ctx, currentEl, dir) {
@@ -319,10 +440,10 @@
     const state = ctx.state;
     const m = state.ws.meta || {};
     const rows = state.ws.tab1Rows || [];
-    const isSubject = m.mode === 'subject';
-    const items = isSubject ? getCleanItems(ctx, m.items) : [];
-    if (isSubject) m.items = items;
-    const cd = getCreativeDefaults(ctx);
+    const normMode = normalizeWorkspaceMode(m.mode);
+    const isSubject = normMode === 'subject';
+    const showLevelChips = resolveShowLevelChips(state, normMode);
+    const items = getEffectiveTab1Items(ctx, m);
 
     const allChecked = rows.length > 0 && rows.every((r) => Boolean(r._checked));
     const rowPadCls = state.rowDensity === 'compact' ? 'py-1' : state.rowDensity === 'wide' ? 'py-2.5' : 'py-1.5';
@@ -332,30 +453,25 @@
       <th class="px-2 py-2 w-11 text-right sticky left-9 z-20 bg-slate-100">번호</th>
       <th class="px-2 py-2 min-w-[126px] text-left sticky left-[80px] z-20 bg-slate-100 sticky-col-shadow border-r border-slate-200">이름</th>`;
 
+    const colMinWidthCls = showLevelChips ? 'min-w-[220px]' : 'min-w-[210px]';
+    const itemSubLabel = isSubject
+      ? null
+      : (normMode === 'creative'
+          ? (showLevelChips ? '수준 + 활동·관찰 메모' : '활동·관찰 메모 (빈칸 자동 제외)')
+          : (showLevelChips ? '수준 + 행동·관찰 메모' : '행동·관찰 메모 (빈칸 자동 제외)'));
+
+    items.forEach((it) => {
+      const subText = isSubject
+        ? `${escapeHtml(it.category || '지식·이해')} · 수준 + 메모`
+        : escapeHtml(itemSubLabel);
+      headHtml += `<th class="px-2.5 py-2 ${colMinWidthCls} text-left border-r border-slate-200">
+        <div class="font-extrabold text-slate-800 truncate" title="${escapeHtml(it.name)}">${escapeHtml(it.name)}</div>
+        <div class="text-[10px] font-semibold text-slate-400">${subText}</div>
+      </th>`;
+    });
+
     if (isSubject) {
-      items.forEach((it) => {
-        headHtml += `<th class="px-2.5 py-2 min-w-[220px] text-left border-r border-slate-200">
-          <div class="font-extrabold text-slate-800 truncate" title="${escapeHtml(it.name)}">${escapeHtml(it.name)}</div>
-          <div class="text-[10px] font-semibold text-slate-400">${escapeHtml(it.category || '지식·이해')} · 수준 + 메모</div>
-        </th>`;
-      });
       headHtml += `<th class="px-2 py-2 min-w-[165px] text-left border-r border-slate-200">개별고정활동 <span class="text-[10px] font-semibold text-slate-400">(선택·메모)</span></th>`;
-    } else if (m.mode === 'creative_auto_club') {
-      headHtml += `
-        <th class="px-2.5 py-2 min-w-[160px] text-left border-r border-slate-200">자율·자치 활동</th>
-        <th class="px-2.5 py-2 min-w-[118px] text-left border-r border-slate-200">참여도</th>
-        <th class="px-2.5 py-2 min-w-[185px] text-left border-r border-slate-200">역할·메모</th>
-        <th class="px-2 py-2 min-w-[132px] text-left border-r border-slate-200">동아리명</th>`;
-    } else if (m.mode === 'creative_career') {
-      headHtml += `
-        <th class="px-2.5 py-2 min-w-[155px] text-left border-r border-slate-200">진로 흥미·특기</th>
-        <th class="px-2.5 py-2 min-w-[160px] text-left border-r border-slate-200">진로 활동</th>
-        <th class="px-2.5 py-2 min-w-[185px] text-left border-r border-slate-200">역할·메모</th>`;
-    } else {
-      headHtml += `
-        <th class="px-2.5 py-2 min-w-[195px] text-left border-r border-slate-200">구체적 행동 사례</th>
-        <th class="px-2.5 py-2 min-w-[128px] text-left border-r border-slate-200">성장·변화 유형</th>
-        <th class="px-2.5 py-2 min-w-[180px] text-left border-r border-slate-200">성장·변화 메모</th>`;
     }
 
     if (state.showGeneralMemoCol) {
@@ -368,13 +484,20 @@
     thead.innerHTML = headHtml;
 
     if (!rows.length) {
-      const totalCols = isSubject ? items.length + 5 : 7;
+      const fixedCols = isSubject ? 5 : 4;
+      const totalCols = items.length + fixedCols;
       tbody.innerHTML = `<tr><td colspan="${totalCols}" class="px-4 py-8 text-center text-slate-400 font-semibold">학생 행이 없습니다. 상단의 [📋 명단 일괄 붙여넣기], [+ 1명 추가], 또는 [🪄 샘플 학급 채우기]를 눌러 시작해 보세요.</td></tr>`;
       if (global.AppFrame && typeof global.AppFrame.renderDistribution === 'function') {
         global.AppFrame.renderDistribution(getFrameCtx(ctx));
       }
       return;
     }
+
+    const memoPlaceholder = isSubject
+      ? '관찰 메모...'
+      : normMode === 'creative'
+        ? '활동 참여·역할·관찰 메모...'
+        : '행동 사례·특성 메모...';
 
     tbody.innerHTML = rows.map((r, rIdx) => {
       const no = r['번호'] !== undefined && r['번호'] !== '' ? r['번호'] : rIdx + 1;
@@ -392,57 +515,36 @@
           </div>
         </td>`;
 
-      if (isSubject) {
-        items.forEach((it) => {
+      items.forEach((it) => {
+        const memoVal = readItemMemo(ctx, r, it.name);
+        if (showLevelChips) {
           const curLvl = String(r[it.name] || '').trim() === '하' ? '성장' : String(r[it.name] || '').trim();
-          const memoVal = readItemMemo(ctx, r, it.name);
           const chipsHtml = LEVEL_CHIPS.map((c) => {
             const act = curLvl === c.value;
             return `<button type="button" data-item-name="${escapeHtml(it.name)}" data-lvl="${c.value}" class="t1-lvl-chip px-1.5 py-0.5 rounded-md border text-[10px] font-extrabold leading-tight transition ${act ? c.activeCls : c.idleCls}">${c.label}</button>`;
           }).join('');
           html += `<td class="px-2 ${rowPadCls} border-r border-slate-200 space-y-1">
             <div class="flex flex-wrap gap-1">${chipsHtml}</div>
-            <textarea data-memo-item="${escapeHtml(it.name)}" rows="1" placeholder="관찰 메모..." class="t1-nav-input auto-ta w-full border border-slate-200 focus:border-indigo-400 rounded-md px-2 py-1 text-xs leading-snug bg-white focus:outline-none">${escapeHtml(memoVal)}</textarea>
+            <textarea data-memo-item="${escapeHtml(it.name)}" data-memo-only="0" rows="1" placeholder="${escapeHtml(memoPlaceholder)}" class="t1-nav-input auto-ta w-full border border-slate-200 focus:border-indigo-400 rounded-md px-2 py-1 text-xs leading-snug bg-white focus:outline-none">${escapeHtml(memoVal)}</textarea>
           </td>`;
-        });
+        } else {
+          html += `<td class="px-2 ${rowPadCls} border-r border-slate-200">
+            <textarea data-memo-item="${escapeHtml(it.name)}" data-memo-only="1" rows="2" placeholder="${escapeHtml(memoPlaceholder)}" class="t1-nav-input auto-ta w-full border border-slate-200 focus:border-indigo-400 rounded-md px-2 py-1.5 text-xs leading-snug bg-white focus:outline-none">${escapeHtml(memoVal)}</textarea>
+          </td>`;
+        }
+      });
 
+      if (isSubject) {
         html += `<td class="px-1.5 ${rowPadCls} border-r border-slate-200">
           <button type="button" data-fixed-act-row-id="${escapeHtml(r._id)}" title="클릭하여 수업 활동 선택 및 활동별 관찰 메모 입력" class="t1-fixed-act-trigger t1-nav-input w-full min-h-[28px] text-left border border-slate-200 hover:border-indigo-300 focus:border-indigo-400 rounded-md px-1.5 py-1 text-xs bg-white focus:outline-none transition">
             ${buildFixedActivityTriggerInnerHtml(r)}
           </button>
         </td>`;
-      } else if (m.mode === 'creative_auto_club') {
-        const partVal = String(r['자율·자치 참여도'] || cd.autonomyLevels[0] || '적극 참여');
-        const clubVal = r['동아리명'] !== undefined ? String(r['동아리명']) : (m.clubName || cd.clubName);
-        html += `
-          <td class="px-1.5 ${rowPadCls} border-r border-slate-200"><input type="text" data-field="자율·자치 활동" value="${escapeHtml(r['자율·자치 활동'] || '')}" placeholder="자율·자치 활동" class="t1-nav-input w-full border border-slate-200 rounded-md px-1.5 py-0.5 text-xs bg-white" /></td>
-          <td class="px-1.5 ${rowPadCls} border-r border-slate-200">
-            <select data-field="자율·자치 참여도" class="t1-nav-input w-full border border-slate-200 rounded-md px-1 py-0.5 text-xs font-semibold bg-white">
-              ${cd.autonomyLevels.map((lv) => `<option value="${escapeHtml(lv)}" ${partVal === lv ? 'selected' : ''}>${escapeHtml(lv)}</option>`).join('')}
-            </select>
-          </td>
-          <td class="px-1.5 ${rowPadCls} border-r border-slate-200"><textarea data-field="자율·자치 역할·메모" rows="1" placeholder="역할 및 관찰 메모..." class="t1-nav-input auto-ta w-full border border-slate-200 rounded-md px-1.5 py-0.5 text-xs leading-tight bg-white">${escapeHtml(r['자율·자치 역할·메모'] || '')}</textarea></td>
-          <td class="px-1.5 ${rowPadCls} border-r border-slate-200"><input type="text" data-field="동아리명" value="${escapeHtml(clubVal)}" class="t1-nav-input w-full border border-slate-200 rounded-md px-1.5 py-0.5 text-xs bg-white" /></td>`;
-      } else if (m.mode === 'creative_career') {
-        html += `
-          <td class="px-1.5 ${rowPadCls} border-r border-slate-200"><input type="text" data-field="진로 흥미·특기" value="${escapeHtml(r['진로 흥미·특기'] || '')}" placeholder="흥미·특기" class="t1-nav-input w-full border border-slate-200 rounded-md px-1.5 py-0.5 text-xs bg-white" /></td>
-          <td class="px-1.5 ${rowPadCls} border-r border-slate-200"><input type="text" data-field="진로 활동" value="${escapeHtml(r['진로 활동'] || '')}" placeholder="진로 체험·탐색" class="t1-nav-input w-full border border-slate-200 rounded-md px-1.5 py-0.5 text-xs bg-white" /></td>
-          <td class="px-1.5 ${rowPadCls} border-r border-slate-200"><textarea data-field="진로 역할·메모" rows="1" placeholder="진로 활동 관찰 메모..." class="t1-nav-input auto-ta w-full border border-slate-200 rounded-md px-1.5 py-0.5 text-xs leading-tight bg-white">${escapeHtml(r['진로 역할·메모'] || '')}</textarea></td>`;
-      } else {
-        const gType = String(r['성장·변화 유형'] || cd.growthTypes[0] || '없음');
-        html += `
-          <td class="px-1.5 ${rowPadCls} border-r border-slate-200"><textarea data-field="구체적 행동 사례" rows="1" placeholder="구체적 행동 사례..." class="t1-nav-input auto-ta w-full border border-slate-200 rounded-md px-1.5 py-0.5 text-xs leading-tight bg-white">${escapeHtml(r['구체적 행동 사례'] || '')}</textarea></td>
-          <td class="px-1.5 ${rowPadCls} border-r border-slate-200">
-            <select data-field="성장·변화 유형" class="t1-nav-input w-full border border-slate-200 rounded-md px-1 py-0.5 text-xs font-semibold bg-white">
-              ${cd.growthTypes.map((gt) => `<option value="${escapeHtml(gt)}" ${gType === gt ? 'selected' : ''}>${escapeHtml(gt)}</option>`).join('')}
-            </select>
-          </td>
-          <td class="px-1.5 ${rowPadCls} border-r border-slate-200"><textarea data-field="성장·변화 메모" rows="1" placeholder="성장·변화 메모..." class="t1-nav-input auto-ta w-full border border-slate-200 rounded-md px-1.5 py-0.5 text-xs leading-tight bg-white">${escapeHtml(r['성장·변화 메모'] || '')}</textarea></td>`;
       }
 
       if (state.showGeneralMemoCol) {
         html += `<td class="px-2 ${rowPadCls} border-r border-slate-200">
-          <textarea data-field="종합관찰메모" rows="1" placeholder="종합 관찰 메모..." class="t1-nav-input auto-ta w-full border border-violet-200 focus:border-violet-400 rounded-md px-1.5 py-0.5 text-xs leading-tight bg-white focus:outline-none">${escapeHtml(r['종합관찰메모'] || '')}</textarea>
+          <textarea data-field="종합관찰메모" data-memo-only="${showLevelChips ? '0' : '1'}" rows="${showLevelChips ? '1' : '2'}" placeholder="종합 관찰 메모..." class="t1-nav-input auto-ta w-full border border-violet-200 focus:border-violet-400 rounded-md px-2 py-1 text-xs leading-snug bg-white focus:outline-none">${escapeHtml(r['종합관찰메모'] || '')}</textarea>
         </td>`;
       }
 
@@ -471,8 +573,9 @@
       '번호': nextNo,
       '이름': '',
       '개별고정활동': '',
+      '개별고정활동_메모': '',
       '자율·자치 참여도': cd.autonomyLevels[0] || '적극 참여',
-      '동아리명': ctx.state.ws.meta.clubName || cd.clubName,
+      '동아리명': ctx.state.ws.meta.clubName || '',
       '성장·변화 유형': cd.growthTypes[0] || '없음',
       '종합관찰메모': ''
     });
@@ -598,7 +701,7 @@
       const memoItem = e.target.dataset.memoItem;
       if (memoItem) {
         writeItemMemo(ctx, row, memoItem, e.target.value);
-        autoResizeTa(e.target, ctx.state.rowDensity);
+        autoResizeTa(e.target, ctx.state.rowDensity, e.target.dataset.memoOnly === '1');
         scheduleSync(ctx, false);
         return;
       }
@@ -607,7 +710,7 @@
       if (field) {
         row[field] = e.target.value;
         if (e.target.classList.contains('auto-ta')) {
-          autoResizeTa(e.target, ctx.state.rowDensity);
+          autoResizeTa(e.target, ctx.state.rowDensity, e.target.dataset.memoOnly === '1');
         }
         scheduleSync(ctx, false);
       }
@@ -655,6 +758,7 @@
     addStudentRow,
     autoResizeTa,
     resizeAllTab1Textareas,
+    getEffectiveTab1Items,
     parseFixedActivities,
     formatFixedActivities,
     openFixedActPopover,
