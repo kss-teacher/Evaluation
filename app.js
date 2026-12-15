@@ -208,6 +208,15 @@
         if (target && target.closest && target.closest('.modal-open, #connModal:not(.hidden), #loadSheetModal:not(.hidden), #createPairModal:not(.hidden), #evalSetupModal:not(.hidden), #rosterPasteModal:not(.hidden), #savedRosterModal:not(.hidden), #detailMemoModal:not(.hidden), #neisHelperModal:not(.hidden)')) {
           return;
         }
+        // 탭 2 인라인 편집창(.t2-inline-ta) 및 탭 1 장문 메모창(.auto-ta) 내부 스크롤 우선 보장
+        const innerTa = target && target.closest && target.closest('textarea');
+        if (innerTa && innerTa.scrollHeight > innerTa.clientHeight + 1) {
+          const taTop = innerTa.scrollTop <= 0 && e.deltaY < 0;
+          const taBottom = innerTa.scrollTop + innerTa.clientHeight >= innerTa.scrollHeight - 1 && e.deltaY > 0;
+          if (!taTop && !taBottom) {
+            return;
+          }
+        }
         const canScrollY = box.scrollHeight > box.clientHeight + 1;
         const canScrollX = box.scrollWidth > box.clientWidth + 1;
         if (!canScrollY && !canScrollX) return;
