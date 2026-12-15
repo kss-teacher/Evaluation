@@ -297,9 +297,9 @@
     headHtml += `<th class="px-2 py-2 min-w-[168px] text-left border-r border-slate-200">${actColTitle} <span class="text-[10px] font-semibold text-slate-400">(선택·메모)</span></th>`;
 
     if (state.showGeneralMemoCol) {
-      headHtml += `<th class="px-2.5 py-2 min-w-[200px] text-left border-r border-slate-200">
+      headHtml += `<th title="예) 발표 태도가 성실함 [지시: 체험활동 3가지를 골고루 반영해 써줘] — 대괄호 안쪽만 AI 지시로 전달되고 바깥쪽은 일반 관찰 메모로 반영됩니다." class="px-2.5 py-2 min-w-[215px] text-left border-r border-slate-200">
         <div class="font-extrabold text-violet-800">종합 관찰 메모</div>
-        <div class="text-[10px] font-semibold text-violet-400">전반적 태도·장문 기록</div>
+        <div class="text-[10px] font-semibold text-violet-400">전반적 태도 · [지시: 내용] AI 지시 가능</div>
       </th>`;
     }
     headHtml += `<th class="px-1.5 py-2 w-9 text-center">삭제</th></tr>`;
@@ -357,7 +357,7 @@
 
       if (state.showGeneralMemoCol) {
         html += `<td class="px-2 ${rowPadCls} border-r border-slate-200">
-          <textarea data-field="종합관찰메모" rows="1" placeholder="종합 관찰 메모..." class="t1-nav-input auto-ta w-full border border-violet-200 focus:border-violet-400 rounded-md px-2 py-1 text-xs leading-snug bg-white focus:outline-none">${escapeHtml(r['종합관찰메모'] || '')}</textarea>
+          <textarea data-field="종합관찰메모" rows="1" placeholder="종합 관찰 메모 또는 [지시: 내용]..." class="t1-nav-input auto-ta w-full border border-violet-200 focus:border-violet-400 rounded-md px-2 py-1 text-xs leading-snug bg-white focus:outline-none">${escapeHtml(r['종합관찰메모'] || '')}</textarea>
         </td>`;
       }
 
