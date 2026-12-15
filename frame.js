@@ -139,6 +139,44 @@
     return Array.isArray(m.items) ? m.items.filter((it) => it && String(it.name || '').trim()) : [];
   }
 
+  function splitMemoAndDirectivesLocal(rawText) {
+    if (global.AiEngine && typeof global.AiEngine.splitMemoAndDirectives === 'function') {
+      return global.AiEngine.splitMemoAndDirectives(rawText);
+    }
+    const src = String(rawText == null ? '' : rawText).trim();
+    if (!src) return { memoText: '', directives: [] };
+
+    const directives = [];
+    let remaining = src.replace(/\[\s*지시(?:\s*[:：]\s*|\s+)([^\]]+?)\s*\]/g, (_, body) => {
+      const cleanDir = String(body || '').trim();
+      if (cleanDir) directives.push(cleanDir);
+      return ' ';
+    });
+
+    const legacyPrefixMatch = remaining.match(/^\[\s*지시\s*\]\s*[:：]?\s*(.+)$/);
+    if (legacyPrefixMatch) {
+      const cleanDir = String(legacyPrefixMatch[1] || '').trim();
+      if (cleanDir) directives.push(cleanDir);
+      remaining = '';
+    }
+
+    const memoText = remaining.replace(/\s{2,}/g, ' ').trim();
+    return {
+      memoText,
+      directives: Array.from(new Set(directives))
+    };
+  }
+
+  function mergeDirectiveIntoExistingMemo(existingRaw, directives) {
+    const dirList = Array.isArray(directives) ? directives.filter(Boolean) : [];
+    if (!dirList.length) return String(existingRaw == null ? '' : existingRaw).trim();
+    const parsedExisting = splitMemoAndDirectivesLocal(existingRaw);
+    const dirTags = dirList.map((d) => `[지시: ${d}]`).join(' ');
+    return parsedExisting.memoText
+      ? `${parsedExisting.memoText} ${dirTags}`
+      : dirTags;
+  }
+
   // =========================================================================
   // 2. 평가 설정 마법사 모달 위임 (독립 모듈 eval-setup.js 연결)
   // =========================================================================
@@ -272,7 +310,7 @@
         <div class="flex flex-wrap items-center gap-2 flex-1">
           <select id="batchTargetColSelect" class="border border-slate-300 rounded-xl px-2.5 py-1.5 bg-white font-extrabold text-slate-800 min-w-[155px]"></select>
           <div id="batchLevelChipsWrap" class="inline-flex flex-wrap items-center gap-1"></div>
-          <input id="batchCommonMemoInput" type="text" placeholder="공통 메모(선택 · 비우면 수준만 반영)" class="flex-1 min-w-[150px] border border-slate-300 rounded-xl px-3 py-1.5 bg-white text-xs" />
+          <input id="batchCommonMemoInput" type="text" placeholder="공통 메모 또는 [지시: AI 작성 지시] (비우면 수준만 반영)" title="일반 관찰 메모와 [지시: 지시내용]을 함께 쓸 수 있습니다. 순수 [지시: ...]만 입력하면 기존 학생별 개별 메모는 보존한 채 지시만 추가·갱신합니다." class="flex-1 min-w-[170px] border border-slate-300 rounded-xl px-3 py-1.5 bg-white text-xs" />
           <div id="batchActivityAssignWrap" class="inline-flex items-center gap-1 shrink-0">
             <span id="batchFixedActLabel" class="text-[11px] font-extrabold text-slate-600">체험·활동:</span>
             <button type="button" id="batchFixedActTriggerBtn" title="클릭하여 선택 학생에게 일괄 적용할 활동 또는 자동배정 개수를 설정합니다" class="batch-fixed-act-trigger inline-flex items-center justify-between gap-1.5 min-w-[132px] max-w-[190px] border border-slate-300 hover:border-indigo-300 rounded-xl px-2.5 py-1.5 bg-white text-xs transition">
@@ -372,7 +410,7 @@
 
     const memoInp = $('batchCommonMemoInput');
     if (memoInp) {
-      memoInp.placeholder = '공통 메모(선택 · 비우면 수준만 반영)';
+      memoInp.placeholder = '공통 메모 또는 [지시: AI 작성 지시] (비우면 수준만 반영)';
     }
 
     renderBatchLevelChips();
@@ -410,6 +448,8 @@
       ? Array.from(new Set(m.activities.map((a) => String(a || '').trim()).filter(Boolean)))
       : [];
     const maxPool = Math.max(1, poolList.length);
+    const parsedCommon = splitMemoAndDirectivesLocal(commonMemo);
+    const isPureDirective = Boolean(commonMemo) && parsedCommon.directives.length > 0 && !parsedCommon.memoText;
 
     let updatedCells = 0;
     targets.forEach((r) => {
@@ -419,11 +459,15 @@
             r[it.name] = batchState.selectedLevel;
             updatedCells++;
           }
-          if (commonMemo && typeof ctx.getItemMemo === 'function' && typeof ctx.setItemMemo === 'function') {
+          if (commonMemo && !isPureDirective && typeof ctx.getItemMemo === 'function' && typeof ctx.setItemMemo === 'function') {
             ctx.setItemMemo(r, it.name, commonMemo);
             updatedCells++;
           }
         });
+        if (isPureDirective) {
+          r['종합관찰메모'] = mergeDirectiveIntoExistingMemo(r['종합관찰메모'], parsedCommon.directives);
+          updatedCells++;
+        }
       } else if (targetCol.startsWith('ITEM::')) {
         const itemName = targetCol.slice(6);
         if (batchState.selectedLevel) {
@@ -431,13 +475,18 @@
           updatedCells++;
         }
         if (commonMemo && typeof ctx.getItemMemo === 'function' && typeof ctx.setItemMemo === 'function') {
-          ctx.setItemMemo(r, itemName, commonMemo);
+          const nextMemo = isPureDirective
+            ? mergeDirectiveIntoExistingMemo(ctx.getItemMemo(r, itemName), parsedCommon.directives)
+            : commonMemo;
+          ctx.setItemMemo(r, itemName, nextMemo);
           updatedCells++;
         }
       } else if (targetCol.startsWith('FIELD::')) {
         const field = targetCol.slice(7);
         if (commonMemo) {
-          r[field] = commonMemo;
+          r[field] = isPureDirective
+            ? mergeDirectiveIntoExistingMemo(r[field], parsedCommon.directives)
+            : commonMemo;
           updatedCells++;
         }
       }
@@ -472,7 +521,8 @@
     if (typeof ctx.markDirtyAndScheduleSync === 'function') ctx.markDirtyAndScheduleSync(false);
     refreshBatchBar(ctx);
     if (ctx.showToast) {
-      ctx.showToast(`✓ ${targets.length}명 대상 일괄 적용 완료 (${updatedCells}개 칸 반영)`, 'success');
+      const dirHint = isPureDirective ? ' · 기존 개별 메모 보존 + AI 지시 결합' : '';
+      ctx.showToast(`✓ ${targets.length}명 대상 일괄 적용 완료 (${updatedCells}개 칸 반영${dirHint})`, 'success');
     }
   }
 
