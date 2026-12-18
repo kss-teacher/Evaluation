@@ -501,13 +501,17 @@
         ? core.buildHighlightedSourceHtml(entry.sourceText, allIssues)
         : escapeHtml(entry.sourceText);
 
+      const aiMissingNote = entry.aiFailed && filteredIssues.length > 0
+        ? '<div class="text-[11px] text-amber-800 font-semibold pb-0.5">⚠️ 이 학생은 AI 응답에서 누락되어 규칙 점검 결과만 표시되었습니다.</div>'
+        : '';
+
       const issuesHtml = filteredIssues.length === 0
         ? (entry.stale
           ? '<div class="text-[11px] text-amber-800 font-semibold py-1">외부에서 원문이 수정되어 기존 지적을 비웠습니다. 위 점검 버튼으로 다시 검수해 주세요.</div>'
           : entry.aiFailed
-            ? '<div class="text-[11px] text-amber-800 font-semibold py-1">AI 응답이 잘리거나 형식이 깨져 규칙 점검 결과만 표시되었습니다. [🔬 심층 국어 교정]로 다시 시도해 주세요.</div>'
+            ? '<div class="text-[11px] text-amber-800 font-semibold py-1">AI 응답이 잘리거나 일부 학생 ID가 누락되어 규칙 점검 결과만 표시되었습니다. [🔬 심층 국어 교정]으로 다시 시도해 주세요.</div>'
             : '<div class="text-[11px] text-emerald-700 font-semibold py-1">이 학생은 지적된 사항이 없습니다.</div>')
-        : filteredIssues.map((iss) => {
+        : aiMissingNote + filteredIssues.map((iss) => {
             const catMeta = getCategoryMeta(iss.category);
             const sevBadge = iss.severity === 'required'
               ? '<span class="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] font-extrabold shrink-0">필수</span>'
@@ -570,7 +574,7 @@
       if (stats.staleCount > 0) notes.push(`교정 이후 원문이 변경된 학생 ${stats.staleCount}명이 있습니다`);
       if (stats.aiFailedCount > 0) notes.push(`AI 응답이 누락된 학생 ${stats.aiFailedCount}명이 있습니다`);
       noticeBar.classList.toggle('hidden', !notes.length);
-      if (notes.length) noticeBar.textContent = `⚠️ ${notes.join(' · ')}. [⚡ 즉시 규칙 점검] 또는 [🔬 심층 국어 교정]로 다시 검수해 주세요.`;
+      if (notes.length) noticeBar.textContent = `⚠️ ${notes.join(' · ')}. [⚡ 즉시 규칙 점검] 또는 [🔬 심층 국어 교정]으로 다시 검수해 주세요.`;
     }
 
     if ($('scOnlyIssuesChk')) $('scOnlyIssuesChk').checked = Boolean(scState.onlyWithIssues);
@@ -597,7 +601,7 @@
   function parseAiBatchResponse(core, res, batch) {
     if (!res || !res.ok || !res.text) return { ok: false, results: [] };
     if (res.finishReason === 'MAX_TOKENS') return { ok: false, results: [] };
-    const cleaned = String(res.text).replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+    const cleaned = String(res.text).replace(/^`{3}(?:json)?\s*/i, '').replace(/\s*`{3}$/i, '').trim();
     if (!cleaned) return { ok: false, results: [] };
 
     let parsed = null;
@@ -623,10 +627,10 @@
       : (parsed && Array.isArray(parsed.results) ? parsed.results : null);
     if (!list) return { ok: false, results: [] };
 
-    const validItems = list.filter((it) => it && typeof it === 'object' && it.id !== undefined);
+    const validItems = list.filter((it) => it && typeof it === 'object' && it.id !== undefined && it.id !== null && String(it.id).trim() !== '');
     if (list.length > 0 && validItems.length === 0) return { ok: false, results: [] };
-    const batchIds = new Set(batch.map((e) => String(e.rowId)));
-    if (validItems.length > 0 && !validItems.some((it) => batchIds.has(String(it.id)))) return { ok: false, results: [] };
+    const batchIds = new Set(batch.map((e) => String(e.rowId).trim()));
+    if (validItems.length > 0 && !validItems.some((it) => batchIds.has(String(it.id).trim()))) return { ok: false, results: [] };
     return { ok: true, results: validItems };
   }
 
@@ -712,6 +716,7 @@
 
     let completedBatches = 0;
     let parseFailedBatches = 0;
+    let missingIdStudents = 0;
     let errorMsg = '';
 
     try {
@@ -740,7 +745,7 @@
 
         if (myEpoch !== ctx.state.workspaceEpoch || myRunId !== scState.activeRunId) return false;
         if (!res || !res.ok || !res.text) {
-          batch.forEach((entry) => { entry.aiFailed = true; });
+          targetResults.slice(startIdx).forEach((entry) => { entry.aiFailed = true; });
           errorMsg = (res && res.error) || 'AI 응답 오류';
           break;
         }
@@ -755,13 +760,29 @@
         }
 
         const aiById = new Map();
-        parsed.results.forEach((item) => aiById.set(String(item.id), Array.isArray(item.issues) ? item.issues : []));
-        batch.forEach((entry) => {
-          entry.aiFailed = false;
-          entry.issues = core.mergeLayerIssues(entry.issues, aiById.get(String(entry.rowId)) || [], entry.sourceText, ignoreSet);
+        parsed.results.forEach((item) => {
+          const idKey = String(item.id).trim();
+          if (!idKey) return;
+          const issList = Array.isArray(item.issues) ? item.issues : [];
+          if (aiById.has(idKey)) aiById.set(idKey, aiById.get(idKey).concat(issList));
+          else aiById.set(idKey, issList);
         });
 
-        completedBatches += 1;
+        let missingInBatch = 0;
+        batch.forEach((entry) => {
+          const idKey = String(entry.rowId).trim();
+          if (!aiById.has(idKey)) {
+            entry.aiFailed = true;
+            missingInBatch += 1;
+            return;
+          }
+          entry.aiFailed = false;
+          entry.issues = core.mergeLayerIssues(entry.issues, aiById.get(idKey), entry.sourceText, ignoreSet);
+        });
+
+        if (missingInBatch > 0) missingIdStudents += missingInBatch;
+        if (missingInBatch < batch.length) completedBatches += 1;
+
         const doneNow = Math.min(targetResults.length, startIdx + batch.length);
         setProgressUi(Math.round((doneNow / Math.max(1, targetResults.length)) * 100), `🔬 AI 심층 국어 교정 중... (${doneNow}/${targetResults.length}명 완료)`, true);
         renderAll(ctx);
@@ -775,13 +796,14 @@
     const stats = computeResultStats(scState.results);
     const stopped = Boolean(scState.abortRequested);
 
-    if (errorMsg || parseFailedBatches > 0) {
+    if (errorMsg || parseFailedBatches > 0 || missingIdStudents > 0) {
       const reasons = [];
       if (parseFailedBatches > 0) reasons.push(`응답 잘림·형식 오류 ${parseFailedBatches}개 배치`);
+      if (missingIdStudents > 0) reasons.push(`학생 ID 누락 ${missingIdStudents}명`);
       if (errorMsg) reasons.push(errorMsg);
       const detail = reasons.join(' · ');
-      setProgressUi(Math.round((completedBatches / Math.max(1, totalBatches)) * 100), `⚠️ 일부 배치 실패 (${completedBatches}/${totalBatches} 배치 완료 · ${detail} · 규칙 결과 유지)`, true);
-      notify(ctx, `AI 교정 중 문제가 발생했습니다(${detail}). 완료된 ${completedBatches}/${totalBatches} 배치와 규칙 점검 결과는 안전하게 유지됩니다.`, 'warn');
+      setProgressUi(Math.round((completedBatches / Math.max(1, totalBatches)) * 100), `⚠️ 일부 교정 누락 (${completedBatches}/${totalBatches} 배치 완료 · ${detail} · 규칙 결과 유지)`, true);
+      notify(ctx, `AI 교정 중 일부가 누락되었습니다(${detail}). 완료된 ${completedBatches}/${totalBatches} 배치와 규칙 점검 결과는 안전하게 유지됩니다.`, 'warn');
     } else if (stopped) {
       setProgressUi(Math.round((completedBatches / Math.max(1, totalBatches)) * 100), `⏹️ 사용자 요청으로 중단됨 (${completedBatches}/${totalBatches} 배치 완료)`, true);
       notify(ctx, `⏹️ AI 심층 교정을 중단했습니다. (완료 ${completedBatches}/${totalBatches} 배치 · 현재까지 ${stats.totalIssues}건 발견)`, 'info');
@@ -796,7 +818,7 @@
       );
     }
     renderAll(ctx);
-    return !errorMsg && parseFailedBatches === 0;
+    return !errorMsg && parseFailedBatches === 0 && missingIdStudents === 0;
   }
 
   function applyIssuesForEntries(ctx, targetEntries) {
