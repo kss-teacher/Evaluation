@@ -1,27 +1,8 @@
-/**
- * 초등 수행평가·창체·행발 올인원 AI 워크스페이스 - 순수 국어 정밀 교정 핵심 엔진 (spell-check.js)
- *
- * [역할]
- * - 기존 6중 검증(runSixGuards)·Phase H·생기부 기재요령과 완전히 분리된 순수 국어 교정 엔진(window.SpellCheckCore)
- * - UI·모달·배치 실행·되돌리기 제어기는 spell-check2.js(window.SpellCheck)에서 전담하며 본 모듈을 호출
- * - 오직 국립국어원 한글 맞춤법 · 표준어 규정 · 문장 부호 규정에 따른 순수 국어 오류만 정밀 진단
- *   · 5대 카테고리: 오탈자·철자(typo) / 띄어쓰기(spacing) / 문장 부호·쉼표(punct) / 조사·어미 호응(grammar) / 중복·문장 구성(structure)
- *   · 음슴체 명사형 종결(~함., ~임., ~됨., ~감., ~나감.)은 100% 적법한 문체로 보호
- * - 주요 안전 패치 반영:
- *   · #1 보조용언(-아/어하다, -아/어지다) 앞뒤 어절·활용형 경계 엄격화 ('만들어 지식을', '스피커 지원', '적어 지도' 오변형 차단)
- *   · #2 '구지', '금새'를 독립 어절 전용 규칙(WORD_ONLY_TYPO_RULES)으로 분리 ('연구지' -> '연굳이' 파괴 차단)
- *   · #3 횟수 단위명사 '번' 뒤 공백 분기 ('두번이상' -> '두 번 이상', '세번만에' -> '세 번 만에', '한번씩' -> '한 번씩')
- *   · #4 관형형 + 것/거 + 같 결합 패턴 선검사 ('할것같' -> '할 것 같', '한것같' -> '한 것 같' 1회 완성 교정)
- *   · #6 부분 패치 적용 후 미체크 AI 지적 및 로컬 미체크 상태 재정렬 보존(reconcileRemainingIssues)
- */
 (function (global) {
   'use strict';
 
   const IGNORE_STORAGE_KEY = 'ELEM_ASSESS_PROOFREAD_IGNORE_V1';
 
-  // =========================================================================
-  // 1. 카테고리 · 심각도 · Layer 1 순수 국어 규칙 사전
-  // =========================================================================
   const CATEGORY_META = Object.freeze({
     typo:      { label: '오탈자·철자',    cls: 'bg-rose-100 text-rose-800 border-rose-200' },
     spacing:   { label: '띄어쓰기',       cls: 'bg-sky-100 text-sky-800 border-sky-200' },
@@ -30,7 +11,6 @@
     structure: { label: '중복·문장 구성', cls: 'bg-teal-100 text-teal-800 border-teal-200' }
   });
 
-  // 부분 문자열로 찾아도 안전한 고빈도 확정 오탈자·혼동 철자 사전 ([오타, 교정안, 근거, 심각도])
   const LOCAL_TYPO_RULES = Object.freeze([
     ['역활', '역할', '한글 맞춤법 — 표준어는 ‘역할’임', 'required'],
     ['되요', '돼요', '한글 맞춤법 — ‘되어요’의 준말은 ‘돼요’로 적음', 'required'],
@@ -65,13 +45,11 @@
     ['바램', '바람', '문맥 확인 — ‘색이 바래다’의 뜻이 아니라 ‘희망’의 뜻이면 ‘바람’이 맞음', 'optional']
   ]);
 
-  // #2 수정: 단어 내부 오변형('연구지' -> '연굳이', '탐구지' -> '탐굳이') 방지를 위해 독립 어절로만 검사
   const WORD_ONLY_TYPO_RULES = Object.freeze([
     ['구지', '굳이', '한글 맞춤법 — 부사 ‘굳이’는 원형을 밝혀 적음', 'required'],
     ['금새', '금세', '한글 맞춤법 — ‘금시에’의 준말은 ‘금세’로 적음', 'required']
   ]);
 
-  // 명확한 이중 피동 교정 쌍
   const DOUBLE_PASSIVE_MAP = Object.freeze([
     ['되어지는', '되는'],
     ['되어지고', '되고'],
@@ -88,10 +66,8 @@
     ['쓰여지고', '쓰이고']
   ]);
 
-  // 연속 중복 검사에서 허용할 첩어·반복 허용 어절
   const ALLOWED_REPEAT_WORDS = new Set(['하나', '둘', '조금', '점점', '차근', '천천', '서로']);
 
-  // 명백한 의미 중복 어구
   const REDUNDANT_WORD_PAIRS = Object.freeze([
     ['매우 아주', '매우', '의미가 겹치는 부사 중복 표현임'],
     ['아주 매우', '매우', '의미가 겹치는 부사 중복 표현임'],
@@ -105,9 +81,6 @@
 
   let issueUidSeq = 1;
 
-  // =========================================================================
-  // 2. 공용 유틸리티 · 예외 단어(무시 사전) 영구 보관
-  // =========================================================================
   function escapeHtml(s) {
     if (global.WorkspaceCommon && typeof global.WorkspaceCommon.escapeHtml === 'function') {
       return global.WorkspaceCommon.escapeHtml(s);
@@ -186,9 +159,6 @@
     };
   }
 
-  // =========================================================================
-  // 3. 공백(␣) · 쉼표(,) 가시화 Diff 및 역순 비겹침 패치 엔진
-  // =========================================================================
   function visualizeWhitespaceAndPunct(str, isRemoved) {
     const src = String(str == null ? '' : str);
     if (!src) {
@@ -257,10 +227,6 @@
     return html || '<span class="text-slate-400">(빈 문장)</span>';
   }
 
-  /**
-   * 원문 뒤쪽 인덱스부터 역순 비겹침 치환 (앞쪽 공백 변화로 뒤쪽 인덱스가 밀리는 사고 원천 차단)
-   * 반환: { text, appliedCount, skippedCount, appliedPatches }
-   */
   function applyPatchesToText(sourceText, patches) {
     const base = String(sourceText == null ? '' : sourceText);
     if (!Array.isArray(patches) || !patches.length) {
@@ -295,9 +261,6 @@
     return { text: out, appliedCount, skippedCount, appliedPatches };
   }
 
-  // =========================================================================
-  // 4. Layer 1: 즉시 로컬 순수 국어 규칙 검사기 (0.01초 · API 0회)
-  // =========================================================================
   function checkBalancedPairs(text) {
     const pairs = [
       { open: '(', close: ')', label: '소괄호 ()' },
@@ -370,7 +333,6 @@
       }
     };
 
-    // 1-A) 고빈도 확정 오탈자 · 혼동 철자 (부분 문자열 안전 항목)
     LOCAL_TYPO_RULES.forEach(([bad, fix, reason, sev]) => {
       let from = 0;
       while (from < text.length) {
@@ -390,7 +352,6 @@
       }
     });
 
-    // 1-B) #2 수정: 독립 어절 전용 오탈자 ('연구지', '탐구지', '문구지' 등 합성 명사 내부 오변형 완벽 차단)
     WORD_ONLY_TYPO_RULES.forEach(([bad, fix, reason, sev]) => {
       const re = new RegExp(`(^|[\\s.,!?'"‘’“”(])(${bad})(?=[\\s.,!?'"‘’“”)]|$)`, 'g');
       scanRegex(re, (m) => {
@@ -408,8 +369,6 @@
       });
     });
 
-    // 2) #1 수정: 보조용언 붙여쓰기 필수 규정 (-아/어하다, -아/어지다) — 앞뒤 어절·활용형 경계 엄격화
-    //    '만들어 지식을', '스피커 지원', '적어 지도', '좋아 하나씩' 같은 일반 명사·부사 충돌 원천 차단
     scanRegex(
       /(^|[\s.,!?'"‘’“”(])(궁금해|기뻐|슬퍼|좋아|싫어|고마워|부러워|아쉬워|두려워|즐거워|재미있어|흥미로워|신기해|뿌듯해|자랑스러워|예뻐|귀여워|속상해|억울해|어색해|어려워|힘들어|무서워|편해|불편해|익숙해|자연스러워)\s+(하였다|하였음|하였고|하였으며|하였으나|하였던|하여서|하여도|하여|한다|한다면|한다는|하는데|하는|하니|하더니|하며|하면서|하고|하고자|하곤|하게|하기도|하기|할|한|함|했다|했음|했고|했으며|했으나|했던|해서|했|해)(?=[\s.,!?'"‘’“”)]|$)/g,
       (m) => {
@@ -417,7 +376,6 @@
         const orig = m[0].slice(m[1].length);
         const aux = m[3];
         const after = text.slice(start + orig.length);
-        // '좋아 한 개/명/번...' 등 수사 결합 가능성 차단
         if (aux === '한' && /^\s*(?:개|명|번|가지|권|장|줄|쪽|칸|곳|팀|모둠|층|마리|사람|글자|문장|단어)/.test(after)) {
           return null;
         }
@@ -433,6 +391,7 @@
         };
       }
     );
+
     scanRegex(
       /(^|[\s.,!?'"‘’“”(])(지워|이루어|이뤄|만들어|달라|좋아|나빠|커|작아|길어|짧아|밝아|어두워|빨라|느려|높아|낮아|깊어|넓어|좁아|많아|적어|예뻐|익숙해|자연스러워|친해|편해|가까워|멀어|뚜렷해|정확해|꼼꼼해|부드러워|단단해|강해|약해|쉬워|어려워|힘들어|즐거워|재미있어|흥미로워|풍부해|깔끔해|건강해|행복해|차분해|단정해|성실해|튼튼해|친근해|용감해|능숙해|자유로워|선명해|또렷해|조심스러워|바빠|아파|고파|슬퍼|기뻐)\s+(졌다|졌음|졌고|졌으며|졌으나|졌던|져서|졌는데|졌|진다|진다면|진다는|지는데|지는|지니|지며|지면서|지고|지곤|지게|지기도|지기|지도록|지려|지면|져도|져야|져|질|진|짐)(?=[\s.,!?'"‘’“”)]|$)/g,
       (m) => {
@@ -444,11 +403,69 @@
           severity: 'required',
           original: orig,
           suggested: `${m[2]}${m[3]}`,
-  // runLocalGrammarScan() 내부 — 3) 고빈도 의존명사 띄어쓰기 확실 오류
-        reason: '한글 맞춤법 제42항 — 의존 명사 ‘수’는 앞뒤 말과 띄어 씀'
-      };
-    });
-    // #4 수정: 관형형 + 것/거 + 같 결합 패턴 선검사 ('할것같' -> '할 것 같', '한것같' -> '한 것 같' 1회 완성 교정)
+          start,
+          end: start + orig.length,
+          reason: '한글 맞춤법 제47항 — ‘-아/어지다’ 결합형은 반드시 붙여 씀'
+        };
+      }
+    );
+
+    scanRegex(
+      /(할|될|볼|갈|올|알|줄|쓸|풀|낼|읽을|찾을|배울|느낄|만들|이룰|있을|없을|나눌|지킬|도울|익힐|키울|다질|받을|얻을|잡을|적을|보낼|채울|세울|그릴|올릴|늘릴|줄일|높일|넓힐|맞힐|고칠|마칠|끝낼|드러낼|나타낼|알아낼|찾아낼|해낼|이겨낼|견뎌낼|거둘|먹을|담을|남을|참을|넘을|품을|고를|다룰|기를|누릴|버릴|살릴|들을|이끌|펼칠|견딜|버틸|살필)[ \t]*(수)[ \t]*(있|없)/g,
+      (m) => {
+        const target = `${m[1]} ${m[2]} ${m[3]}`;
+        if (m[0] === target) return null;
+        return {
+          source: 'local',
+          category: 'spacing',
+          severity: 'required',
+          original: m[0],
+          suggested: target,
+          start: m.index,
+          end: m.index + m[0].length,
+          reason: '한글 맞춤법 제42항 — 의존 명사 ‘수’는 앞뒤 말과 띄어 씀'
+        };
+      }
+    );
+
+    scanRegex(
+      /(^|[\s.,!?'"‘’“”(])(살|들|칠|뛸|쉴)[ \t]*(수)[ \t]*(있|없)/g,
+      (m) => {
+        const start = m.index + m[1].length;
+        const orig = m[0].slice(m[1].length);
+        const target = `${m[2]} ${m[3]} ${m[4]}`;
+        if (orig === target) return null;
+        return {
+          source: 'local',
+          category: 'spacing',
+          severity: 'required',
+          original: orig,
+          suggested: target,
+          start,
+          end: start + orig.length,
+          reason: '한글 맞춤법 제42항 — 의존 명사 ‘수’는 앞뒤 말과 띄어 씀'
+        };
+      }
+    );
+
+    scanRegex(
+      /(^|[\s.,!?'"‘’“”(])(수)(있|없)/g,
+      (m) => {
+        const start = m.index + m[1].length;
+        const orig = m[0].slice(m[1].length);
+        return {
+          source: 'local',
+          category: 'spacing',
+          severity: 'required',
+          original: orig,
+          suggested: `${m[2]} ${m[3]}`,
+          start,
+          end: start + orig.length,
+          reason: '한글 맞춤법 제42항 — 의존 명사 ‘수’는 앞뒤 말과 띄어 씀'
+        };
+      }
+    );
+
     scanRegex(
       /(하는|있는|없는|되는|보는|가는|오는|주는|쓰는|읽는|듣는|배운|느낀|찾은|만든|익힌|할|한|될|된|볼|본|인)[ \t]*(것|거)[ \t]*(같)/g,
       (m) => {
@@ -466,6 +483,7 @@
         };
       }
     );
+
     scanRegex(/(것)(같)/g, (m) => ({
       source: 'local',
       category: 'spacing',
@@ -476,6 +494,7 @@
       end: m.index + m[0].length,
       reason: '한글 맞춤법 제42항 — 의존 명사 ‘것’과 뒤의 용언 ‘같다’는 띄어 씀'
     }));
+
     scanRegex(/(거)(같)/g, (m) => ({
       source: 'local',
       category: 'spacing',
@@ -486,6 +505,7 @@
       end: m.index + m[0].length,
       reason: '한글 맞춤법 제42항 — 의존 명사 ‘거’와 뒤의 용언은 띄어 씀'
     }));
+
     scanRegex(
       /(하는|있는|없는|되는|보는|가는|오는|주는|쓰는|읽는|듣는|배운|느낀|찾은|만든|익힌|할|한|될|된|볼|본|인)(것)(?=[을를이가은는도만과와에의로\s.,!?]|$)/g,
       (m) => ({
@@ -499,6 +519,7 @@
         reason: '한글 맞춤법 제42항 — 의존 명사 ‘것’은 앞말과 띄어 씀'
       })
     );
+
     scanRegex(/(뿐만|뿐)(아니라)/g, (m) => ({
       source: 'local',
       category: 'spacing',
@@ -509,6 +530,7 @@
       end: m.index + m[0].length,
       reason: '한글 맞춤법 제42항 — 조사 ‘뿐만’·‘뿐’ 뒤의 ‘아니라’는 띄어 씀'
     }));
+
     scanRegex(
       /(있을|없을|할|갈|볼|올|될|쓸|들을|읽을|찾을|배울|느낄|만들|풀|어릴)(때)(?=[\s.,!?가은는도만에을를]|$)/g,
       (m) => ({
@@ -522,6 +544,7 @@
         reason: '한글 맞춤법 제42항 — 명사 ‘때’는 앞 관형어와 띄어 씀'
       })
     );
+
     scanRegex(/(할|볼|갈|알|될|쓸|읽을|들을|풀|만들)(줄)(?=\s*(?:알|모르))/g, (m) => ({
       source: 'local',
       category: 'spacing',
@@ -533,7 +556,6 @@
       reason: '한글 맞춤법 제42항 — 의존 명사 ‘줄’은 앞말과 띄어 씀'
     }));
 
-    // #3 수정: 횟수 단위명사 '번' 뒤 공백 정밀 분기 ('씩'만 붙여 쓰고 '이상·이하·만에'는 앞을 띄어 씀)
     scanRegex(
       /(^|[\s.,!?'"‘’“”(])(한|두|세|네|몇)(\s*)(번)(\s*)(씩|이상|이하|만에)(?=[은는이가도만을에의]?[\s.,!?'"‘’“”)]|$)/g,
       (m) => {
@@ -558,7 +580,6 @@
       }
     );
 
-    // 4) 기계적 문장 부호 · 쉼표 · 공백 오류
     scanRegex(/ {2,}/g, (m) => ({
       source: 'local',
       category: 'punct',
@@ -569,6 +590,7 @@
       end: m.index + m[0].length,
       reason: '띄어쓰기 규정 — 연속된 중복 공백을 한 칸으로 줄임'
     }));
+
     scanRegex(/(?:\.{2,}|,{2,}|,\.|\.,)/g, (m) => ({
       source: 'local',
       category: 'punct',
@@ -579,6 +601,7 @@
       end: m.index + m[0].length,
       reason: '문장 부호 규정 — 중복되거나 잘못 붙은 문장 부호 정리'
     }));
+
     scanRegex(/ +([,.!?])/g, (m) => ({
       source: 'local',
       category: 'punct',
@@ -589,6 +612,7 @@
       end: m.index + m[0].length,
       reason: '문장 부호 규정 — 마침표·쉼표 등 문장 부호는 앞말에 붙여 씀'
     }));
+
     scanRegex(/([,.])([가-힣])/g, (m) => ({
       source: 'local',
       category: 'punct',
@@ -599,6 +623,7 @@
       end: m.index + m[0].length,
       reason: '문장 부호 규정 — 마침표·쉼표 뒤 한글 문장은 한 칸 띄어 씀'
     }));
+
     scanRegex(/(^|\s)(및|또는|혹은),\s+/g, (m) => {
       const start = m.index + m[1].length;
       const orig = m[0].slice(m[1].length);
@@ -613,6 +638,7 @@
         reason: `문장 부호 규정 — 접속어 ‘${m[2]}’ 뒤에는 쉼표를 쓰지 않음`
       };
     });
+
     scanRegex(/(^|[.!?]\s+)(그리고|그러나|따라서|그러므로|하지만|그래서|또한),\s+/g, (m) => {
       const start = m.index + m[1].length;
       const orig = m[0].slice(m[1].length);
@@ -627,6 +653,7 @@
         reason: `문장 부호 규정 — 문장 첫머리 접속 부사 ‘${m[2]}’ 뒤 쉼표는 원칙적으로 쓰지 않으나, 휴지·강조가 필요하면 허용됨`
       };
     });
+
     if (/[가-힣]$/.test(text.trimEnd())) {
       const trimmedEnd = text.trimEnd();
       const lastPos = trimmedEnd.length - 1;
@@ -642,7 +669,6 @@
       }));
     }
 
-    // 5) 조사·어미 호응 (명확한 이중 피동 · 조사 중복)
     DOUBLE_PASSIVE_MAP.forEach(([bad, fix]) => {
       let from = 0;
       while (from < text.length) {
@@ -661,6 +687,7 @@
         from = idx + bad.length;
       }
     });
+
     scanRegex(/(을를|를을|은는|는은)/g, (m) => ({
       source: 'local',
       category: 'grammar',
@@ -673,7 +700,6 @@
       reason: '조사 중복 오류 — 앞말 받침에 맞춰 조사 하나만 남겨야 함 (직접 수정 필요)'
     }));
 
-    // 6) 같은 어절 연속 반복 & 의미 중복 어구
     scanRegex(/([가-힣]{2,})\s+\1(?=\s|[.,!?]|$)/g, (m) => {
       if (ALLOWED_REPEAT_WORDS.has(m[1])) return null;
       return {
@@ -687,6 +713,7 @@
         reason: `중복 표현 — 같은 어절 ‘${m[1]}’이(가) 연속으로 반복됨`
       };
     });
+
     REDUNDANT_WORD_PAIRS.forEach(([bad, fix, reason]) => {
       let from = 0;
       while (from < text.length) {
@@ -706,7 +733,6 @@
       }
     });
 
-    // 7) 괄호 · 따옴표 짝 불일치 (수동 확인 항목)
     checkBalancedPairs(text).forEach(pushIfNew);
 
     return issues.sort((a, b) => {
@@ -716,9 +742,6 @@
     });
   }
 
-  // =========================================================================
-  // 5. Layer 2: AI 순수 국립국어원 심층 교정 프롬프트 · 검증 가드 · 재정렬 병합
-  // =========================================================================
   function collectProtectedNames(ws, ignoreSet = null) {
     const names = new Set();
     const rows = (ws && ws.tab1Rows) || [];
@@ -770,7 +793,7 @@ ${itemsText}
   }
 
   function parseAiJsonSafely(rawText) {
-    const cleaned = String(rawText || '').replace(/```json|```/gi, '').trim();
+    const cleaned = String(rawText || '').replace(/`{3}json|`{3}/gi, '').trim();
     if (!cleaned) return [];
     const tryParse = (s) => {
       try { return JSON.parse(s); } catch (_) { return null; }
@@ -789,9 +812,6 @@ ${itemsText}
     return [];
   }
 
-  /**
-   * AI 환각 원문 검증 가드 (Ghost Issue Filter) + 문맥 기반 유일 위치 매칭
-   */
   function locateOriginalExact(sourceText, original, ctxBefore, ctxAfter) {
     const text = String(sourceText == null ? '' : sourceText);
     const orig = String(original == null ? '' : original);
@@ -886,9 +906,6 @@ ${itemsText}
     });
   }
 
-  /**
-   * #6 보완: 부분 패치 적용 후 체크하지 않았던 AI 지적과 로컬 미체크 상태를 새 문장 위치로 재정렬해 보존
-   */
   function reconcileRemainingIssues(prevIssues, newSourceText, appliedPatches, ignoreSet = null) {
     const text = String(newSourceText == null ? '' : newSourceText);
     const safeIgnore = ignoreSet instanceof Set ? ignoreSet : new Set();
@@ -898,7 +915,6 @@ ${itemsText}
       .filter((p) => p && Number.isInteger(p.start) && Number.isInteger(p.end))
       .sort((a, b) => a.start - b.start);
 
-    // 1) 새 문장 기준 로컬 규칙 재스캔
     const merged = runLocalGrammarScan(text, safeIgnore);
     const uncheckedLocalKeys = new Set();
 
@@ -920,7 +936,6 @@ ${itemsText}
       return { start: nextStart, end: nextEnd };
     };
 
-    // 2) 미적용 AI 지적 보존 및 미체크 로컬 상태 기억
     (Array.isArray(prevIssues) ? prevIssues : []).forEach((iss) => {
       if (!iss || appliedUids.has(iss.uid)) return;
       if (isIgnoredIssue(iss, safeIgnore)) return;
@@ -965,7 +980,6 @@ ${itemsText}
       merged.push(kept);
     });
 
-    // 미체크로 남겨 둔 로컬 항목은 재스캔 후에도 미체크 상태 유지
     if (uncheckedLocalKeys.size > 0) {
       merged.forEach((iss) => {
         if (uncheckedLocalKeys.has(`${iss.start}::${iss.original}::${iss.suggested}`)) {
