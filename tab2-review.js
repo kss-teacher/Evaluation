@@ -1,15 +1,3 @@
-/**
- * 초등 수행평가·창체·행발 올인원 AI 워크스페이스 - 탭 2 검수·출력 표 전담 모듈 (tab2-review.js)
- *
- * [역할]
- * - 탭 2 검수·출력 테이블(renderTab2) 및 상단 6중 검증 상태 요약 바(renderTab2GuardSummaryBar) 렌더링
- * - 엑셀형 열 너비 드래그 리사이즈 · AI 결과 열 숨김 토글 · 4줄 접기/펼치기 레이아웃 제어(initTab2LayoutControls)
- * - 행 숨김 없는 '다음 보완·위반으로 이동' 중앙 스크롤 점프(jumpToNextTab2Issue)
- * - 최종 출력본 더블클릭 · F2 단축키 인라인 편집(startInlineEdit / commitInlineEdit) 및 포커스 테두리 강조
- * - 편집창 유동적 높이 자동 확장(autoResizeT2Textarea), 실시간 글자수·바이트 카운터, 내부 마우스 휠 스크롤 보호
- * - 상단 [📖 국어 문법 교열] 클릭 시 편집 중인 수정창 자동 저장 후 독립 모달(SpellCheck.open) 호출 연결
- * - 탭 2 전용 버튼(AI 일괄 생성·중단·6중 재검증·자동 교정·결과 지우기·나이스 복사·엑셀 출력) 및 Phase H 교정 이벤트 관리
- */
 (function (global) {
   'use strict';
 
@@ -748,7 +736,7 @@
       notify(ctx, `🗑️ 선택 학생 ${cleared}명의 결과를 지웠습니다.`, 'info');
     });
 
-    // 3단계 추가: [📖 국어 문법 교열] 클릭 시 편집 중인 수정창 자동 저장 후 독립 모달(SpellCheck.open) 호출
+    // 3단계 추가: [📖 국어 문법 교정] 클릭 시 편집 중인 수정창 자동 저장 후 독립 모달(SpellCheck.open) 호출
     on('openSpellCheckBtn', 'click', () => {
       const ctx = resolveCtx();
       if (!ctx) return;
@@ -772,7 +760,7 @@
       } else {
         notify(
           ctx,
-          '국어 문법 교열 모듈(spell-check.js)이 로드되지 않았습니다. 파일 저장 후 새로고침(Ctrl+Shift+R)해 주세요.',
+          '국어 문법 교정 모듈(spell-check.js)이 로드되지 않았습니다. 파일 저장 후 새로고침(Ctrl+Shift+R)해 주세요.',
           'error'
         );
       }
