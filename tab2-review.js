@@ -7,6 +7,7 @@
  * - 행 숨김 없는 '다음 보완·위반으로 이동' 중앙 스크롤 점프(jumpToNextTab2Issue)
  * - 최종 출력본 더블클릭 · F2 단축키 인라인 편집(startInlineEdit / commitInlineEdit) 및 포커스 테두리 강조
  * - 편집창 유동적 높이 자동 확장(autoResizeT2Textarea), 실시간 글자수·바이트 카운터, 내부 마우스 휠 스크롤 보호
+ * - 상단 [📖 국어 문법 교열] 클릭 시 편집 중인 수정창 자동 저장 후 독립 모달(SpellCheck.open) 호출 연결
  * - 탭 2 전용 버튼(AI 일괄 생성·중단·6중 재검증·자동 교정·결과 지우기·나이스 복사·엑셀 출력) 및 Phase H 교정 이벤트 관리
  */
 (function (global) {
@@ -747,6 +748,36 @@
       notify(ctx, `🗑️ 선택 학생 ${cleared}명의 결과를 지웠습니다.`, 'info');
     });
 
+    // 3단계 추가: [📖 국어 문법 교열] 클릭 시 편집 중인 수정창 자동 저장 후 독립 모달(SpellCheck.open) 호출
+    on('openSpellCheckBtn', 'click', () => {
+      const ctx = resolveCtx();
+      if (!ctx) return;
+
+      // 인라인 편집 중이면 수정분 유실 방지를 위해 먼저 저장 처리
+      if (ctx.state && ctx.state.inlineEditId) {
+        const activeId = ctx.state.inlineEditId;
+        const tbody = $('tab2Tbody');
+        const ta = tbody && Array.from(tbody.querySelectorAll('[data-t2-edit-id]')).find(
+          (el) => el.dataset.t2EditId === activeId
+        );
+        if (ta) {
+          commitInlineEdit(ctx, activeId, ta.value, null);
+        } else {
+          ctx.state.inlineEditId = null;
+        }
+      }
+
+      if (global.SpellCheck && typeof global.SpellCheck.open === 'function') {
+        global.SpellCheck.open(ctxResolver);
+      } else {
+        notify(
+          ctx,
+          '국어 문법 교열 모듈(spell-check.js)이 로드되지 않았습니다. 파일 저장 후 새로고침(Ctrl+Shift+R)해 주세요.',
+          'error'
+        );
+      }
+    });
+
     on('copyNeisAllBtn', 'click', () => {
       const ctx = resolveCtx();
       if (ctx && typeof ctx.copyNeisAll === 'function') {
@@ -948,7 +979,12 @@
     document.addEventListener('dblclick', (e) => {
       const ctx = resolveCtx();
       if (!ctx || !ctx.state || !ctx.state.inlineEditId) return;
-      if (e.target.closest('.t2-inline-ta') || e.target.closest('.t2-final-cell') || e.target.closest('.t2-inline-save')) {
+      if (
+        e.target.closest('.t2-inline-ta') ||
+        e.target.closest('.t2-final-cell') ||
+        e.target.closest('.t2-inline-save') ||
+        e.target.closest('#spellCheckModal')
+      ) {
         return;
       }
       const activeId = ctx.state.inlineEditId;
