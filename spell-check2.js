@@ -189,7 +189,8 @@
         issues: [],
         appliedCount: 0,
         stale: false,
-        aiFailed: false
+        aiFailed: false,
+        aiAborted: false
       });
     });
     return entries;
@@ -231,6 +232,7 @@
         entry.issues = [];
         entry.stale = true;
         entry.aiFailed = false;
+        entry.aiAborted = false;
         staleCount += 1;
       } else if (entry.stale) {
         staleCount += 1;
@@ -254,7 +256,7 @@
 
   function computeResultStats(results) {
     const stats = {
-      studentTotal: 0, studentsWithIssues: 0, staleCount: 0, aiFailedCount: 0,
+      studentTotal: 0, studentsWithIssues: 0, staleCount: 0, aiFailedCount: 0, aiAbortedCount: 0,
       totalIssues: 0, required: 0, optional: 0,
       typo: 0, spacing: 0, punct: 0, grammar: 0, structure: 0,
       checkedPatchable: 0, checkedRequired: 0, checkedOptional: 0
@@ -262,7 +264,8 @@
     (Array.isArray(results) ? results : []).forEach((entry) => {
       stats.studentTotal += 1;
       if (entry.stale) stats.staleCount += 1;
-      if (entry.aiFailed) stats.aiFailedCount += 1;
+      if (entry.aiAborted) stats.aiAbortedCount += 1;
+      else if (entry.aiFailed) stats.aiFailedCount += 1;
       const issues = Array.isArray(entry.issues) ? entry.issues : [];
       if (issues.length > 0) stats.studentsWithIssues += 1;
       issues.forEach((iss) => {
@@ -459,20 +462,20 @@
     const visibleEntries = [];
     scState.results.forEach((entry) => {
       const filteredIssues = (entry.issues || []).filter((iss) => matchesFilterKey(iss, scState.filterKey));
-      const showNotice = scState.filterKey === 'all' && (entry.stale || entry.aiFailed);
+      const showNotice = scState.filterKey === 'all' && (entry.stale || entry.aiFailed || entry.aiAborted);
       if (scState.onlyWithIssues && filteredIssues.length === 0 && !showNotice) return;
       if (scState.filterKey !== 'all' && filteredIssues.length === 0) return;
       visibleEntries.push({ entry, filteredIssues });
     });
 
     if (!visibleEntries.length) {
-      const hasCaution = safeStats.staleCount > 0 || safeStats.aiFailedCount > 0;
+      const hasCaution = safeStats.staleCount > 0 || safeStats.aiFailedCount > 0 || safeStats.aiAbortedCount > 0;
       const boxCls = hasCaution ? 'border-amber-200 bg-amber-50/60' : 'border-emerald-200 bg-emerald-50/60';
       const txtCls = hasCaution ? 'text-amber-900' : 'text-emerald-900';
       const msg = scState.filterKey !== 'all'
         ? '선택한 필터 조건에 해당하는 지적 사항이 없습니다.'
         : hasCaution
-          ? '일부 학생이 원문 변경 또는 AI 응답 누락 상태입니다. 다시 점검해 주세요.'
+          ? '일부 학생이 원문 변경, AI 응답 누락, 또는 중단 미점검 상태입니다. 다시 점검해 주세요.'
           : '🎉 모든 대상 학생의 문장에서 순수 국어 오류가 발견되지 않았습니다!';
       wrap.innerHTML = `<div class="p-8 text-center rounded-2xl border ${boxCls} space-y-1.5"><div class="text-sm font-extrabold ${txtCls}">${escapeHtml(msg)}</div>${scState.onlyWithIssues ? '<div class="text-[11px] text-slate-600">전체 학생 원문을 보려면 위 <strong>[오류 있는 학생만 보기]</strong> 체크를 해제해 주세요.</div>' : ''}</div>`;
       return;
@@ -484,13 +487,23 @@
       const optCount = allIssues.filter((x) => x.severity === 'optional').length;
       const checkedRowPatchCnt = allIssues.filter((x) => x.checked && x.patchable !== false).length;
 
+      const aiZeroBadge = entry.aiAborted
+        ? '<span class="px-2 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-extrabold">⏹️ AI 중단·미점검 (규칙만)</span>'
+        : entry.aiFailed
+          ? '<span class="px-2 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-extrabold">⚠️ AI 응답 누락 (규칙만)</span>'
+          : '<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-extrabold">✅ 오류 없음</span>';
+
+      const aiIssueBadge = entry.aiAborted
+        ? '<span class="px-2 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-extrabold">⏹️ AI 미점검</span>'
+        : entry.aiFailed
+          ? '<span class="px-2 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-extrabold">⚠️ AI 누락</span>'
+          : '';
+
       const statusBadges = entry.stale
         ? '<span class="px-2 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-extrabold">⚠️ 원문 변경 · 재점검 필요</span>'
         : allIssues.length === 0
-          ? (entry.aiFailed
-            ? '<span class="px-2 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-extrabold">⚠️ AI 응답 누락 (규칙만)</span>'
-            : '<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-extrabold">✅ 오류 없음</span>')
-          : `${reqCount > 0 ? `<span class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10px] font-extrabold">필수 ${reqCount}건</span>` : ''}${optCount > 0 ? `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-extrabold">참고 ${optCount}건</span>` : ''}${entry.aiFailed ? '<span class="px-2 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-extrabold">⚠️ AI 누락</span>' : ''}`;
+          ? aiZeroBadge
+          : `${reqCount > 0 ? `<span class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10px] font-extrabold">필수 ${reqCount}건</span>` : ''}${optCount > 0 ? `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-extrabold">참고 ${optCount}건</span>` : ''}${aiIssueBadge}`;
 
       const appliedBadge = entry.appliedCount > 0 ? `<span class="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-extrabold">✓ ${entry.appliedCount}건 적용됨</span>` : '';
       const editedBadge = entry.isTeacherEdited
@@ -501,16 +514,22 @@
         ? core.buildHighlightedSourceHtml(entry.sourceText, allIssues)
         : escapeHtml(entry.sourceText);
 
-      const aiMissingNote = entry.aiFailed && filteredIssues.length > 0
-        ? '<div class="text-[11px] text-amber-800 font-semibold pb-0.5">⚠️ 이 학생은 AI 응답에서 누락되어 규칙 점검 결과만 표시되었습니다.</div>'
+      const aiMissingNote = filteredIssues.length > 0
+        ? (entry.aiAborted
+          ? '<div class="text-[11px] text-amber-800 font-semibold pb-0.5">⏹️ 이 학생은 중단 요청으로 AI 점검을 건너뛰어 규칙 점검 결과만 표시되었습니다.</div>'
+          : entry.aiFailed
+            ? '<div class="text-[11px] text-amber-800 font-semibold pb-0.5">⚠️ 이 학생은 AI 응답에서 누락되어 규칙 점검 결과만 표시되었습니다.</div>'
+            : '')
         : '';
 
       const issuesHtml = filteredIssues.length === 0
         ? (entry.stale
           ? '<div class="text-[11px] text-amber-800 font-semibold py-1">외부에서 원문이 수정되어 기존 지적을 비웠습니다. 위 점검 버튼으로 다시 검수해 주세요.</div>'
-          : entry.aiFailed
-            ? '<div class="text-[11px] text-amber-800 font-semibold py-1">AI 응답이 잘리거나 일부 학생 ID가 누락되어 규칙 점검 결과만 표시되었습니다. [🔬 심층 국어 교정]으로 다시 시도해 주세요.</div>'
-            : '<div class="text-[11px] text-emerald-700 font-semibold py-1">이 학생은 지적된 사항이 없습니다.</div>')
+          : entry.aiAborted
+            ? '<div class="text-[11px] text-amber-800 font-semibold py-1">중단 요청으로 AI 점검을 건너뛰어 규칙 점검 결과만 표시되었습니다. [🔬 심층 국어 교정]으로 다시 시도해 주세요.</div>'
+            : entry.aiFailed
+              ? '<div class="text-[11px] text-amber-800 font-semibold py-1">AI 응답이 잘리거나 일부 학생 ID가 누락되어 규칙 점검 결과만 표시되었습니다. [🔬 심층 국어 교정]으로 다시 시도해 주세요.</div>'
+              : '<div class="text-[11px] text-emerald-700 font-semibold py-1">이 학생은 지적된 사항이 없습니다.</div>')
         : aiMissingNote + filteredIssues.map((iss) => {
             const catMeta = getCategoryMeta(iss.category);
             const sevBadge = iss.severity === 'required'
@@ -573,6 +592,7 @@
       const notes = [];
       if (stats.staleCount > 0) notes.push(`교정 이후 원문이 변경된 학생 ${stats.staleCount}명이 있습니다`);
       if (stats.aiFailedCount > 0) notes.push(`AI 응답이 누락된 학생 ${stats.aiFailedCount}명이 있습니다`);
+      if (stats.aiAbortedCount > 0) notes.push(`중단으로 AI 미점검된 학생 ${stats.aiAbortedCount}명이 있습니다`);
       noticeBar.classList.toggle('hidden', !notes.length);
       if (notes.length) noticeBar.textContent = `⚠️ ${notes.join(' · ')}. [⚡ 즉시 규칙 점검] 또는 [🔬 심층 국어 교정]으로 다시 검수해 주세요.`;
     }
@@ -652,7 +672,8 @@
       issues: core.runLocalGrammarScan(entry.sourceText, ignoreSet),
       appliedCount: 0,
       stale: false,
-      aiFailed: false
+      aiFailed: false,
+      aiAborted: false
     }));
     scState.lastRunMode = 'local';
     if (!options.internal) {
@@ -717,12 +738,22 @@
     let completedBatches = 0;
     let parseFailedBatches = 0;
     let missingIdStudents = 0;
+    let abortedStudents = 0;
     let errorMsg = '';
 
     try {
       for (let b = 0; b < totalBatches; b++) {
-        if (myEpoch !== ctx.state.workspaceEpoch || myRunId !== scState.activeRunId || scState.abortRequested) break;
+        if (myEpoch !== ctx.state.workspaceEpoch || myRunId !== scState.activeRunId) return false;
         const startIdx = b * AI_BATCH_SIZE;
+        if (scState.abortRequested) {
+          const remainEntries = targetResults.slice(startIdx);
+          remainEntries.forEach((entry) => {
+            entry.aiFailed = true;
+            entry.aiAborted = true;
+          });
+          abortedStudents += remainEntries.length;
+          break;
+        }
         const batch = targetResults.slice(startIdx, startIdx + AI_BATCH_SIZE);
         setProgressUi(
           Math.max(5, Math.round((startIdx / Math.max(1, targetResults.length)) * 100)),
@@ -745,7 +776,10 @@
 
         if (myEpoch !== ctx.state.workspaceEpoch || myRunId !== scState.activeRunId) return false;
         if (!res || !res.ok || !res.text) {
-          targetResults.slice(startIdx).forEach((entry) => { entry.aiFailed = true; });
+          targetResults.slice(startIdx).forEach((entry) => {
+            entry.aiFailed = true;
+            entry.aiAborted = false;
+          });
           errorMsg = (res && res.error) || 'AI 응답 오류';
           break;
         }
@@ -753,7 +787,10 @@
         const parsed = parseAiBatchResponse(core, res, batch);
         if (!parsed.ok) {
           parseFailedBatches += 1;
-          batch.forEach((entry) => { entry.aiFailed = true; });
+          batch.forEach((entry) => {
+            entry.aiFailed = true;
+            entry.aiAborted = false;
+          });
           renderAll(ctx);
           if (b < totalBatches - 1 && !scState.abortRequested) await sleepMs(AI_BATCH_DELAY_MS);
           continue;
@@ -773,10 +810,12 @@
           const idKey = String(entry.rowId).trim();
           if (!aiById.has(idKey)) {
             entry.aiFailed = true;
+            entry.aiAborted = false;
             missingInBatch += 1;
             return;
           }
           entry.aiFailed = false;
+          entry.aiAborted = false;
           entry.issues = core.mergeLayerIssues(entry.issues, aiById.get(idKey), entry.sourceText, ignoreSet);
         });
 
@@ -795,30 +834,35 @@
     if (myEpoch !== ctx.state.workspaceEpoch || myRunId !== scState.activeRunId) return false;
     const stats = computeResultStats(scState.results);
     const stopped = Boolean(scState.abortRequested);
+    const hasPartialIssues = Boolean(errorMsg || parseFailedBatches > 0 || missingIdStudents > 0);
+    const pctDone = Math.round((completedBatches / Math.max(1, totalBatches)) * 100);
 
-    if (errorMsg || parseFailedBatches > 0 || missingIdStudents > 0) {
+    if (hasPartialIssues) {
       const reasons = [];
       if (parseFailedBatches > 0) reasons.push(`응답 잘림·형식 오류 ${parseFailedBatches}개 배치`);
       if (missingIdStudents > 0) reasons.push(`학생 ID 누락 ${missingIdStudents}명`);
+      if (abortedStudents > 0) reasons.push(`중단 미점검 ${abortedStudents}명`);
       if (errorMsg) reasons.push(errorMsg);
       const detail = reasons.join(' · ');
-      setProgressUi(Math.round((completedBatches / Math.max(1, totalBatches)) * 100), `⚠️ 일부 교정 누락 (${completedBatches}/${totalBatches} 배치 완료 · ${detail} · 규칙 결과 유지)`, true);
-      notify(ctx, `AI 교정 중 일부가 누락되었습니다(${detail}). 완료된 ${completedBatches}/${totalBatches} 배치와 규칙 점검 결과는 안전하게 유지됩니다.`, 'warn');
-    } else if (stopped) {
-      setProgressUi(Math.round((completedBatches / Math.max(1, totalBatches)) * 100), `⏹️ 사용자 요청으로 중단됨 (${completedBatches}/${totalBatches} 배치 완료)`, true);
-      notify(ctx, `⏹️ AI 심층 교정을 중단했습니다. (완료 ${completedBatches}/${totalBatches} 배치 · 현재까지 ${stats.totalIssues}건 발견)`, 'info');
+      const prefix = stopped ? '⏹️ 중단됨 · 일부 교정 누락' : '⚠️ 일부 교정 누락';
+      setProgressUi(pctDone, `${prefix} (${completedBatches}/${totalBatches} 배치 완료 · ${detail} · 규칙 결과 유지)`, true);
+      notify(ctx, `${stopped ? '⏹️ AI 교정이 중단되었으며 일부가 누락되었습니다' : 'AI 교정 중 일부가 누락되었습니다'}(${detail}). 완료된 ${completedBatches}/${totalBatches} 배치와 규칙 점검 결과는 안전하게 유지됩니다.`, 'warn');
+    } else if (abortedStudents > 0) {
+      setProgressUi(pctDone, `⏹️ 사용자 요청으로 중단됨 (${completedBatches}/${totalBatches} 배치 완료 · 미점검 ${abortedStudents}명 · 규칙 결과 유지)`, true);
+      notify(ctx, `⏹️ AI 심층 교정을 중단했습니다. (완료 ${completedBatches}/${totalBatches} 배치 · 미점검 ${abortedStudents}명 · 현재까지 ${stats.totalIssues}건 발견)`, 'info');
     } else {
-      setProgressUi(100, `✅ 심층 국어 교정 완료 · ${stats.studentTotal}명 중 ${stats.studentsWithIssues}명 · 총 ${stats.totalIssues}건 (필수 ${stats.required} · 참고 ${stats.optional})`, true);
+      const lateStopHint = stopped ? ' (중단 요청 전 전체 완료)' : '';
+      setProgressUi(100, `✅ 심층 국어 교정 완료${lateStopHint} · ${stats.studentTotal}명 중 ${stats.studentsWithIssues}명 · 총 ${stats.totalIssues}건 (필수 ${stats.required} · 참고 ${stats.optional})`, true);
       notify(
         ctx,
         stats.totalIssues > 0
-          ? `✅ 심층 국어 교정 완료: 총 ${stats.totalIssues}건 발견 (필수 ${stats.required}건 기본 체크 · 참고 ${stats.optional}건 선택 확인)`
-          : `🎉 심층 국어 교정 완료: ${stats.studentTotal}명 전원 오류 없음!`,
+          ? `✅ 심층 국어 교정 완료${lateStopHint}: 총 ${stats.totalIssues}건 발견 (필수 ${stats.required}건 기본 체크 · 참고 ${stats.optional}건 선택 확인)`
+          : `🎉 심층 국어 교정 완료${lateStopHint}: ${stats.studentTotal}명 전원 오류 없음!`,
         'success'
       );
     }
     renderAll(ctx);
-    return !errorMsg && parseFailedBatches === 0 && missingIdStudents === 0;
+    return !hasPartialIssues && abortedStudents === 0;
   }
 
   function applyIssuesForEntries(ctx, targetEntries) {
@@ -859,6 +903,7 @@
         entry.issues = [];
         entry.stale = true;
         entry.aiFailed = false;
+        entry.aiAborted = false;
         totalSkipped += selectedPatches.length;
         return;
       }
@@ -1035,15 +1080,17 @@
     const lines = [
       `[${titleParts.join(' ')}]`,
       `점검 방식: ${scState.lastRunMode === 'ai' ? '로컬 규칙 + AI 심층 교정' : '즉시 규칙 점검'}`,
-      `요약: 대상 ${stats.studentTotal}명 중 지적 ${stats.studentsWithIssues}명 · 총 ${stats.totalIssues}건 (필수 ${stats.required} / 참고 ${stats.optional})${stats.staleCount ? ` · 재점검 필요 ${stats.staleCount}명` : ''}${stats.aiFailedCount ? ` · AI 응답 누락 ${stats.aiFailedCount}명` : ''}`,
+      `요약: 대상 ${stats.studentTotal}명 중 지적 ${stats.studentsWithIssues}명 · 총 ${stats.totalIssues}건 (필수 ${stats.required} / 참고 ${stats.optional})${stats.staleCount ? ` · 재점검 필요 ${stats.staleCount}명` : ''}${stats.aiFailedCount ? ` · AI 응답 누락 ${stats.aiFailedCount}명` : ''}${stats.aiAbortedCount ? ` · AI 중단 미점검 ${stats.aiAbortedCount}명` : ''}`,
       ''
     ];
     let hasAny = false;
     scState.results.forEach((entry) => {
       const hasIssues = entry.issues && entry.issues.length > 0;
-      if (!hasIssues && !entry.stale && !entry.aiFailed) return;
+      if (!hasIssues && !entry.stale && !entry.aiFailed && !entry.aiAborted) return;
       hasAny = true;
-      const flag = entry.stale ? ' [원문 변경·재점검 필요]' : (entry.aiFailed ? ' [AI 응답 누락·규칙만]' : '');
+      const flag = entry.stale
+        ? ' [원문 변경·재점검 필요]'
+        : (entry.aiAborted ? ' [AI 중단·미점검·규칙만]' : (entry.aiFailed ? ' [AI 응답 누락·규칙만]' : ''));
       lines.push(`■ ${entry.no}번 ${entry.name} (${entry.issues.length}건)${flag}`);
       entry.issues.forEach((iss) => {
         lines.push(`  - [${iss.severity === 'required' ? '필수' : '참고'}·${getCategoryMeta(iss.category).label}] '${iss.original}' → '${iss.suggested}' (${iss.reason})`);
