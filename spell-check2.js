@@ -87,7 +87,7 @@
         useGasFallback: false,
         useDirectFallback: true,
         maxRetries: 0,
-        hintText: '배치당 25초 제한 · 직접 키 다중 모델 폴백(추가 재시도 0회) · 즉시 중단 연동'
+        hintText: '배치당 35초 제한 · 직접 키 다중 모델 폴백(추가 재시도 0회) · 즉시 중단 연동'
       };
     }
     if (hasGas) {
@@ -95,7 +95,7 @@
         useGasFallback: true,
         useDirectFallback: false,
         maxRetries: 0,
-        hintText: '배치당 25초 제한 · GAS 내장 폴백(추가 재시도 0회) · 즉시 중단 연동'
+        hintText: '배치당 35초 제한 · GAS 내장 폴백(추가 재시도 0회) · 즉시 중단 연동'
       };
     }
     return {
@@ -426,7 +426,7 @@
           <span class="font-extrabold text-slate-700 text-[11px]">AI 호출 속도:</span>
           <div id="scPacingModesWrap" class="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-200/75"></div>
         </div>
-        <span id="scPacingHint" class="text-[10px] text-slate-500 font-semibold">배치당 25초 제한 · 직접 키·GAS 내장 폴백(추가 재시도 0회) · 즉시 중단 연동</span>
+        <span id="scPacingHint" class="text-[10px] text-slate-500 font-semibold">배치당 35초 제한 · 직접 키·GAS 내장 폴백(추가 재시도 0회) · 즉시 중단 연동</span>
       </div>
       <div id="scProgressWrap" class="hidden p-2.5 rounded-xl bg-violet-50 border border-violet-200 space-y-1">
         <div class="flex items-center justify-between text-[11px] font-bold text-violet-900"><span id="scProgressLabel">준비 중...</span><span id="scProgressPct" class="tabular-nums">0%</span></div>
@@ -918,6 +918,7 @@
         },
         entries: targetResults,
         mode: scState.pacingMode,
+        timeoutMs: (global.ApiIO && global.ApiIO.DEFAULT_DIRECT_TIMEOUT_MS) || 35000,
         maxRetries: retryPolicy.maxRetries,
         ignoreSet,
         protectedNames,
