@@ -30,6 +30,9 @@
     activeRunId: 0,
     isScanning: false,
     abortRequested: false,
+    abortedByClose: false,
+    aiLockOwnerId: 0,
+    aiLockStateRef: null,
     pacingMode: loadPacingMode(),
     lastRunMode: '',
     scope: 'all',
@@ -57,6 +60,43 @@
       if (Array.isArray(list) && list.length) return list;
     }
     return FALLBACK_PACING_MODES;
+  }
+
+  function resolveAiRetryPolicy(ctx) {
+    const conn = (ctx && ctx.state && ctx.state.conn) || {};
+    const runner = getRunner();
+    const defaultRetries = (runner && Number.isFinite(Number(runner.DEFAULT_MAX_RETRIES)))
+      ? Math.max(0, Math.floor(Number(runner.DEFAULT_MAX_RETRIES)))
+      : 1;
+    if (conn.aiEngine === 'gemini_neon_bridge') {
+      return {
+        useGasFallback: false,
+        maxRetries: 0,
+        hintText: 'Neon 브릿지 모드 · 즉시 규칙 점검만 지원 (AI 자동 호출 불가)'
+      };
+    }
+    const hasGas = Boolean(String(conn.gasUrl || '').trim());
+    const hasKey = Boolean(String(conn.apiKey || '').trim());
+    const useGasFallback = hasGas && (conn.aiEngine !== 'gemini_direct_key' || !hasKey);
+    if (useGasFallback) {
+      return {
+        useGasFallback: true,
+        maxRetries: 0,
+        hintText: '배치당 25초 제한 · GAS 내장 폴백(추가 재시도 0회) · 시간 초과·연속 2회 실패 시 차단'
+      };
+    }
+    return {
+      useGasFallback: false,
+      maxRetries: defaultRetries,
+      hintText: `배치당 25초 제한 · 503/429 재시도(최대 ${defaultRetries}회) · 시간 초과·연속 2회 실패 시 차단`
+    };
+  }
+
+  function releaseAiLockIfOwned() {
+    if (!scState.aiLockOwnerId) return;
+    if (scState.aiLockStateRef) scState.aiLockStateRef.isGeneratingAi = false;
+    scState.aiLockOwnerId = 0;
+    scState.aiLockStateRef = null;
   }
 
   function ensureCoreLoaded(ctx) {
@@ -191,10 +231,12 @@
     if (runner && typeof runner.abort === 'function') {
       try { runner.abort('epoch'); } catch (_) {}
     }
+    releaseAiLockIfOwned();
     scState.lastEpoch = nextEpoch;
     scState.activeRunId += 1;
     scState.isScanning = false;
     scState.abortRequested = false;
+    scState.abortedByClose = false;
     scState.lastRunMode = '';
     scState.filterKey = 'all';
     scState.onlyWithIssues = true;
@@ -370,7 +412,7 @@
           <span class="font-extrabold text-slate-700 text-[11px]">AI 호출 속도:</span>
           <div id="scPacingModesWrap" class="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-200/75"></div>
         </div>
-        <span class="text-[10px] text-slate-500 font-semibold">배치당 25초 제한 · 503/429 자동 재시도(최대 2회) · 연속 2회 실패 시 자동 차단</span>
+        <span id="scPacingHint" class="text-[10px] text-slate-500 font-semibold">배치당 25초 제한 · 503/429 재시도(직접키 1회 / GAS 내장 폴백) · 시간 초과·연속 2회 실패 시 차단</span>
       </div>
       <div id="scProgressWrap" class="hidden p-2.5 rounded-xl bg-violet-50 border border-violet-200 space-y-1">
         <div class="flex items-center justify-between text-[11px] font-bold text-violet-900"><span id="scProgressLabel">준비 중...</span><span id="scProgressPct" class="tabular-nums">0%</span></div>
@@ -674,6 +716,8 @@
   function renderAll(ctx) {
     renderScopeCounts(ctx);
     renderPacingSelector();
+    const pacingHint = $('scPacingHint');
+    if (pacingHint) pacingHint.textContent = resolveAiRetryPolicy(ctx).hintText;
     const stats = computeResultStats(scState.results);
     renderFilterChips(stats);
     renderIgnorePanel();
@@ -789,6 +833,10 @@
       notify(ctx, '이미 국어 교정 작업이 진행 중입니다.', 'warn');
       return false;
     }
+    if (ctx.state.isGeneratingAi) {
+      notify(ctx, '다른 AI 작업(평가문 생성·자동 교정)이 진행 중입니다. 완료 또는 중단 후 다시 시도해 주세요.', 'warn');
+      return false;
+    }
     if (!runLocalScan(ctx, { silent: true, internal: true })) return false;
 
     const conn = ctx.state.conn || {};
@@ -814,8 +862,10 @@
       return false;
     }
 
+    const retryPolicy = resolveAiRetryPolicy(ctx);
     const myEpoch = ctx.state.workspaceEpoch;
     const myRunId = ++scState.activeRunId;
+    const lockState = ctx.state;
     const targetResults = scState.results;
     const ignoreSet = core.loadIgnoreSet();
     const protectedNames = core.collectProtectedNames(ctx.state.ws, ignoreSet);
@@ -829,18 +879,24 @@
 
     scState.isScanning = true;
     scState.abortRequested = false;
+    scState.abortedByClose = false;
+    scState.aiLockOwnerId = myRunId;
+    scState.aiLockStateRef = lockState;
+    lockState.isGeneratingAi = true;
     scState.lastRunMode = 'ai';
     scState.filterKey = 'all';
     setProgressUi(5, `🔬 심층 국어 교정 준비 중... (0/${targetResults.length}명)`, true);
     renderAll(ctx);
 
     let summary = null;
+    let closedByUser = false;
     try {
       summary = await runner.run({
         core,
         callApi: (payload) => ctx.callGasApi('callGemini', payload),
         entries: targetResults,
         mode: scState.pacingMode,
+        maxRetries: retryPolicy.maxRetries,
         ignoreSet,
         protectedNames,
         isEpochValid: () => myEpoch === ctx.state.workspaceEpoch && myRunId === scState.activeRunId,
@@ -866,7 +922,10 @@
         error: (err && err.message) || String(err)
       };
     } finally {
+      closedByUser = Boolean(scState.abortedByClose);
+      scState.abortedByClose = false;
       targetResults.forEach((e) => { e.aiPending = false; });
+      if (scState.aiLockOwnerId === myRunId) releaseAiLockIfOwned();
       if (myEpoch === ctx.state.workspaceEpoch && myRunId === scState.activeRunId) {
         scState.isScanning = false;
       }
@@ -893,13 +952,14 @@
 
     if (!summary.ok) {
       setProgressUi(summary.summaryPct, summary.statusLabel || '⚠️ 일부 교정 누락', true);
-      notify(
-        ctx,
-        summary.toastMessage
+      const toastMsg = closedByUser
+        ? (summary.hasPartialIssues
+          ? `⏹️ 교정 창을 닫아 중단했습니다. ${summary.toastMessage || '일부 교정 항목이 누락되었습니다.'}${stats.totalIssues > 0 ? ` · 현재까지 ${stats.totalIssues}건 발견` : ''}`
+          : `⏹️ 교정 창을 닫아 AI 심층 교정을 안전하게 중단했습니다. (완료 ${summary.completedBatches}/${summary.totalBatches} 배치 · 미점검 ${summary.abortedStudents}명)`)
+        : (summary.toastMessage
           ? `${summary.toastMessage}${stats.totalIssues > 0 ? ` · 현재까지 ${stats.totalIssues}건 발견` : ''}`
-          : '일부 교정 항목이 누락되었습니다.',
-        summary.toastType || 'warn'
-      );
+          : '일부 교정 항목이 누락되었습니다.');
+      notify(ctx, toastMsg, summary.toastType || 'warn');
     } else {
       setProgressUi(100, `${summary.statusLabel} · ${countLine}`, true);
       notify(
@@ -921,6 +981,10 @@
     if (checkLocked(ctx, '국어 교정 적용')) return false;
     if (scState.isScanning) {
       notify(ctx, '교정 점검이 끝난 뒤 적용해 주세요.', 'warn');
+      return false;
+    }
+    if (ctx.state.isGeneratingAi) {
+      notify(ctx, '다른 AI 작업이 진행 중입니다. 완료 또는 중단 후 적용해 주세요.', 'warn');
       return false;
     }
 
@@ -1010,6 +1074,10 @@
     const ctx = resolveCtx(ctxOrGetter);
     if (!ctx || !ctx.state || !ctx.state.ws || !scState.undoStack.length) return false;
     if (scState.isScanning) return false;
+    if (ctx.state.isGeneratingAi) {
+      notify(ctx, '다른 AI 작업이 진행 중입니다. 완료 또는 중단 후 되돌려 주세요.', 'warn');
+      return false;
+    }
     if (checkLocked(ctx, '교정 되돌리기')) return false;
 
     const snap = scState.undoStack[scState.undoStack.length - 1];
@@ -1339,6 +1407,18 @@
   }
 
   function close() {
+    if (scState.isScanning && !scState.abortRequested) {
+      scState.abortRequested = true;
+      scState.abortedByClose = true;
+      const abortBtn = $('scAbortBtn');
+      if (abortBtn) {
+        abortBtn.disabled = true;
+        abortBtn.textContent = '⏹ 중단 중...';
+      }
+      if ($('scProgressLabel')) $('scProgressLabel').textContent = '⏹️ 교정 창을 닫아 즉시 중단 처리 중...';
+      const runner = getRunner();
+      if (runner && typeof runner.abort === 'function') runner.abort('user');
+    }
     const modal = $('spellCheckModal');
     if (modal) modal.classList.add('hidden');
   }
