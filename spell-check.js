@@ -66,7 +66,16 @@
     ['쓰여지고', '쓰이고']
   ]);
 
-  const ALLOWED_REPEAT_WORDS = new Set(['하나', '둘', '조금', '점점', '차근', '천천', '서로']);
+  const ALLOWED_REPEAT_WORDS = new Set(['조금', '점점', '천천']);
+
+  const COMPOUND_REPEAT_WORDS = new Set([
+    '하나', '둘', '서로', '차례', '하루', '따로', '차근', '차곡',
+    '구석', '고루', '사이', '조각', '가지', '군데', '마디', '두근',
+    '조심', '소곤', '소근', '살금', '엉금', '반짝', '사뿐', '폴짝',
+    '아장', '듬성', '띄엄', '꼬박', '다닥', '송글', '주렁', '구불',
+    '구비', '무럭', '토닥', '쓰담', '부랴', '소복', '포근', '따끈',
+    '조잘', '재잘', '수군', '웅성', '부분', '시간', '단계'
+  ]);
 
   const REDUNDANT_WORD_PAIRS = Object.freeze([
     ['매우 아주', '매우', '의미가 겹치는 부사 중복 표현임'],
@@ -700,17 +709,32 @@
       reason: '조사 중복 오류 — 앞말 받침에 맞춰 조사 하나만 남겨야 함 (직접 수정 필요)'
     }));
 
-    scanRegex(/([가-힣]{2,})\s+\1(?=\s|[.,!?]|$)/g, (m) => {
-      if (ALLOWED_REPEAT_WORDS.has(m[1])) return null;
+    scanRegex(/(^|[\s.,!?'"‘’“”(])([가-힣]{2,})\s+\2(?=[\s.,!?'"‘’“”)]|$)/g, (m) => {
+      const word = m[2];
+      if (ALLOWED_REPEAT_WORDS.has(word)) return null;
+      const start = m.index + m[1].length;
+      const orig = m[0].slice(m[1].length);
+      if (COMPOUND_REPEAT_WORDS.has(word)) {
+        return {
+          source: 'local',
+          category: 'spacing',
+          severity: 'optional',
+          original: orig,
+          suggested: `${word}${word}`,
+          start,
+          end: start + orig.length,
+          reason: `한글 맞춤법 — 첩어 ‘${word}${word}’은(는) 한 단어로 붙여 씀`
+        };
+      }
       return {
         source: 'local',
         category: 'structure',
-        severity: 'required',
-        original: m[0],
-        suggested: m[1],
-        start: m.index,
-        end: m.index + m[0].length,
-        reason: `중복 표현 — 같은 어절 ‘${m[1]}’이(가) 연속으로 반복됨`
+        severity: 'optional',
+        original: orig,
+        suggested: word,
+        start,
+        end: start + orig.length,
+        reason: `중복 표현 확인 — 같은 어절 ‘${word}’이(가) 연속으로 반복됨 (강조 표현이 아니라면 정리 권장)`
       };
     });
 
@@ -761,7 +785,7 @@
     const systemInstruction = `당신은 국립국어원 규범에 정통한 대한민국 최고 수준의 순수 한국어 교정 전문가다.
 [핵심 원칙 — 오직 순수 국어 문법·맞춤법·띄어쓰기·문장 부호만 검사]
 - 생기부 기재요령, 금지어, 교사체 순화, 글자수 기준(80~120자/220자), 긍정·부정 톤 평가, 문체 취향 교정은 절대 하지 마라.
-- [명사형 종결(음슴체) 100% 적법 보호]: ‘~함.’, ‘~임.’, ‘~됨.’, ‘~감.’, ‘~보임.’, ‘~나감.’, ‘~돋보임.’, ‘~기대됨.’ 등 명사형 어미로 끝나는 문장은 국립국어원 문장 부호 해설서에서 정식 인정하는 올바른 문체이므로 절대 종결 오류로 지적하거나 ‘~습니다.’, ‘~해요.’, ‘~한다.’로 바꾸라고 제안하지 마라.
+- [명사형 종결(음슴체) 100% 적법 보호]: ‘~함.’, ‘~임.’, ‘~음.’, ‘~됨.’, ‘~감.’, ‘~남.’, ‘~움.’, ‘~룸.’, ‘~듦.’, ‘~보임.’, ‘~나감.’, ‘~돋보임.’, ‘~기대됨.’ 등 명사형 어미로 끝나는 문장은 국립국어원 문장 부호 해설서에서 정식 인정하는 올바른 문체이므로 절대 종결 오류로 지적하거나 ‘~습니다.’, ‘~ㅂ니다.’, ‘~해요.’, ‘~한다.’로 바꾸라고 제안하지 마라.
 - [전체 문장 재작성 금지]: 오직 틀린 최소 조각(original)과 교정 조각(suggested)만 반환하라.
 - [필수(required) vs 참고(optional) 정밀 구분]:
   - required: 명백한 오탈자, 혼동 철자(로서/로써, -던/-든, 안/않, 되/돼, 맞히다/맞추다, 늘이다/늘리다, 가르치다/가리키다, 벌이다/벌리다 등), 필수 띄어쓰기 오류(의존명사·단위명사·조사·-아/어지다·-아/어하다), 쉼표/부호 오용, 조사·어미 호응 불일치, 이중 피동, 단어 누락/중복, 명백한 비문
@@ -842,12 +866,41 @@ ${itemsText}
     return -1;
   }
 
+  function hasEumseumJongseongLocal(ch) {
+    if (global.WritingRules && typeof global.WritingRules.hasEumseumJongseong === 'function') {
+      return global.WritingRules.hasEumseumJongseong(ch);
+    }
+    const s = String(ch || '');
+    if (!s) return false;
+    const code = s.charCodeAt(0) - 0xac00;
+    if (code < 0 || code > 11171) return false;
+    const jong = code % 28;
+    return jong === 16 || jong === 10;
+  }
+
+  function isPoliteOrPlainSentenceEnding(str) {
+    const s = String(str || '').trim().replace(/[.!?]+$/, '');
+    if (!s) return false;
+    if (/(?:합니다|습니다|해요|이에요|예요|입니다|한다|된다|이다|는다|있다|없다|좋다|많다|적다|높다|낮다|크다|작다|넓다|깊다|같다|다르다|뛰어나다|이었다|였다|했다|되었다|았다|었다)$/.test(s)) {
+      return true;
+    }
+    if (/니다$/.test(s) && s.length >= 3) {
+      const code = s.charCodeAt(s.length - 3) - 0xac00;
+      if (code >= 0 && code <= 11171 && code % 28 === 17) return true;
+    }
+    if (/다$/.test(s) && s.length >= 2) {
+      const code = s.charCodeAt(s.length - 2) - 0xac00;
+      if (code >= 0 && code <= 11171 && code % 28 === 4) return true;
+    }
+    return false;
+  }
+
   function isInvalidEumseumOverride(orig, sugg) {
-    const o = String(orig || '').trim();
+    const o = String(orig || '').trim().replace(/[.!?]+$/, '');
     const s = String(sugg || '').trim();
-    if (!o || !s) return false;
-    return /(?:함|임|됨|감|봄|옴|냄|씀|짐)\.?$/.test(o) &&
-      /(?:합니다|습니다|해요|이에요|예요|입니다|한다|된다|이다)\.?$/.test(s);
+    if (!o || !s || o.endsWith('않됨')) return false;
+    const lastChar = o.charAt(o.length - 1);
+    return hasEumseumJongseongLocal(lastChar) && isPoliteOrPlainSentenceEnding(s);
   }
 
   function mergeLayerIssues(localIssues, aiRawIssues, sourceText, ignoreSet = null) {
