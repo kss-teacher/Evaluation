@@ -1,8 +1,8 @@
 /**
- * 초등 수행평가·창체·행발 올인원 AI 워크스페이스 - 순수 국어 정밀 교열 핵심 엔진 (spell-check.js)
+ * 초등 수행평가·창체·행발 올인원 AI 워크스페이스 - 순수 국어 정밀 교정 핵심 엔진 (spell-check.js)
  *
  * [역할]
- * - 기존 6중 검증(runSixGuards)·Phase H·생기부 기재요령과 완전히 분리된 순수 국어 교열 엔진(window.SpellCheckCore)
+ * - 기존 6중 검증(runSixGuards)·Phase H·생기부 기재요령과 완전히 분리된 순수 국어 교정 엔진(window.SpellCheckCore)
  * - UI·모달·배치 실행·되돌리기 제어기는 spell-check2.js(window.SpellCheck)에서 전담하며 본 모듈을 호출
  * - 오직 국립국어원 한글 맞춤법 · 표준어 규정 · 문장 부호 규정에 따른 순수 국어 오류만 정밀 진단
  *   · 5대 카테고리: 오탈자·철자(typo) / 띄어쓰기(spacing) / 문장 부호·쉼표(punct) / 조사·어미 호응(grammar) / 중복·문장 구성(structure)
@@ -11,6 +11,7 @@
  *   · #1 보조용언(-아/어하다, -아/어지다) 앞뒤 어절·활용형 경계 엄격화 ('만들어 지식을', '스피커 지원', '적어 지도' 오변형 차단)
  *   · #2 '구지', '금새'를 독립 어절 전용 규칙(WORD_ONLY_TYPO_RULES)으로 분리 ('연구지' -> '연굳이' 파괴 차단)
  *   · #3 횟수 단위명사 '번' 뒤 공백 분기 ('두번이상' -> '두 번 이상', '세번만에' -> '세 번 만에', '한번씩' -> '한 번씩')
+ *   · #4 관형형 + 것/거 + 같 결합 패턴 선검사 ('할것같' -> '할 것 같', '한것같' -> '한 것 같' 1회 완성 교정)
  *   · #6 부분 패치 적용 후 미체크 AI 지적 및 로컬 미체크 상태 재정렬 보존(reconcileRemainingIssues)
  */
 (function (global) {
@@ -443,28 +444,28 @@
           severity: 'required',
           original: orig,
           suggested: `${m[2]}${m[3]}`,
-          start,
-          end: start + orig.length,
-          reason: '한글 맞춤법 제47항 — ‘-아/어지다’ 결합형은 반드시 붙여 씀'
-        };
-      }
-    );
-
-    // 3) 고빈도 의존명사 띄어쓰기 확실 오류
-    scanRegex(/(할|볼|갈|알|될|줄|쓸|올|낼|둘|들|펼|길|살|을)\s*수\s*(있|없)/g, (m) => {
-      const target = `${m[1]} 수 ${m[2]}`;
-      if (m[0] === target) return null;
-      return {
-        source: 'local',
-        category: 'spacing',
-        severity: 'required',
-        original: m[0],
-        suggested: target,
-        start: m.index,
-        end: m.index + m[0].length,
+  // runLocalGrammarScan() 내부 — 3) 고빈도 의존명사 띄어쓰기 확실 오류
         reason: '한글 맞춤법 제42항 — 의존 명사 ‘수’는 앞뒤 말과 띄어 씀'
       };
     });
+    // #4 수정: 관형형 + 것/거 + 같 결합 패턴 선검사 ('할것같' -> '할 것 같', '한것같' -> '한 것 같' 1회 완성 교정)
+    scanRegex(
+      /(하는|있는|없는|되는|보는|가는|오는|주는|쓰는|읽는|듣는|배운|느낀|찾은|만든|익힌|할|한|될|된|볼|본|인)[ \t]*(것|거)[ \t]*(같)/g,
+      (m) => {
+        const target = `${m[1]} ${m[2]} ${m[3]}`;
+        if (m[0] === target) return null;
+        return {
+          source: 'local',
+          category: 'spacing',
+          severity: 'required',
+          original: m[0],
+          suggested: target,
+          start: m.index,
+          end: m.index + m[0].length,
+          reason: `한글 맞춤법 제42항 — 의존 명사 ‘${m[2]}’은(는) 앞말 및 뒤의 용언 ‘같다’와 각각 띄어 씀`
+        };
+      }
+    );
     scanRegex(/(것)(같)/g, (m) => ({
       source: 'local',
       category: 'spacing',
@@ -716,7 +717,7 @@
   }
 
   // =========================================================================
-  // 5. Layer 2: AI 순수 국립국어원 심층 교열 프롬프트 · 검증 가드 · 재정렬 병합
+  // 5. Layer 2: AI 순수 국립국어원 심층 교정 프롬프트 · 검증 가드 · 재정렬 병합
   // =========================================================================
   function collectProtectedNames(ws, ignoreSet = null) {
     const names = new Set();
@@ -734,7 +735,7 @@
   }
 
   function buildAiGrammarPrompt(batchEntries, protectedNames) {
-    const systemInstruction = `당신은 국립국어원 규범에 정통한 대한민국 최고 수준의 순수 한국어 교열 전문가다.
+    const systemInstruction = `당신은 국립국어원 규범에 정통한 대한민국 최고 수준의 순수 한국어 교정 전문가다.
 [핵심 원칙 — 오직 순수 국어 문법·맞춤법·띄어쓰기·문장 부호만 검사]
 - 생기부 기재요령, 금지어, 교사체 순화, 글자수 기준(80~120자/220자), 긍정·부정 톤 평가, 문체 취향 교정은 절대 하지 마라.
 - [명사형 종결(음슴체) 100% 적법 보호]: ‘~함.’, ‘~임.’, ‘~됨.’, ‘~감.’, ‘~보임.’, ‘~나감.’, ‘~돋보임.’, ‘~기대됨.’ 등 명사형 어미로 끝나는 문장은 국립국어원 문장 부호 해설서에서 정식 인정하는 올바른 문체이므로 절대 종결 오류로 지적하거나 ‘~습니다.’, ‘~해요.’, ‘~한다.’로 바꾸라고 제안하지 마라.
@@ -754,7 +755,7 @@
       .map((e) => JSON.stringify({ id: e.rowId, text: e.sourceText }))
       .join('\n');
 
-    const prompt = `${protectedLine}[교열 대상 학생 문장 목록]
+    const prompt = `${protectedLine}[교정 대상 학생 문장 목록]
 ${itemsText}
 
 반드시 아래 JSON 스키마로만 응답하라:
