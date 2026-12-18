@@ -3,7 +3,7 @@
 
   const DEFAULT_MODE = 'safe';
   const DEFAULT_TIMEOUT_MS = 25000;
-  const DEFAULT_MAX_RETRIES = 2;
+  const DEFAULT_MAX_RETRIES = 1;
   const DEFAULT_MAX_CONSECUTIVE_FAILURES = 2;
   const DEFAULT_BACKOFF_BASE_MS = 2500;
   const BACKOFF_JITTER_MS = 350;
@@ -52,6 +52,15 @@
     if (!session) return;
     session.timers.forEach((id) => clearTimeout(id));
     session.timers.clear();
+    if (session.controllers) {
+      const controllers = Array.from(session.controllers);
+      session.controllers.clear();
+      controllers.forEach((ctrl) => {
+        try {
+          if (ctrl && !ctrl.signal.aborted) ctrl.abort();
+        } catch (_) {}
+      });
+    }
     const waiters = Array.from(session.abortWaiters);
     session.abortWaiters.clear();
     waiters.forEach((fn) => {
@@ -73,6 +82,7 @@
   }
 
   function toFiniteInt(val, fallback, minVal) {
+    if (val === undefined || val === null || val === '') return fallback;
     const n = Number(val);
     if (!Number.isFinite(n)) return fallback;
     return Math.max(minVal, Math.floor(n));
@@ -129,6 +139,9 @@
       return Promise.resolve({ ok: false, aborted: true, error: '사용자 중단' });
     }
 
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    if (controller) session.controllers.add(controller);
+
     return new Promise((resolve) => {
       let settled = false;
       let timerId = null;
@@ -141,15 +154,24 @@
           session.timers.delete(timerId);
           timerId = null;
         }
+        if (controller) session.controllers.delete(controller);
         session.abortWaiters.delete(onAbort);
         resolve(result);
       };
 
+      const abortControllerSafe = () => {
+        if (controller && !controller.signal.aborted) {
+          try { controller.abort(); } catch (_) {}
+        }
+      };
+
       const onAbort = () => {
+        abortControllerSafe();
         finish({ ok: false, aborted: true, error: '사용자 중단' });
       };
 
       timerId = setTimeout(() => {
+        abortControllerSafe();
         const sec = Math.max(1, Math.round(timeoutMs / 1000));
         finish({ ok: false, timedOut: true, error: `응답 시간 초과 (${sec}초)` });
       }, timeoutMs);
@@ -159,7 +181,7 @@
 
       let rawPromise;
       try {
-        rawPromise = Promise.resolve(callFn(payload));
+        rawPromise = Promise.resolve(callFn(payload, controller ? { signal: controller.signal } : undefined));
       } catch (err) {
         finish({ ok: false, error: (err && err.message) || String(err) });
         return;
@@ -273,7 +295,7 @@
     const {
       modeConfig, totalBatches, completedBatches, parseFailedBatches,
       timeoutBatches, missingIdStudents, failedStudents, abortedStudents,
-      retryCount, circuitBroken, fatalAuthError, stopped, lastError, staleEpoch
+      retryCount, circuitBroken, timeoutBroken, fatalAuthError, stopped, lastError, staleEpoch
     } = ctx;
 
     const pctDone = totalBatches > 0 ? Math.round((completedBatches / totalBatches) * 100) : 0;
@@ -286,7 +308,7 @@
     if (staleEpoch) {
       return {
         ok: false, busy: false, staleEpoch: true, aborted: false, lateAbort: false,
-        circuitBroken: false, fatalAuthError: false, hasPartialIssues: true,
+        circuitBroken: false, timeoutBroken: false, fatalAuthError: false, hasPartialIssues: true,
         mode: modeConfig.key, modeConfig, totalBatches, completedBatches,
         parseFailedBatches, timeoutBatches, missingIdStudents, failedStudents,
         abortedStudents, retryCount, lastError: lastError || '시트 전환',
@@ -300,6 +322,7 @@
     if (missingIdStudents > 0) reasons.push(`학생 ID 누락 ${missingIdStudents}명`);
     if (abortedStudents > 0) reasons.push(`중단 미점검 ${abortedStudents}명`);
     if (fatalAuthError) reasons.push(lastError || '인증·API 키 오류');
+    else if (timeoutBroken) reasons.push('중복 요청 방지를 위해 즉시 중단');
     else if (circuitBroken) reasons.push(`연속 실패 자동 중단 (${lastError || '서버 응답 불안정'})`);
     else if (failedStudents > 0 && timeoutBatches === 0 && parseFailedBatches === 0 && missingIdStudents === 0 && lastError) {
       reasons.push(lastError);
@@ -315,9 +338,11 @@
         ? '⏹️ 중단됨 · 일부 교정 누락'
         : fatalAuthError
           ? '🔐 인증·키 오류로 중단'
-          : circuitBroken
-            ? '🛑 연속 실패로 자동 차단'
-            : '⚠️ 일부 교정 누락';
+          : timeoutBroken
+            ? '⏱️ 응답 시간 초과로 즉시 중단'
+            : circuitBroken
+              ? '🛑 연속 실패로 자동 차단'
+              : '⚠️ 일부 교정 누락';
       statusLabel = `${prefix} (${modeConfig.shortLabel} · ${completedBatches}/${totalBatches} 배치 완료 · ${detail} · 규칙 결과 유지)`;
       toastMessage = `${prefix}(${detail}). 완료된 ${completedBatches}/${totalBatches} 배치와 규칙 점검 결과는 안전하게 유지됩니다.`;
       toastType = (fatalAuthError && completedBatches === 0) ? 'error' : 'warn';
@@ -340,6 +365,7 @@
       aborted: stopped,
       lateAbort,
       circuitBroken,
+      timeoutBroken: Boolean(timeoutBroken),
       fatalAuthError,
       hasPartialIssues,
       mode: modeConfig.key,
@@ -399,6 +425,7 @@
       aborted: false,
       stale: false,
       timers: new Set(),
+      controllers: new Set(),
       abortWaiters: new Set()
     };
     activeSession = session;
@@ -430,6 +457,7 @@
     let consecutiveFailures = 0;
     let retryCount = 0;
     let circuitBroken = false;
+    let timeoutBroken = false;
     let fatalAuthError = false;
     let lastError = '';
 
@@ -535,7 +563,19 @@
           const msg = (res && res.error) || info.label;
           lastError = msg;
 
-          if (info.kind === 'timeout') timeoutBatches += 1;
+          if (info.kind === 'timeout') {
+            timeoutBatches += 1;
+            markEntriesState(batch, true, false, msg);
+            consecutiveFailures += 1;
+            safeCall(onBatchUpdate, { batchIndex: b, totalBatches, batch, ok: false });
+            if (startIdx + batch.length < totalStudents) {
+              timeoutBroken = true;
+              circuitBroken = true;
+              markEntriesState(targetEntries.slice(startIdx + batch.length), true, false, '앞 배치 응답 시간 초과로 중복 호출 방지 중단');
+            }
+            break;
+          }
+
           markEntriesState(batch, true, false, msg);
           consecutiveFailures += 1;
           safeCall(onBatchUpdate, { batchIndex: b, totalBatches, batch, ok: false });
@@ -658,6 +698,7 @@
       abortedStudents,
       retryCount,
       circuitBroken,
+      timeoutBroken,
       fatalAuthError,
       stopped: Boolean(session.aborted),
       lastError,
@@ -668,6 +709,7 @@
   global.SpellCheckRunner = Object.freeze({
     DEFAULT_MODE,
     DEFAULT_TIMEOUT_MS,
+    DEFAULT_MAX_RETRIES,
     DEFAULT_MAX_CONSECUTIVE_FAILURES,
     PACING_MODES,
     getModeConfig,
