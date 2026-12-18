@@ -1,27 +1,22 @@
 /**
- * 초등 수행평가·창체·행발 올인원 AI 워크스페이스 - 순수 국어 정밀 교열 모듈 (spell-check.js)
+ * 초등 수행평가·창체·행발 올인원 AI 워크스페이스 - 순수 국어 정밀 교열 핵심 엔진 (spell-check.js)
  *
  * [역할]
- * - 기존 6중 검증(runSixGuards)·Phase H·생기부 기재요령과 완전히 분리된 독립 국어 교열 워크벤치(#spellCheckModal)
- * - 오직 국립국어원 한글 맞춤법 · 표준어 규정 · 문장 부호 규정에 따른 순수 국어 오류만 정밀 검수
+ * - 기존 6중 검증(runSixGuards)·Phase H·생기부 기재요령과 완전히 분리된 순수 국어 교열 엔진(window.SpellCheckCore)
+ * - UI·모달·배치 실행·되돌리기 제어기는 spell-check2.js(window.SpellCheck)에서 전담하며 본 모듈을 호출
+ * - 오직 국립국어원 한글 맞춤법 · 표준어 규정 · 문장 부호 규정에 따른 순수 국어 오류만 정밀 진단
  *   · 5대 카테고리: 오탈자·철자(typo) / 띄어쓰기(spacing) / 문장 부호·쉼표(punct) / 조사·어미 호응(grammar) / 중복·문장 구성(structure)
  *   · 음슴체 명사형 종결(~함., ~임., ~됨., ~감., ~나감.)은 100% 적법한 문체로 보호
- * - 2계층 하이브리드 엔진:
- *   · Layer 1: 즉시 로컬 확정 규칙 검사기 (0.01초 · API 0회 · 고확신 규칙만 선별)
- *   · Layer 2: 기존 Gemini API 연동 8명 배치 심층 국어 교열 (JSON 부분 패치 반환 · 중단 버튼 지원)
- * - 안전 장치 & 편의 기능:
- *   · [필수 교정](기본 체크) vs [참고·허용](기본 미체크) 2단계 분리로 검수 피로 최소화
- *   · 공백(␣)·문장 부호(,) 가시화 Diff 및 원문 위치 하이라이트 미리보기
- *   · AI 환각 원문 검증 가드(Ghost Issue Filter) + 학생 실명 자동 보호
- *   · 뒤쪽 인덱스부터 역순 비겹침 치환(applyPatchesToText)으로 문장 밀림·훼손 원천 차단
- *   · 나만의 예외 단어(무시 사전) 영구 보관(localStorage), '직접 수정한 학생만' 필터, 직전 적용 되돌리기(Undo), 리포트 복사
+ * - 주요 안전 패치 반영:
+ *   · #1 보조용언(-아/어하다, -아/어지다) 앞뒤 어절·활용형 경계 엄격화 ('만들어 지식을', '스피커 지원', '적어 지도' 오변형 차단)
+ *   · #2 '구지', '금새'를 독립 어절 전용 규칙(WORD_ONLY_TYPO_RULES)으로 분리 ('연구지' -> '연굳이' 파괴 차단)
+ *   · #3 횟수 단위명사 '번' 뒤 공백 분기 ('두번이상' -> '두 번 이상', '세번만에' -> '세 번 만에', '한번씩' -> '한 번씩')
+ *   · #6 부분 패치 적용 후 미체크 AI 지적 및 로컬 미체크 상태 재정렬 보존(reconcileRemainingIssues)
  */
 (function (global) {
   'use strict';
 
   const IGNORE_STORAGE_KEY = 'ELEM_ASSESS_PROOFREAD_IGNORE_V1';
-  const BATCH_SIZE = 8;
-  const BATCH_DELAY_MS = 700;
 
   // =========================================================================
   // 1. 카테고리 · 심각도 · Layer 1 순수 국어 규칙 사전
@@ -34,7 +29,7 @@
     structure: { label: '중복·문장 구성', cls: 'bg-teal-100 text-teal-800 border-teal-200' }
   });
 
-  // 고빈도 확정 오탈자·혼동 철자 사전 ([오타, 교정안, 근거, 심각도])
+  // 부분 문자열로 찾아도 안전한 고빈도 확정 오탈자·혼동 철자 사전 ([오타, 교정안, 근거, 심각도])
   const LOCAL_TYPO_RULES = Object.freeze([
     ['역활', '역할', '한글 맞춤법 — 표준어는 ‘역할’임', 'required'],
     ['되요', '돼요', '한글 맞춤법 — ‘되어요’의 준말은 ‘돼요’로 적음', 'required'],
@@ -42,7 +37,6 @@
     ['않되', '안 되', '한글 맞춤법 — 부정 부사 ‘안’을 쓰고 뒤의 용언과 띄어 씀', 'required'],
     ['않돼', '안 돼', '한글 맞춤법 — 부정 부사 ‘안’을 쓰고 ‘돼’와 띄어 씀', 'required'],
     ['어떻해', '어떻게', '표준어 규정 — 비표준어임(문맥에 따라 ‘어떻게’ 또는 ‘어떡해’로 적음)', 'required'],
-    ['금새', '금세', '한글 맞춤법 — ‘금시에’의 준말은 ‘금세’로 적음', 'required'],
     ['몇일', '며칠', '한글 맞춤법 제27항 — 발음이 [며칠]이므로 ‘며칠’로 적음', 'required'],
     ['깨끗히', '깨끗이', '한글 맞춤법 제51항 — ‘-ㅅ’ 받침 뒤에는 ‘-이’로 적음', 'required'],
     ['일일히', '일일이', '한글 맞춤법 제51항 — ‘일일’ 뒤 부사형 접미사는 ‘-이’로 적음', 'required'],
@@ -51,7 +45,7 @@
     ['웬지', '왠지', '한글 맞춤법 — ‘왜인지’의 준말은 ‘왠지’로 적음', 'required'],
     ['희안하', '희한하', '표준어 규정 — ‘희한하다’가 표준어임', 'required'],
     ['어의없', '어이없', '표준어 규정 — ‘어이없다’가 표준어임', 'required'],
-    ['어의 없', '어이 없', '표준어 규정 — ‘어이없다’가 표준어임(붙여 씀)', 'required'],
+    ['어의 없', '어이없', '표준어 규정 — ‘어이없다’가 표준어임(붙여 씀)', 'required'],
     ['설레임', '설렘', '표준어 규정 — ‘설레다’의 명사형은 ‘설렘’임', 'required'],
     ['오랫만', '오랜만', '한글 맞춤법 — ‘오래간만’의 준말은 ‘오랜만’임', 'required'],
     ['왠만하', '웬만하', '한글 맞춤법 — ‘웬만하다’가 표준어임', 'required'],
@@ -65,10 +59,15 @@
     ['케릭터', '캐릭터', '외래어 표기법 — ‘캐릭터’로 적음', 'required'],
     ['컨텐츠', '콘텐츠', '외래어 표기법 — ‘콘텐츠’로 적음', 'required'],
     ['오랜지', '오렌지', '외래어 표기법 — ‘오렌지’로 적음', 'required'],
-    ['구지', '굳이', '한글 맞춤법 — 원형을 밝혀 ‘굳이’로 적음', 'required'],
     ['헷깔리', '헷갈리', '표준어 규정 — ‘헷갈리다’가 표준어임', 'required'],
     ['문안하', '무난하', '문맥 확인 — ‘어른께 인사하다’의 뜻이 아니라면 ‘무난하-’가 맞음', 'optional'],
     ['바램', '바람', '문맥 확인 — ‘색이 바래다’의 뜻이 아니라 ‘희망’의 뜻이면 ‘바람’이 맞음', 'optional']
+  ]);
+
+  // #2 수정: 단어 내부 오변형('연구지' -> '연굳이', '탐구지' -> '탐굳이') 방지를 위해 독립 어절로만 검사
+  const WORD_ONLY_TYPO_RULES = Object.freeze([
+    ['구지', '굳이', '한글 맞춤법 — 부사 ‘굳이’는 원형을 밝혀 적음', 'required'],
+    ['금새', '금세', '한글 맞춤법 — ‘금시에’의 준말은 ‘금세’로 적음', 'required']
   ]);
 
   // 명확한 이중 피동 교정 쌍
@@ -103,40 +102,11 @@
     ['다시 복습', '복습', '‘복습’에 이미 ‘다시 공부함’의 뜻이 포함되어 있음']
   ]);
 
-  // =========================================================================
-  // 2. 모듈 내부 상태 & 유틸리티
-  // =========================================================================
-  const scState = {
-    scope: 'all',                // 'all' | 'edited' | 'checked'
-    filterKey: 'all',            // 'all' | 'required' | 'optional' | 'typo' | 'spacing' | 'punct' | 'grammar' | 'structure'
-    onlyWithIssues: true,
-    showIgnoreManager: false,
-    isRunning: false,
-    abortRequested: false,
-    lastRunMode: 'none',         // 'none' | 'local' | 'ai'
-    results: [],                 // [{ rowId, idx, no, name, sourceText, isEdited, issues: [...] }]
-    undoStack: [],               // [[{ rowId, prevFinal, prevChars, prevBytes, prevUpdatedAt }, ...]]
-    ignoreSet: loadIgnoreSet()
-  };
-
-  let ctxResolver = null;
-  let lastKnownCtx = null;
-  let modalBound = false;
   let issueUidSeq = 1;
 
-  function $(id) {
-    return document.getElementById(id);
-  }
-
-  function resolveCtx(ctxOrGetter) {
-    const wc = global.WorkspaceCommon;
-    const resolved = (wc && typeof wc.resolveCtx === 'function')
-      ? wc.resolveCtx(ctxOrGetter, ctxResolver)
-      : (typeof ctxOrGetter === 'function' ? ctxOrGetter() : (ctxOrGetter || (typeof ctxResolver === 'function' ? ctxResolver() : null)));
-    if (resolved) lastKnownCtx = resolved;
-    return resolved || lastKnownCtx;
-  }
-
+  // =========================================================================
+  // 2. 공용 유틸리티 · 예외 단어(무시 사전) 영구 보관
+  // =========================================================================
   function escapeHtml(s) {
     if (global.WorkspaceCommon && typeof global.WorkspaceCommon.escapeHtml === 'function') {
       return global.WorkspaceCommon.escapeHtml(s);
@@ -152,68 +122,6 @@
       .replace(/'/g, '&#39;');
   }
 
-  function calcNeisBytes(ctx, text) {
-    if (ctx && typeof ctx.calcNeisBytes === 'function') return ctx.calcNeisBytes(text);
-    if (global.ApiIO && typeof global.ApiIO.calcNeisBytes === 'function') return global.ApiIO.calcNeisBytes(text);
-    const s = String(text || '');
-    let bytes = 0;
-    for (let i = 0; i < s.length; i++) bytes += s.charCodeAt(i) <= 0x7f ? 1 : 3;
-    return bytes;
-  }
-
-  function nowKst(ctx) {
-    if (ctx && typeof ctx.nowKst === 'function') return ctx.nowKst();
-    if (global.ApiIO && typeof global.ApiIO.nowKst === 'function') return global.ApiIO.nowKst();
-    return new Date().toLocaleString('ko-KR');
-  }
-
-  function notify(ctx, msg, type = 'info') {
-    if (ctx && typeof ctx.showToast === 'function') {
-      ctx.showToast(msg, type);
-      return;
-    }
-    if (global.ApiIO && typeof global.ApiIO.showToast === 'function') {
-      global.ApiIO.showToast(msg, type);
-    }
-  }
-
-  function checkLocked(ctx, actionName) {
-    if (ctx && typeof ctx.guardLocked === 'function') return ctx.guardLocked(actionName);
-    if (ctx && ctx.state && ctx.state.ws && ctx.state.ws.locked) {
-      notify(ctx, `🔒 평가가 잠금 상태입니다. (${actionName} 불가)`, 'warn');
-      return true;
-    }
-    return false;
-  }
-
-  function scheduleSync(ctx, immediate = false) {
-    if (ctx && typeof ctx.markDirtyAndScheduleSync === 'function') {
-      ctx.markDirtyAndScheduleSync(immediate);
-    } else if (ctx && typeof ctx.saveLocal === 'function') {
-      ctx.saveLocal();
-    }
-  }
-
-  function copyTextSafe(text) {
-    if (global.ApiIO && typeof global.ApiIO.copyTextSafe === 'function') {
-      return global.ApiIO.copyTextSafe(text);
-    }
-    const ta = document.createElement('textarea');
-    ta.value = String(text == null ? '' : text);
-    ta.setAttribute('readonly', '');
-    ta.style.position = 'fixed';
-    ta.style.left = '-9999px';
-    document.body.appendChild(ta);
-    ta.select();
-    let ok = false;
-    try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
-    ta.remove();
-    return ok;
-  }
-
-  // =========================================================================
-  // 3. 예외 단어(무시 사전) 영구 보관
-  // =========================================================================
   function loadIgnoreSet() {
     try {
       const raw = localStorage.getItem(IGNORE_STORAGE_KEY);
@@ -225,9 +133,10 @@
     }
   }
 
-  function saveIgnoreSet() {
+  function saveIgnoreSet(ignoreSet) {
     try {
-      localStorage.setItem(IGNORE_STORAGE_KEY, JSON.stringify(Array.from(scState.ignoreSet)));
+      const list = ignoreSet instanceof Set ? Array.from(ignoreSet) : [];
+      localStorage.setItem(IGNORE_STORAGE_KEY, JSON.stringify(list));
     } catch (_) {}
   }
 
@@ -235,14 +144,13 @@
     return String(raw || '').replace(/^[.,!?'"‘’“”()\[\]\s]+|[.,!?'"‘’“”()\[\]\s]+$/g, '').trim();
   }
 
-  function isIgnoredIssue(issue) {
-    if (!issue || !scState.ignoreSet.size) return false;
+  function isIgnoredIssue(issue, ignoreSet) {
+    if (!issue || !(ignoreSet instanceof Set) || !ignoreSet.size) return false;
     const rawOrig = String(issue.original || '').trim();
     const normOrig = normalizeIgnoreToken(rawOrig);
     if (!rawOrig && !normOrig) return false;
-    if (scState.ignoreSet.has(rawOrig) || scState.ignoreSet.has(normOrig)) return true;
-    // 예외 단어가 원문 조각과 완전히 일치하는 단어 단위 포함 여부 점검
-    for (const word of scState.ignoreSet) {
+    if (ignoreSet.has(rawOrig) || ignoreSet.has(normOrig)) return true;
+    for (const word of ignoreSet) {
       if (word.length >= 2 && (normOrig === word || rawOrig === word)) {
         return true;
       }
@@ -250,30 +158,35 @@
     return false;
   }
 
-  function addIgnoreWord(rawWord, ctx) {
-    const token = normalizeIgnoreToken(rawWord);
-    if (!token) return;
-    scState.ignoreSet.add(token);
-    saveIgnoreSet();
-
-    // 현재 검수 결과에서 해당 단어와 일치하는 항목 즉시 제거
-    scState.results.forEach((entry) => {
-      entry.issues = entry.issues.filter((iss) => !isIgnoredIssue(iss));
-    });
-    renderModalBody(ctx);
-    notify(ctx, `🛡️ ‘${token}’을(를) 예외 단어 사전에 등록했습니다.`, 'info');
+  function rangesOverlap(a, b) {
+    if (!a || !b || !Number.isInteger(a.start) || !Number.isInteger(b.start)) return false;
+    if (a.start < 0 || b.start < 0) return false;
+    return a.start < b.end && b.start < a.end;
   }
 
-  function removeIgnoreWord(word, ctx) {
-    if (!scState.ignoreSet.has(word)) return;
-    scState.ignoreSet.delete(word);
-    saveIgnoreSet();
-    renderIgnoreManager();
-    notify(ctx, `‘${word}’을(를) 예외 단어 사전에서 삭제했습니다.`, 'info');
+  function makeIssue(fields) {
+    const f = fields || {};
+    const severity = f.severity === 'optional' ? 'optional' : 'required';
+    const patchable = f.patchable !== false;
+    return {
+      uid: f.uid || `sc_${issueUidSeq++}`,
+      source: f.source || 'local',
+      category: CATEGORY_META[f.category] ? f.category : 'typo',
+      severity,
+      original: String(f.original == null ? '' : f.original),
+      suggested: String(f.suggested == null ? '' : f.suggested),
+      start: Number.isInteger(f.start) ? f.start : -1,
+      end: Number.isInteger(f.end) ? f.end : -1,
+      contextBefore: String(f.contextBefore == null ? '' : f.contextBefore),
+      contextAfter: String(f.contextAfter == null ? '' : f.contextAfter),
+      reason: String(f.reason || '').trim(),
+      patchable,
+      checked: typeof f.checked === 'boolean' ? (patchable && f.checked) : (patchable && severity === 'required')
+    };
   }
 
   // =========================================================================
-  // 4. 공백(␣) · 쉼표(,) 가시화 Diff 및 역순 패치 엔진
+  // 3. 공백(␣) · 쉼표(,) 가시화 Diff 및 역순 비겹침 패치 엔진
   // =========================================================================
   function visualizeWhitespaceAndPunct(str, isRemoved) {
     const src = String(str == null ? '' : str);
@@ -302,9 +215,6 @@
     return out;
   }
 
-  /**
-   * 공백(␣)과 문장 부호를 명확하게 강조하는 원문 → 교정안 인라인 Diff HTML 생성
-   */
   function renderSpaceVisibleDiff(original, suggested) {
     const a = String(original == null ? '' : original);
     const b = String(suggested == null ? '' : suggested);
@@ -317,45 +227,10 @@
     </span>`;
   }
 
-  /**
-   * 원문 뒤쪽 인덱스부터 역순 비겹침 치환 (앞쪽 공백 변화로 뒤쪽 인덱스가 밀리는 사고 원천 차단)
-   */
-  function applyPatchesToText(sourceText, patches) {
-    const base = String(sourceText == null ? '' : sourceText);
-    if (!Array.isArray(patches) || !patches.length) {
-      return { text: base, appliedCount: 0, skippedCount: 0 };
-    }
-
-    const valid = patches
-      .filter((p) => p && p.patchable !== false && Number.isInteger(p.start) && Number.isInteger(p.end) && p.start >= 0 && p.end >= p.start && p.end <= base.length)
-      .sort((a, b) => (b.start - a.start) || (b.end - a.end));
-
-    let out = base;
-    let lastAppliedStart = base.length + 1;
-    let appliedCount = 0;
-    let skippedCount = 0;
-
-    for (const p of valid) {
-      if (p.end > lastAppliedStart) {
-        skippedCount++;
-        continue;
-      }
-      if (out.slice(p.start, p.end) !== p.original) {
-        skippedCount++;
-        continue;
-      }
-      out = out.slice(0, p.start) + String(p.suggested == null ? '' : p.suggested) + out.slice(p.end);
-      lastAppliedStart = p.start;
-      appliedCount++;
-    }
-
-    return { text: out, appliedCount, skippedCount };
-  }
-
   function buildHighlightedSourceHtml(sourceText, issues) {
     const text = String(sourceText == null ? '' : sourceText);
-    const active = (issues || [])
-      .filter((iss) => iss.patchable !== false && Number.isInteger(iss.start) && Number.isInteger(iss.end) && iss.start >= 0 && iss.end <= text.length && iss.end > iss.start)
+    const active = (Array.isArray(issues) ? issues : [])
+      .filter((iss) => iss && iss.patchable !== false && Number.isInteger(iss.start) && Number.isInteger(iss.end) && iss.start >= 0 && iss.end <= text.length && iss.end > iss.start)
       .sort((a, b) => (a.start - b.start) || ((b.severity === 'required') - (a.severity === 'required')));
 
     let cursor = 0;
@@ -381,31 +256,46 @@
     return html || '<span class="text-slate-400">(빈 문장)</span>';
   }
 
-  function rangesOverlap(a, b) {
-    if (!Number.isInteger(a.start) || !Number.isInteger(b.start)) return false;
-    return a.start < b.end && b.start < a.end;
-  }
+  /**
+   * 원문 뒤쪽 인덱스부터 역순 비겹침 치환 (앞쪽 공백 변화로 뒤쪽 인덱스가 밀리는 사고 원천 차단)
+   * 반환: { text, appliedCount, skippedCount, appliedPatches }
+   */
+  function applyPatchesToText(sourceText, patches) {
+    const base = String(sourceText == null ? '' : sourceText);
+    if (!Array.isArray(patches) || !patches.length) {
+      return { text: base, appliedCount: 0, skippedCount: 0, appliedPatches: [] };
+    }
 
-  function makeIssue(fields) {
-    const severity = fields.severity === 'optional' ? 'optional' : 'required';
-    const patchable = fields.patchable !== false;
-    return {
-      uid: `sc_${issueUidSeq++}`,
-      source: fields.source || 'local',
-      category: CATEGORY_META[fields.category] ? fields.category : 'typo',
-      severity,
-      original: String(fields.original == null ? '' : fields.original),
-      suggested: String(fields.suggested == null ? '' : fields.suggested),
-      start: Number.isInteger(fields.start) ? fields.start : -1,
-      end: Number.isInteger(fields.end) ? fields.end : -1,
-      reason: String(fields.reason || '').trim(),
-      patchable,
-      checked: patchable && severity === 'required'
-    };
+    const valid = patches
+      .filter((p) => p && p.patchable !== false && Number.isInteger(p.start) && Number.isInteger(p.end) && p.start >= 0 && p.end >= p.start && p.end <= base.length)
+      .sort((a, b) => (b.start - a.start) || (b.end - a.end));
+
+    let out = base;
+    let lastAppliedStart = base.length + 1;
+    let appliedCount = 0;
+    let skippedCount = 0;
+    const appliedPatches = [];
+
+    for (const p of valid) {
+      if (p.end > lastAppliedStart) {
+        skippedCount++;
+        continue;
+      }
+      if (out.slice(p.start, p.end) !== p.original) {
+        skippedCount++;
+        continue;
+      }
+      out = out.slice(0, p.start) + String(p.suggested == null ? '' : p.suggested) + out.slice(p.end);
+      lastAppliedStart = p.start;
+      appliedCount++;
+      appliedPatches.push(p);
+    }
+
+    return { text: out, appliedCount, skippedCount, appliedPatches };
   }
 
   // =========================================================================
-  // 5. Layer 1: 즉시 로컬 순수 국어 규칙 검사기 (0.01초 · API 0회)
+  // 4. Layer 1: 즉시 로컬 순수 국어 규칙 검사기 (0.01초 · API 0회)
   // =========================================================================
   function checkBalancedPairs(text) {
     const pairs = [
@@ -456,16 +346,14 @@
     return found;
   }
 
-  function runLocalGrammarScan(sourceText, ignoreSet = scState.ignoreSet) {
+  function runLocalGrammarScan(sourceText, ignoreSet = null) {
     const text = String(sourceText == null ? '' : sourceText);
     if (!text.trim()) return [];
+    const safeIgnore = ignoreSet instanceof Set ? ignoreSet : new Set();
     const issues = [];
 
     const pushIfNew = (cand) => {
-      if (cand.original && ignoreSet && ignoreSet.size) {
-        const norm = normalizeIgnoreToken(cand.original);
-        if (ignoreSet.has(cand.original) || ignoreSet.has(norm)) return;
-      }
+      if (cand.original && isIgnoredIssue(cand, safeIgnore)) return;
       if (cand.patchable && cand.original === cand.suggested) return;
       if (cand.patchable && issues.some((x) => x.patchable && rangesOverlap(x, cand))) return;
       issues.push(cand);
@@ -481,7 +369,7 @@
       }
     };
 
-    // 1) 고빈도 확정 오탈자 · 혼동 철자
+    // 1-A) 고빈도 확정 오탈자 · 혼동 철자 (부분 문자열 안전 항목)
     LOCAL_TYPO_RULES.forEach(([bad, fix, reason, sev]) => {
       let from = 0;
       while (from < text.length) {
@@ -501,32 +389,65 @@
       }
     });
 
-    // 2) 보조용언 붙여쓰기 필수 규정 (-아/어 하다, -아/어 지다)
+    // 1-B) #2 수정: 독립 어절 전용 오탈자 ('연구지', '탐구지', '문구지' 등 합성 명사 내부 오변형 완벽 차단)
+    WORD_ONLY_TYPO_RULES.forEach(([bad, fix, reason, sev]) => {
+      const re = new RegExp(`(^|[\\s.,!?'"‘’“”(])(${bad})(?=[\\s.,!?'"‘’“”)]|$)`, 'g');
+      scanRegex(re, (m) => {
+        const start = m.index + m[1].length;
+        return {
+          source: 'local',
+          category: 'typo',
+          severity: sev,
+          original: m[2],
+          suggested: fix,
+          start,
+          end: start + m[2].length,
+          reason
+        };
+      });
+    });
+
+    // 2) #1 수정: 보조용언 붙여쓰기 필수 규정 (-아/어하다, -아/어지다) — 앞뒤 어절·활용형 경계 엄격화
+    //    '만들어 지식을', '스피커 지원', '적어 지도', '좋아 하나씩' 같은 일반 명사·부사 충돌 원천 차단
     scanRegex(
-      /(궁금해|기뻐|슬퍼|좋아|싫어|고마워|부러워|아쉬워|두려워|즐거워|재미있어|흥미로워|신기해|뿌듯해|자랑스러워|예뻐|귀여워|속상해|억울해|어색해|어려워|힘들어|무서워|편해|불편해|익숙해|자연스러워)\s+(하|한|함|했|하여|하고|하며|해)/g,
-      (m) => ({
-        source: 'local',
-        category: 'spacing',
-        severity: 'required',
-        original: m[0],
-        suggested: `${m[1]}${m[2]}`,
-        start: m.index,
-        end: m.index + m[0].length,
-        reason: '한글 맞춤법 제47항 — ‘-아/어하다’ 결합형은 반드시 붙여 씀'
-      })
+      /(^|[\s.,!?'"‘’“”(])(궁금해|기뻐|슬퍼|좋아|싫어|고마워|부러워|아쉬워|두려워|즐거워|재미있어|흥미로워|신기해|뿌듯해|자랑스러워|예뻐|귀여워|속상해|억울해|어색해|어려워|힘들어|무서워|편해|불편해|익숙해|자연스러워)\s+(하였다|하였음|하였고|하였으며|하였으나|하였던|하여서|하여도|하여|한다|한다면|한다는|하는데|하는|하니|하더니|하며|하면서|하고|하고자|하곤|하게|하기도|하기|할|한|함|했다|했음|했고|했으며|했으나|했던|해서|했|해)(?=[\s.,!?'"‘’“”)]|$)/g,
+      (m) => {
+        const start = m.index + m[1].length;
+        const orig = m[0].slice(m[1].length);
+        const aux = m[3];
+        const after = text.slice(start + orig.length);
+        // '좋아 한 개/명/번...' 등 수사 결합 가능성 차단
+        if (aux === '한' && /^\s*(?:개|명|번|가지|권|장|줄|쪽|칸|곳|팀|모둠|층|마리|사람|글자|문장|단어)/.test(after)) {
+          return null;
+        }
+        return {
+          source: 'local',
+          category: 'spacing',
+          severity: 'required',
+          original: orig,
+          suggested: `${m[2]}${aux}`,
+          start,
+          end: start + orig.length,
+          reason: '한글 맞춤법 제47항 — ‘-아/어하다’ 결합형은 반드시 붙여 씀'
+        };
+      }
     );
     scanRegex(
-      /(지워|이루어|이뤄|만들어|달라|좋아|나빠|커|작아|길어|짧아|밝아|어두워|빨라|느려|높아|낮아|깊어|넓어|좁아|많아|적어|예뻐|익숙해|자연스러워|친해|편해|가까워|멀어)\s+(지|진|짐|졌|져|지고|지며|질|지면)/g,
-      (m) => ({
-        source: 'local',
-        category: 'spacing',
-        severity: 'required',
-        original: m[0],
-        suggested: `${m[1]}${m[2]}`,
-        start: m.index,
-        end: m.index + m[0].length,
-        reason: '한글 맞춤법 제47항 — ‘-아/어지다’ 결합형은 반드시 붙여 씀'
-      })
+      /(^|[\s.,!?'"‘’“”(])(지워|이루어|이뤄|만들어|달라|좋아|나빠|커|작아|길어|짧아|밝아|어두워|빨라|느려|높아|낮아|깊어|넓어|좁아|많아|적어|예뻐|익숙해|자연스러워|친해|편해|가까워|멀어|뚜렷해|정확해|꼼꼼해|부드러워|단단해|강해|약해|쉬워|어려워|힘들어|즐거워|재미있어|흥미로워|풍부해|깔끔해|건강해|행복해|차분해|단정해|성실해|튼튼해|친근해|용감해|능숙해|자유로워|선명해|또렷해|조심스러워|바빠|아파|고파|슬퍼|기뻐)\s+(졌다|졌음|졌고|졌으며|졌으나|졌던|져서|졌는데|졌|진다|진다면|진다는|지는데|지는|지니|지며|지면서|지고|지곤|지게|지기도|지기|지도록|지려|지면|져도|져야|져|질|진|짐)(?=[\s.,!?'"‘’“”)]|$)/g,
+      (m) => {
+        const start = m.index + m[1].length;
+        const orig = m[0].slice(m[1].length);
+        return {
+          source: 'local',
+          category: 'spacing',
+          severity: 'required',
+          original: orig,
+          suggested: `${m[2]}${m[3]}`,
+          start,
+          end: start + orig.length,
+          reason: '한글 맞춤법 제47항 — ‘-아/어지다’ 결합형은 반드시 붙여 씀'
+        };
+      }
     );
 
     // 3) 고빈도 의존명사 띄어쓰기 확실 오류
@@ -610,16 +531,31 @@
       end: m.index + m[0].length,
       reason: '한글 맞춤법 제42항 — 의존 명사 ‘줄’은 앞말과 띄어 씀'
     }));
-    scanRegex(/(한|두|세|네|몇)(번)(씩|이상|이하|만에)/g, (m) => ({
-      source: 'local',
-      category: 'spacing',
-      severity: 'required',
-      original: m[0],
-      suggested: `${m[1]} 번${m[3]}`,
-      start: m.index,
-      end: m.index + m[0].length,
-      reason: '한글 맞춤법 제43항 — 횟수를 나타내는 단위 명사 ‘번’은 앞말과 띄어 씀'
-    }));
+
+    // #3 수정: 횟수 단위명사 '번' 뒤 공백 정밀 분기 ('씩'만 붙여 쓰고 '이상·이하·만에'는 앞을 띄어 씀)
+    scanRegex(
+      /(^|[\s.,!?'"‘’“”(])(한|두|세|네|몇)(\s*)(번)(\s*)(씩|이상|이하|만에)(?=[은는이가도만을에의]?[\s.,!?'"‘’“”)]|$)/g,
+      (m) => {
+        const start = m.index + m[1].length;
+        const orig = m[0].slice(m[1].length);
+        const num = m[2];
+        const suffix = m[6];
+        const target = suffix === '씩' ? `${num} 번씩` : `${num} 번 ${suffix}`;
+        if (orig === target) return null;
+        return {
+          source: 'local',
+          category: 'spacing',
+          severity: 'required',
+          original: orig,
+          suggested: target,
+          start,
+          end: start + orig.length,
+          reason: suffix === '씩'
+            ? '한글 맞춤법 제43항 — 단위 명사 ‘번’은 앞말과 띄어 쓰고 접미사 ‘-씩’은 붙여 씀'
+            : `한글 맞춤법 제43항 — 단위 명사 ‘번’은 앞말 및 뒤의 ‘${suffix}’와 각각 띄어 씀`
+        };
+      }
+    );
 
     // 4) 기계적 문장 부호 · 쉼표 · 공백 오류
     scanRegex(/ {2,}/g, (m) => ({
@@ -780,9 +716,9 @@
   }
 
   // =========================================================================
-  // 6. Layer 2: AI 순수 국립국어원 심층 교열 & 환각 원문 검증 가드
+  // 5. Layer 2: AI 순수 국립국어원 심층 교열 프롬프트 · 검증 가드 · 재정렬 병합
   // =========================================================================
-  function collectProtectedNames(ws) {
+  function collectProtectedNames(ws, ignoreSet = null) {
     const names = new Set();
     const rows = (ws && ws.tab1Rows) || [];
     rows.forEach((r) => {
@@ -791,7 +727,9 @@
       names.add(raw);
       if (/^[가-힣]{3,}$/.test(raw)) names.add(raw.slice(1));
     });
-    scState.ignoreSet.forEach((w) => names.add(w));
+    if (ignoreSet instanceof Set) {
+      ignoreSet.forEach((w) => names.add(w));
+    }
     return Array.from(names).slice(0, 80);
   }
 
@@ -808,11 +746,11 @@
 - [환각 절대 금지]: original은 반드시 입력 원문에 한 글자도 다르지 않게 정확히 존재해야 하며, 위치가 중복될 수 있으므로 contextBefore(바로 앞 1~5자)와 contextAfter(바로 뒤 1~5자)를 반드시 채워라.
 - 오류가 없는 학생은 issues를 빈 배열 []로 반환하라.`;
 
-    const protectedLine = protectedNames.length
+    const protectedLine = Array.isArray(protectedNames) && protectedNames.length
       ? `[보호 고유명사·예외 단어 — 오타로 지적 금지]\n${protectedNames.join(', ')}\n\n`
       : '';
 
-    const itemsText = batchEntries
+    const itemsText = (Array.isArray(batchEntries) ? batchEntries : [])
       .map((e) => JSON.stringify({ id: e.rowId, text: e.sourceText }))
       .join('\n');
 
@@ -851,34 +789,36 @@ ${itemsText}
   }
 
   /**
-   * AI 환각 원문 검증 가드 (Ghost Issue Filter) + 위치 정밀 매칭 + 음슴체 보호 가드
+   * AI 환각 원문 검증 가드 (Ghost Issue Filter) + 문맥 기반 유일 위치 매칭
    */
   function locateOriginalExact(sourceText, original, ctxBefore, ctxAfter) {
-    if (!original || !sourceText.includes(original)) return -1;
+    const text = String(sourceText == null ? '' : sourceText);
+    const orig = String(original == null ? '' : original);
+    if (!orig || !text.includes(orig)) return -1;
 
-    const first = sourceText.indexOf(original);
-    const second = sourceText.indexOf(original, first + 1);
-    if (second === -1) return first; // 원문에 유일하게 1곳 존재
+    const first = text.indexOf(orig);
+    const second = text.indexOf(orig, first + 1);
+    if (second === -1) return first;
 
     const cb = String(ctxBefore || '');
     const ca = String(ctxAfter || '');
 
     if (cb && ca) {
-      const combo = `${cb}${original}${ca}`;
-      const idx = sourceText.indexOf(combo);
-      if (idx !== -1 && sourceText.indexOf(combo, idx + 1) === -1) return idx + cb.length;
+      const combo = `${cb}${orig}${ca}`;
+      const idx = text.indexOf(combo);
+      if (idx !== -1 && text.indexOf(combo, idx + 1) === -1) return idx + cb.length;
     }
     if (cb) {
-      const combo = `${cb}${original}`;
-      const idx = sourceText.indexOf(combo);
-      if (idx !== -1 && sourceText.indexOf(combo, idx + 1) === -1) return idx + cb.length;
+      const combo = `${cb}${orig}`;
+      const idx = text.indexOf(combo);
+      if (idx !== -1 && text.indexOf(combo, idx + 1) === -1) return idx + cb.length;
     }
     if (ca) {
-      const combo = `${original}${ca}`;
-      const idx = sourceText.indexOf(combo);
-      if (idx !== -1 && sourceText.indexOf(combo, idx + 1) === -1) return idx;
+      const combo = `${orig}${ca}`;
+      const idx = text.indexOf(combo);
+      if (idx !== -1 && text.indexOf(combo, idx + 1) === -1) return idx;
     }
-    return -1; // 위치가 모호하면 안전하게 폐기
+    return -1;
   }
 
   function isInvalidEumseumOverride(orig, sugg) {
@@ -889,8 +829,9 @@ ${itemsText}
       /(?:합니다|습니다|해요|이에요|예요|입니다|한다|된다|이다)\.?$/.test(s);
   }
 
-  function mergeLayerIssues(localIssues, aiRawIssues, sourceText) {
-    const merged = [...localIssues];
+  function mergeLayerIssues(localIssues, aiRawIssues, sourceText, ignoreSet = null) {
+    const safeIgnore = ignoreSet instanceof Set ? ignoreSet : new Set();
+    const merged = Array.isArray(localIssues) ? [...localIssues] : [];
 
     (Array.isArray(aiRawIssues) ? aiRawIssues : []).forEach((raw) => {
       if (!raw || typeof raw !== 'object') return;
@@ -900,7 +841,7 @@ ${itemsText}
       if (isInvalidEumseumOverride(original, suggested)) return;
 
       const start = locateOriginalExact(sourceText, original, raw.contextBefore, raw.contextAfter);
-      if (start === -1) return; // 원문에 없거나 위치 모호 -> 환각 폐기
+      if (start === -1) return;
       const end = start + original.length;
 
       const aiIssue = makeIssue({
@@ -911,12 +852,13 @@ ${itemsText}
         suggested,
         start,
         end,
+        contextBefore: String(raw.contextBefore || ''),
+        contextAfter: String(raw.contextAfter || ''),
         reason: String(raw.reason || '국립국어원 규범 기준 확인 권장').trim()
       });
 
-      if (isIgnoredIssue(aiIssue)) return;
+      if (isIgnoredIssue(aiIssue, safeIgnore)) return;
 
-      // Layer 1 결과와 구간 겹침 시 중복 병합 (더 상세한 설명 + 높은 심각도 유지)
       const dupIdx = merged.findIndex((x) => x.patchable && rangesOverlap(x, aiIssue));
       if (dupIdx !== -1) {
         const existing = merged[dupIdx];
@@ -943,746 +885,120 @@ ${itemsText}
     });
   }
 
-  // =========================================================================
-  // 7. 검수 대상 추출 · Layer 1 / Layer 2 실행 컨트롤러
-  // =========================================================================
-  function collectScopeEntries(ctx, scope = scState.scope) {
-    if (!ctx || !ctx.state || !ctx.state.ws) return [];
-    if (typeof ctx.syncTab2RowsFromTab1 === 'function') ctx.syncTab2RowsFromTab1();
+  /**
+   * #6 보완: 부분 패치 적용 후 체크하지 않았던 AI 지적과 로컬 미체크 상태를 새 문장 위치로 재정렬해 보존
+   */
+  function reconcileRemainingIssues(prevIssues, newSourceText, appliedPatches, ignoreSet = null) {
+    const text = String(newSourceText == null ? '' : newSourceText);
+    const safeIgnore = ignoreSet instanceof Set ? ignoreSet : new Set();
+    const appliedList = Array.isArray(appliedPatches) ? appliedPatches : [];
+    const appliedUids = new Set(appliedList.map((p) => p && p.uid).filter(Boolean));
+    const sortedApplied = appliedList
+      .filter((p) => p && Number.isInteger(p.start) && Number.isInteger(p.end))
+      .sort((a, b) => a.start - b.start);
 
-    const ws = ctx.state.ws;
-    const rows1 = ws.tab1Rows || [];
-    const rows2 = ws.tab2Rows || [];
-    const out = [];
+    // 1) 새 문장 기준 로컬 규칙 재스캔
+    const merged = runLocalGrammarScan(text, safeIgnore);
+    const uncheckedLocalKeys = new Set();
 
-    rows2.forEach((r2, idx) => {
-      const r1 = rows1[idx] || {};
-      const aiTxt = String(r2['AI 중간 결과값'] || '').trim();
-      const finalTxt = String(r2['최종 출력본(교사 수정)'] || '').trim();
-      const sourceText = finalTxt || aiTxt;
-      if (!sourceText) return;
-
-      const isEdited = Boolean(finalTxt && finalTxt !== aiTxt);
-      if (scope === 'edited' && !isEdited) return;
-      if (scope === 'checked' && !r1._checked) return;
-
-      out.push({
-        rowId: r2._id,
-        idx,
-        no: r2['번호'] !== undefined && r2['번호'] !== '' ? r2['번호'] : idx + 1,
-        name: String(r2['이름'] || '').trim() || '(이름 없음)',
-        sourceText,
-        isEdited,
-        issues: []
-      });
-    });
-
-    return out;
-  }
-
-  function updateProgress(pct, label, visible = true) {
-    const wrap = $('scProgressWrap');
-    if (wrap) wrap.classList.toggle('hidden', !visible);
-    if ($('scProgressBar')) $('scProgressBar').style.width = `${Math.max(0, Math.min(100, pct))}%`;
-    if ($('scProgressPct')) $('scProgressPct').textContent = `${Math.round(pct)}%`;
-    if ($('scProgressLabel')) $('scProgressLabel').textContent = label || '';
-  }
-
-  function setRunningUi(running) {
-    scState.isRunning = running;
-    const localBtn = $('scRunLocalBtn');
-    const aiBtn = $('scRunAiBtn');
-    const abortBtn = $('scAbortAiBtn');
-    if (localBtn) localBtn.disabled = running;
-    if (aiBtn) aiBtn.disabled = running;
-    if (abortBtn) abortBtn.classList.toggle('hidden', !running);
-  }
-
-  function executeLocalScan(ctx) {
-    const entries = collectScopeEntries(ctx, scState.scope);
-    if (!entries.length) {
-      scState.results = [];
-      scState.lastRunMode = 'local';
-      renderModalBody(ctx);
-      notify(ctx, '선택한 범위에 검수할 평가문이 없습니다.', 'warn');
-      return [];
-    }
-
-    entries.forEach((e) => {
-      e.issues = runLocalGrammarScan(e.sourceText, scState.ignoreSet);
-    });
-    scState.results = entries;
-    scState.lastRunMode = 'local';
-    scState.filterKey = 'all';
-    updateProgress(100, `⚡ 즉시 규칙 점검 완료 (${entries.length}명)`, true);
-    renderModalBody(ctx);
-
-    const totalFound = entries.reduce((sum, e) => sum + e.issues.length, 0);
-    notify(ctx, `⚡ 즉시 규칙 점검 완료: ${entries.length}명 중 총 ${totalFound}건 발견`, totalFound ? 'info' : 'success');
-    return entries;
-  }
-
-  async function runAiGrammarScan(ctxOrGetter) {
-    const ctx = resolveCtx(ctxOrGetter);
-    if (!ctx || !ctx.state || !ctx.state.ws || scState.isRunning) return;
-
-    const conn = ctx.state.conn || {};
-    if (conn.aiEngine === 'gemini_neon_bridge') {
-      notify(ctx, 'Gemini Neon 브릿지 모드에서는 심층 자동 호출이 제한됩니다. [⚡ 즉시 규칙 점검]을 사용하시거나 [🔑 GAS·AI]에서 직접 키 모드를 선택해 주세요.', 'warn');
-      return;
-    }
-    if (!conn.gasUrl && !conn.apiKey) {
-      notify(ctx, 'GAS URL 또는 Gemini API Key가 연결되지 않았습니다. [⚡ 즉시 규칙 점검]은 API 없이 지금 바로 작동합니다.', 'warn');
-      return;
-    }
-
-    const entries = collectScopeEntries(ctx, scState.scope);
-    if (!entries.length) {
-      notify(ctx, '선택한 범위에 검수할 평가문이 없습니다.', 'warn');
-      return;
-    }
-
-    // 1단계: 로컬 규칙 선스캔으로 즉시 결과 표시
-    entries.forEach((e) => {
-      e.issues = runLocalGrammarScan(e.sourceText, scState.ignoreSet);
-    });
-    scState.results = entries;
-    scState.lastRunMode = 'ai';
-    scState.filterKey = 'all';
-    scState.abortRequested = false;
-    setRunningUi(true);
-    renderModalBody(ctx);
-
-    const protectedNames = collectProtectedNames(ctx.state.ws);
-    const totalBatches = Math.ceil(entries.length / BATCH_SIZE);
-    const myEpoch = ctx.state.workspaceEpoch;
-    let failedBatches = 0;
-
-    try {
-      for (let b = 0; b < totalBatches; b++) {
-        if (scState.abortRequested || myEpoch !== ctx.state.workspaceEpoch) break;
-
-        const batch = entries.slice(b * BATCH_SIZE, (b + 1) * BATCH_SIZE);
-        const doneBefore = b * BATCH_SIZE;
-        const pct = Math.round(((doneBefore + batch.length) / entries.length) * 100);
-        updateProgress(pct, `🔬 심층 국어 교열 중... ${doneBefore + batch.length}/${entries.length}명 (배치 ${b + 1}/${totalBatches})`, true);
-
-        const promptSpec = buildAiGrammarPrompt(batch, protectedNames);
-        const res = await ctx.callGasApi('callGemini', promptSpec);
-
-        if (scState.abortRequested || myEpoch !== ctx.state.workspaceEpoch) break;
-
-        if (res && res.ok && res.text) {
-          const parsedResults = parseAiJsonSafely(res.text);
-          const mapById = new Map();
-          parsedResults.forEach((item) => {
-            if (item && item.id != null) {
-              mapById.set(String(item.id), Array.isArray(item.issues) ? item.issues : []);
-            }
-          });
-
-          batch.forEach((entry) => {
-            const aiList = mapById.get(String(entry.rowId)) || [];
-            entry.issues = mergeLayerIssues(entry.issues, aiList, entry.sourceText);
-          });
-          renderModalBody(ctx);
-        } else {
-          failedBatches++;
-        }
-
-        if (b < totalBatches - 1 && !scState.abortRequested) {
-          await new Promise((resolve) => setTimeout(resolve, BATCH_DELAY_MS));
+    const calcShiftedRange = (iss) => {
+      let shift = 0;
+      for (const p of sortedApplied) {
+        if (p.end <= iss.start) {
+          shift += String(p.suggested == null ? '' : p.suggested).length - (p.end - p.start);
         }
       }
-    } finally {
-      setRunningUi(false);
-    }
-
-    const totalFound = entries.reduce((sum, e) => sum + e.issues.length, 0);
-    const reqFound = entries.reduce((sum, e) => sum + e.issues.filter((i) => i.severity === 'required').length, 0);
-    if (scState.abortRequested) {
-      updateProgress(100, `⏹ 교열 중단됨 (현재까지 ${totalFound}건 발견 · 필수 ${reqFound}건)`, true);
-      notify(ctx, '⏹ 심층 국어 교열을 중단했습니다. 지금까지 점검된 결과는 그대로 적용할 수 있습니다.', 'warn');
-    } else if (failedBatches > 0) {
-      updateProgress(100, `⚠️ 일부 배치(${failedBatches}/${totalBatches}) 호출 실패 · 로컬 결과 포함 ${totalFound}건`, true);
-      notify(ctx, `일부 배치 호출에 실패했습니다(${failedBatches}건). 성공한 결과와 즉시 규칙 결과는 정상 표시됩니다.`, 'warn');
-    } else {
-      updateProgress(100, `✅ 심층 국어 교열 완료 (${entries.length}명 · 총 ${totalFound}건 · 필수 ${reqFound}건)`, true);
-      notify(ctx, `🔬 순수 국어 심층 교열 완료! 필수 교정 ${reqFound}건 / 전체 ${totalFound}건`, totalFound ? 'success' : 'info');
-    }
-    renderModalBody(ctx);
-  }
-
-  // =========================================================================
-  // 8. 역순 패치 적용 · 되돌리기(Undo) · 리포트 복사
-  // =========================================================================
-  function syncTab2AfterPatch(ctx) {
-    if (typeof ctx.revalidateAllTab2Rows === 'function') {
-      ctx.revalidateAllTab2Rows(true);
-    }
-    if (global.Tab2Review && typeof global.Tab2Review.renderTab2 === 'function') {
-      global.Tab2Review.renderTab2(ctx);
-    } else if (typeof ctx.renderTab2 === 'function') {
-      ctx.renderTab2();
-    }
-    scheduleSync(ctx, false);
-  }
-
-  function applyIssuesForEntries(ctx, targetEntries) {
-    if (!ctx || !ctx.state || !ctx.state.ws) return;
-    if (checkLocked(ctx, '국어 교열 적용')) return;
-
-    const rows2 = ctx.state.ws.tab2Rows || [];
-    const undoBatch = [];
-    let totalApplied = 0;
-    let totalSkipped = 0;
-    let touchedStudents = 0;
-
-    targetEntries.forEach((entry) => {
-      const checkedIssues = entry.issues.filter((iss) => iss.checked && iss.patchable !== false);
-      if (!checkedIssues.length) return;
-
-      const r2 = rows2.find((r) => r._id === entry.rowId);
-      if (!r2) return;
-
-      const prevFinal = String(r2['최종 출력본(교사 수정)'] || '');
-      const baseText = prevFinal || String(r2['AI 중간 결과값'] || '');
-      const res = applyPatchesToText(baseText, checkedIssues);
-
-      if (res.appliedCount > 0 && res.text !== baseText) {
-        undoBatch.push({
-          rowId: r2._id,
-          prevFinal,
-          prevChars: r2['글자수'],
-          prevBytes: r2['나이스 바이트'],
-          prevUpdatedAt: r2['최종 수정일시'] || ''
-        });
-        r2['최종 출력본(교사 수정)'] = res.text;
-        r2['글자수'] = res.text.length;
-        r2['나이스 바이트'] = calcNeisBytes(ctx, res.text);
-        r2['최종 수정일시'] = nowKst(ctx);
-
-        // 모달 내 학생 상태를 최신 텍스트로 갱신하고 적용 완료된 항목 제거
-        entry.sourceText = res.text;
-        entry.isEdited = res.text.trim() !== String(r2['AI 중간 결과값'] || '').trim();
-        entry.issues = runLocalGrammarScan(res.text, scState.ignoreSet);
-
-        totalApplied += res.appliedCount;
-        totalSkipped += res.skippedCount;
-        touchedStudents++;
-      } else {
-        totalSkipped += res.skippedCount;
+      let nextStart = iss.start + shift;
+      let nextEnd = iss.end + shift;
+      if (nextStart < 0 || nextEnd > text.length || text.slice(nextStart, nextEnd) !== iss.original) {
+        const relocated = locateOriginalExact(text, iss.original, iss.contextBefore, iss.contextAfter);
+        if (relocated === -1) return null;
+        nextStart = relocated;
+        nextEnd = relocated + iss.original.length;
       }
-    });
-
-    if (!touchedStudents) {
-      notify(ctx, '적용할 체크 항목이 없거나 원문과 이미 일치합니다.', 'warn');
-      return;
-    }
-
-    scState.undoStack.push(undoBatch);
-    if (scState.undoStack.length > 10) scState.undoStack.shift();
-
-    syncTab2AfterPatch(ctx);
-    renderModalBody(ctx);
-
-    const skipHint = totalSkipped > 0 ? ` (겹침·충돌 ${totalSkipped}건 보호 건너뜀)` : '';
-    notify(ctx, `✓ ${touchedStudents}명에게 선택 교정 ${totalApplied}건을 안전하게 적용했습니다.${skipHint}`, 'success');
-  }
-
-  function undoLastApply(ctx) {
-    if (!ctx || !ctx.state || !ctx.state.ws || !scState.undoStack.length) return;
-    if (checkLocked(ctx, '교열 적용 되돌리기')) return;
-
-    const snap = scState.undoStack.pop();
-    const rows2 = ctx.state.ws.tab2Rows || [];
-    let restored = 0;
-
-    snap.forEach((item) => {
-      const r2 = rows2.find((r) => r._id === item.rowId);
-      if (!r2) return;
-      r2['최종 출력본(교사 수정)'] = item.prevFinal;
-      r2['글자수'] = item.prevChars;
-      r2['나이스 바이트'] = item.prevBytes;
-      r2['최종 수정일시'] = item.prevUpdatedAt;
-      restored++;
-
-      const entry = scState.results.find((e) => e.rowId === item.rowId);
-      if (entry) {
-        const aiTxt = String(r2['AI 중간 결과값'] || '');
-        entry.sourceText = item.prevFinal || aiTxt;
-        entry.isEdited = Boolean(item.prevFinal && item.prevFinal.trim() !== aiTxt.trim());
-        entry.issues = runLocalGrammarScan(entry.sourceText, scState.ignoreSet);
-      }
-    });
-
-    syncTab2AfterPatch(ctx);
-    renderModalBody(ctx);
-    notify(ctx, `↩ 직전 교열 적용(${restored}명)을 원상 복구했습니다.`, 'info');
-  }
-
-  function copyReport(ctx) {
-    const withIssues = scState.results.filter((e) => e.issues.length > 0);
-    if (!withIssues.length) {
-      notify(ctx, '복사할 교열 내역이 없습니다.', 'warn');
-      return;
-    }
-
-    const totalReq = withIssues.reduce((s, e) => s + e.issues.filter((i) => i.severity === 'required').length, 0);
-    const totalOpt = withIssues.reduce((s, e) => s + e.issues.filter((i) => i.severity === 'optional').length, 0);
-    const meta = (ctx && ctx.state && ctx.state.ws && ctx.state.ws.meta) || {};
-    const title = [meta.grade ? `${meta.grade}학년` : '', meta.subject || meta.shortTitle || '평가'].filter(Boolean).join(' ');
-
-    const lines = [
-      `[순수 국어 정밀 교열 리포트] ${title} (${nowKst(ctx)})`,
-      `점검 학생: ${scState.results.length}명 / 지적 학생: ${withIssues.length}명 (필수 ${totalReq}건 · 참고 ${totalOpt}건)`,
-      ''
-    ];
-    withIssues.forEach((entry) => {
-      const req = entry.issues.filter((i) => i.severity === 'required').length;
-      const opt = entry.issues.length - req;
-      lines.push(`■ ${entry.no}번 ${entry.name} (필수 ${req} · 참고 ${opt})`);
-      entry.issues.forEach((iss) => {
-        const sevLbl = iss.severity === 'required' ? '필수' : '참고';
-        const catLbl = (CATEGORY_META[iss.category] && CATEGORY_META[iss.category].label) || iss.category;
-        lines.push(`  - [${sevLbl}·${catLbl}] '${iss.original}' → '${iss.suggested}' (${iss.reason})`);
-      });
-      lines.push('');
-    });
-
-    const ok = copyTextSafe(lines.join('\n').trim());
-    notify(ctx, ok ? '📋 국어 교열 리포트를 클립보드에 복사했습니다.' : '리포트 복사에 실패했습니다.', ok ? 'success' : 'error');
-  }
-
-  // =========================================================================
-  // 9. 독립 풀사이즈 교열 워크벤치 모달 UI 렌더링
-  // =========================================================================
-  function buildModalMarkup() {
-    return `
-  <div id="spellCheckModal" class="hidden fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-[1px] flex items-center justify-center p-2 sm:p-5">
-    <div class="bg-white rounded-3xl max-w-5xl w-full max-h-[92vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden text-xs">
-      <!-- 헤더 -->
-      <div class="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-2 bg-white">
-        <div class="flex flex-wrap items-center gap-2 min-w-0">
-          <h2 class="text-sm sm:text-base font-extrabold text-slate-900">📖 순수 국어 정밀 교열 워크벤치</h2>
-          <span class="px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-700 text-[10px] font-extrabold">6중 검증과 별개 · 순수 문법/맞춤법만 검사</span>
-        </div>
-        <button type="button" id="scCloseModalBtn" class="px-2.5 py-1 rounded-xl text-slate-400 hover:bg-slate-100 hover:text-slate-700 font-extrabold text-sm">✕</button>
-      </div>
-
-      <!-- 검수 대상 · 실행 컨트롤 바 -->
-      <div class="px-5 py-3 border-b border-slate-200 bg-slate-50/80 space-y-2.5">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex flex-wrap items-center gap-3 font-bold text-slate-700">
-            <span class="text-slate-500 font-extrabold">검수 대상:</span>
-            <label class="inline-flex items-center gap-1 cursor-pointer">
-              <input type="radio" name="scScope" value="all" checked class="accent-indigo-600" />
-              <span id="scScopeAllLbl">전체 작성 학생 (0명)</span>
-            </label>
-            <label class="inline-flex items-center gap-1 cursor-pointer">
-              <input type="radio" name="scScope" value="edited" class="accent-indigo-600" />
-              <span id="scScopeEditedLbl">직접 수정한 학생만 (0명)</span>
-            </label>
-            <label class="inline-flex items-center gap-1 cursor-pointer">
-              <input type="radio" name="scScope" value="checked" class="accent-indigo-600" />
-              <span id="scScopeCheckedLbl">체크 학생만 (0명)</span>
-            </label>
-          </div>
-          <div class="flex flex-wrap items-center gap-1.5">
-            <button type="button" id="scRunLocalBtn" class="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-white font-extrabold shadow-sm">⚡ 즉시 규칙 점검(0초·무료)</button>
-            <button type="button" id="scRunAiBtn" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-extrabold shadow-sm">🔬 심층 국어 교열(AI 포함)</button>
-            <button type="button" id="scAbortAiBtn" class="hidden px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-extrabold">⏹ 중단</button>
-          </div>
-        </div>
-
-        <div id="scProgressWrap" class="hidden space-y-1">
-          <div class="flex items-center justify-between text-[11px] font-bold text-indigo-900">
-            <span id="scProgressLabel">준비 중...</span>
-            <span id="scProgressPct" class="tabular-nums">0%</span>
-          </div>
-          <div class="w-full h-1.5 rounded-full bg-indigo-100 overflow-hidden">
-            <div id="scProgressBar" class="h-full bg-indigo-600 transition-all duration-200" style="width:0%"></div>
-          </div>
-        </div>
-      </div>
-
-      <!-- 필터 · 예외 단어 관리 바 -->
-      <div class="px-5 py-2.5 border-b border-slate-200 bg-white space-y-2">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div id="scFilterChips" class="flex flex-wrap items-center gap-1.5"></div>
-          <div class="flex flex-wrap items-center gap-2.5">
-            <label class="inline-flex items-center gap-1.5 font-bold text-slate-600 cursor-pointer">
-              <input type="checkbox" id="scOnlyWithIssuesChk" checked class="accent-indigo-600" />
-              <span>오류 있는 학생만 보기</span>
-            </label>
-            <button type="button" id="scToggleIgnoreBtn" class="px-2.5 py-1 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 font-bold text-slate-700">⚙️ 예외 단어 관리(0개)</button>
-          </div>
-        </div>
-        <div id="scIgnoreManagerPanel" class="hidden p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-          <div class="flex flex-wrap items-center gap-2">
-            <input type="text" id="scAddIgnoreInput" placeholder="예외로 등록할 고유명사·교구명 (예: 오조봇, 홍예공원)" class="flex-1 min-w-[200px] border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white text-xs" />
-            <button type="button" id="scAddIgnoreBtn" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white font-bold">+ 예외 등록</button>
-          </div>
-          <div id="scIgnoreWordList" class="flex flex-wrap gap-1.5"></div>
-        </div>
-      </div>
-
-      <!-- 학생별 교열 결과 카드 스크롤 목록 -->
-      <div id="scResultList" class="p-5 overflow-y-auto space-y-3 flex-1 bg-slate-50/40"></div>
-
-      <!-- 푸터 -->
-      <div class="px-5 py-3 border-t border-slate-200 bg-white flex flex-wrap items-center justify-between gap-2">
-        <div class="flex flex-wrap items-center gap-1.5">
-          <button type="button" id="scUndoApplyBtn" disabled class="px-3 py-1.5 rounded-xl border border-amber-200 bg-amber-50 hover:bg-amber-100 disabled:opacity-40 text-amber-800 font-bold">↩ 직전 교열 적용 되돌리기</button>
-          <button type="button" id="scCopyReportBtn" class="px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-bold">📋 리포트 복사</button>
-        </div>
-        <div class="flex flex-wrap items-center gap-1.5">
-          <button type="button" id="scUncheckAllBtn" class="px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-600 font-bold">선택 취소</button>
-          <button type="button" id="scApplySelectedBtn" disabled class="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white font-extrabold shadow-sm">✓ 선택 0건 적용</button>
-        </div>
-      </div>
-    </div>
-  </div>`;
-  }
-
-  function refreshScopeCounts(ctx) {
-    if (!ctx || !ctx.state || !ctx.state.ws) return;
-    if ($('scScopeAllLbl')) $('scScopeAllLbl').textContent = `전체 작성 학생 (${collectScopeEntries(ctx, 'all').length}명)`;
-    if ($('scScopeEditedLbl')) $('scScopeEditedLbl').textContent = `직접 수정한 학생만 (${collectScopeEntries(ctx, 'edited').length}명)`;
-    if ($('scScopeCheckedLbl')) $('scScopeCheckedLbl').textContent = `체크 학생만 (${collectScopeEntries(ctx, 'checked').length}명)`;
-  }
-
-  function renderIgnoreManager() {
-    const btn = $('scToggleIgnoreBtn');
-    const panel = $('scIgnoreManagerPanel');
-    const listEl = $('scIgnoreWordList');
-    if (btn) btn.textContent = `⚙️ 예외 단어 관리(${scState.ignoreSet.size}개)`;
-    if (panel) panel.classList.toggle('hidden', !scState.showIgnoreManager);
-    if (!listEl) return;
-
-    if (!scState.ignoreSet.size) {
-      listEl.innerHTML = '<span class="text-[11px] text-slate-400">등록된 예외 단어가 없습니다. 고유명사나 학교 행사명이 걸리면 각 항목의 [이 단어 무시]를 눌러 추가하세요.</span>';
-      return;
-    }
-    listEl.innerHTML = Array.from(scState.ignoreSet).map((word) => `
-      <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white border border-slate-300 text-slate-700 text-[11px] font-bold">
-        <span>${escapeHtml(word)}</span>
-        <button type="button" data-sc-del-ignore="${escapeHtml(word)}" class="sc-del-ignore-btn text-slate-400 hover:text-rose-600 font-black">×</button>
-      </span>
-    `).join('');
-  }
-
-  function issueMatchesFilter(iss, filterKey) {
-    if (filterKey === 'all') return true;
-    if (filterKey === 'required' || filterKey === 'optional') return iss.severity === filterKey;
-    return iss.category === filterKey;
-  }
-
-  function renderFilterChips() {
-    const box = $('scFilterChips');
-    if (!box) return;
-    const allIssues = scState.results.flatMap((e) => e.issues);
-    const countOf = (key) => allIssues.filter((iss) => issueMatchesFilter(iss, key)).length;
-
-    const defs = [
-      ['all',      `전체 ${allIssues.length}`],
-      ['required', `필수 교정 ${countOf('required')}`],
-      ['typo',     `오탈자 ${countOf('typo')}`],
-      ['spacing',  `띄어쓰기 ${countOf('spacing')}`],
-      ['punct',    `쉼표·부호 ${countOf('punct')}`],
-      ['grammar',  `호응·비문 ${countOf('grammar')}`],
-      ['structure',`중복·구성 ${countOf('structure')}`],
-      ['optional', `참고·허용 ${countOf('optional')}`]
-    ];
-
-    box.innerHTML = defs.map(([key, label]) => {
-      const active = scState.filterKey === key;
-      const cls = active
-        ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
-        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50';
-      return `<button type="button" data-sc-filter="${key}" class="sc-filter-chip px-2.5 py-1 rounded-full border text-[11px] font-extrabold transition ${cls}">${label}</button>`;
-    }).join('');
-  }
-
-  function renderFooterActions() {
-    const selectedCount = scState.results.reduce(
-      (sum, e) => sum + e.issues.filter((i) => i.checked && i.patchable !== false).length,
-      0
-    );
-    const applyBtn = $('scApplySelectedBtn');
-    const undoBtn = $('scUndoApplyBtn');
-    const uncheckBtn = $('scUncheckAllBtn');
-    if (applyBtn) {
-      applyBtn.disabled = selectedCount === 0 || scState.isRunning;
-      applyBtn.textContent = `✓ 선택 ${selectedCount}건 적용`;
-    }
-    if (uncheckBtn) uncheckBtn.disabled = selectedCount === 0;
-    if (undoBtn) {
-      undoBtn.disabled = scState.undoStack.length === 0 || scState.isRunning;
-      undoBtn.textContent = scState.undoStack.length
-        ? `↩ 직전 교열 적용 되돌리기 (${scState.undoStack.length})`
-        : '↩ 직전 교열 적용 되돌리기';
-    }
-  }
-
-  function renderModalBody(ctx) {
-    refreshScopeCounts(ctx);
-    renderFilterChips();
-    renderIgnoreManager();
-    renderFooterActions();
-
-    const listEl = $('scResultList');
-    if (!listEl) return;
-
-    if (scState.lastRunMode === 'none') {
-      listEl.innerHTML = `<div class="p-8 text-center rounded-2xl bg-white border border-dashed border-slate-300 space-y-2 text-slate-600">
-        <div class="text-2xl">📖</div>
-        <div class="font-extrabold text-slate-800 text-sm">검수 대상을 고르고 점검 버튼을 눌러 주세요</div>
-        <p class="text-[11px] text-slate-500">• <strong>[⚡ 즉시 규칙 점검]</strong>: API 호출 없이 0.01초 만에 고빈도 오탈자·띄어쓰기·문장 부호·이중 피동을 점검합니다.<br/>• <strong>[🔬 심층 국어 교열]</strong>: 기존 Gemini로 문맥·조사 호응·비문·의존명사 띄어쓰기까지 8명씩 묶어 꼼꼼하게 교열합니다.</p>
-      </div>`;
-      return;
-    }
-
-    const visibleEntries = scState.results
-      .map((entry) => ({
-        entry,
-        filteredIssues: entry.issues.filter((iss) => issueMatchesFilter(iss, scState.filterKey))
-      }))
-      .filter(({ entry, filteredIssues }) => {
-        if (scState.onlyWithIssues) return filteredIssues.length > 0;
-        return scState.filterKey === 'all' ? true : filteredIssues.length > 0 || entry.issues.length === 0;
-      });
-
-    if (!visibleEntries.length) {
-      const msg = scState.results.length > 0
-        ? '✅ 해당 조건에서 지적된 순수 국어 오류가 없습니다!'
-        : '표시할 학생 평가문이 없습니다.';
-      listEl.innerHTML = `<div class="p-8 text-center rounded-2xl bg-emerald-50/70 border border-emerald-200 font-extrabold text-emerald-800 text-sm">${msg}</div>`;
-      return;
-    }
-
-    listEl.innerHTML = visibleEntries.map(({ entry, filteredIssues }) => {
-      const reqCnt = entry.issues.filter((i) => i.severity === 'required').length;
-      const optCnt = entry.issues.length - reqCnt;
-      const checkedCnt = entry.issues.filter((i) => i.checked && i.patchable !== false).length;
-      const badgeTone = reqCnt > 0
-        ? 'bg-rose-50 text-rose-700 border-rose-200'
-        : optCnt > 0
-          ? 'bg-amber-50 text-amber-800 border-amber-200'
-          : 'bg-emerald-50 text-emerald-700 border-emerald-200';
-      const badgeText = entry.issues.length === 0
-        ? '✅ 이상 없음'
-        : `필수 ${reqCnt}건 · 참고 ${optCnt}건`;
-
-      const previewHtml = buildHighlightedSourceHtml(entry.sourceText, entry.issues);
-      const issuesHtml = filteredIssues.length
-        ? filteredIssues.map((iss) => {
-            const cat = CATEGORY_META[iss.category] || CATEGORY_META.typo;
-            const sevCls = iss.severity === 'required'
-              ? 'bg-rose-600 text-white'
-              : 'bg-slate-200 text-slate-700';
-            const sevLabel = iss.severity === 'required' ? '필수' : '참고';
-            const srcTag = iss.source === 'both'
-              ? '<span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-bold">규칙+AI</span>'
-              : iss.source === 'ai'
-                ? '<span class="px-1.5 py-0.5 rounded bg-violet-50 text-violet-700 text-[10px] font-bold">AI</span>'
-                : '<span class="px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 text-[10px] font-bold">규칙</span>';
-
-            const diffBlock = iss.patchable
-              ? renderSpaceVisibleDiff(iss.original, iss.suggested)
-              : `<span class="font-bold text-rose-700">${escapeHtml(iss.original)}</span> <span class="text-slate-400">·</span> <span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-bold">수동 확인 필요</span>`;
-
-            const chkHtml = iss.patchable
-              ? `<input type="checkbox" data-sc-row-id="${escapeHtml(entry.rowId)}" data-sc-uid="${escapeHtml(iss.uid)}" class="sc-issue-chk mt-1 accent-indigo-600 cursor-pointer shrink-0" ${iss.checked ? 'checked' : ''} />`
-              : `<span class="mt-1 w-3.5 text-center text-amber-500 font-black shrink-0">!</span>`;
-
-            const ignoreBtnHtml = (iss.patchable && normalizeIgnoreToken(iss.original))
-              ? `<button type="button" data-sc-ignore-word="${escapeHtml(iss.original)}" class="sc-ignore-word-btn shrink-0 px-2 py-0.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-500 text-[10px] font-bold">이 단어 무시</button>`
-              : '';
-
-            return `<div class="p-2.5 rounded-xl border ${iss.checked ? 'border-indigo-200 bg-indigo-50/30' : 'border-slate-200 bg-white'} space-y-1">
-              <div class="flex items-start justify-between gap-2">
-                <div class="flex items-start gap-2 min-w-0 flex-1">
-                  ${chkHtml}
-                  <div class="space-y-1 min-w-0 flex-1">
-                    <div class="flex flex-wrap items-center gap-1.5">
-                      <span class="px-1.5 py-0.5 rounded text-[10px] font-extrabold ${sevCls}">${sevLabel}</span>
-                      <span class="px-1.5 py-0.5 rounded border text-[10px] font-extrabold ${cat.cls}">${cat.label}</span>
-                      ${srcTag}
-                      ${diffBlock}
-                    </div>
-                    <div class="text-[11px] text-slate-600 pl-0.5">↳ 근거: ${escapeHtml(iss.reason)}</div>
-                  </div>
-                </div>
-                ${ignoreBtnHtml}
-              </div>
-            </div>`;
-          }).join('')
-        : '<div class="text-[11px] text-emerald-700 font-bold">표시할 교열 항목이 없습니다.</div>';
-
-      return `<article class="p-3.5 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-2.5">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex flex-wrap items-center gap-2">
-            <span class="font-extrabold text-slate-900 text-sm">${escapeHtml(entry.no)}번 ${escapeHtml(entry.name)}</span>
-            ${entry.isEdited ? '<span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-extrabold">직접 수정함</span>' : ''}
-            <span class="px-2 py-0.5 rounded-full border text-[10px] font-extrabold ${badgeTone}">${badgeText}</span>
-          </div>
-          ${entry.issues.some((i) => i.patchable)
-            ? `<button type="button" data-sc-apply-row="${escapeHtml(entry.rowId)}" ${checkedCnt === 0 || scState.isRunning ? 'disabled' : ''} class="sc-apply-row-btn px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-[11px] font-extrabold">이 학생만 적용 (${checkedCnt}건)</button>`
-            : ''}
-        </div>
-        <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs leading-relaxed text-slate-800 whitespace-pre-wrap break-keep">${previewHtml}</div>
-        <div class="space-y-1.5">${issuesHtml}</div>
-      </article>`;
-    }).join('');
-  }
-
-  // =========================================================================
-  // 10. 모달 마운트 · 이벤트 바인딩 · 열기/닫기 API
-  // =========================================================================
-  function mount() {
-    if ($('spellCheckModal')) return;
-    const host = $('frameModalsMount') || document.body;
-    const wrapper = document.createElement('div');
-    wrapper.innerHTML = buildModalMarkup().trim();
-    if (wrapper.firstElementChild) {
-      host.appendChild(wrapper.firstElementChild);
-    }
-  }
-
-  function bindModalEvents() {
-    mount();
-    if (modalBound) return;
-    modalBound = true;
-
-    const on = (id, ev, fn) => {
-      const el = $(id);
-      if (el) el.addEventListener(ev, fn);
+      return { start: nextStart, end: nextEnd };
     };
 
-    on('scCloseModalBtn', 'click', close);
-    on('scRunLocalBtn', 'click', () => executeLocalScan(resolveCtx()));
-    on('scRunAiBtn', 'click', () => runAiGrammarScan(resolveCtx()));
-    on('scAbortAiBtn', 'click', () => {
-      scState.abortRequested = true;
-      notify(resolveCtx(), '⏹ 심층 국어 교열 중단을 요청했습니다...', 'warn');
-    });
+    // 2) 미적용 AI 지적 보존 및 미체크 로컬 상태 기억
+    (Array.isArray(prevIssues) ? prevIssues : []).forEach((iss) => {
+      if (!iss || appliedUids.has(iss.uid)) return;
+      if (isIgnoredIssue(iss, safeIgnore)) return;
 
-    on('spellCheckModal', 'change', (e) => {
-      const ctx = resolveCtx();
-      if (e.target.name === 'scScope') {
-        scState.scope = e.target.value || 'all';
-        refreshScopeCounts(ctx);
-        return;
-      }
-      if (e.target.id === 'scOnlyWithIssuesChk') {
-        scState.onlyWithIssues = Boolean(e.target.checked);
-        renderModalBody(ctx);
-        return;
-      }
-      const issChk = e.target.closest('.sc-issue-chk');
-      if (issChk) {
-        const entry = scState.results.find((x) => x.rowId === issChk.dataset.scRowId);
-        const iss = entry && entry.issues.find((x) => x.uid === issChk.dataset.scUid);
-        if (iss) {
-          iss.checked = Boolean(issChk.checked);
-          renderModalBody(ctx);
+      if (iss.source === 'local') {
+        if (!iss.checked && iss.patchable && Number.isInteger(iss.start) && !sortedApplied.some((p) => rangesOverlap(iss, p))) {
+          const moved = calcShiftedRange(iss);
+          if (moved) uncheckedLocalKeys.add(`${moved.start}::${iss.original}::${iss.suggested}`);
         }
-      }
-    });
-
-    on('scFilterChips', 'click', (e) => {
-      const chip = e.target.closest('.sc-filter-chip');
-      if (!chip) return;
-      scState.filterKey = chip.dataset.scFilter || 'all';
-      renderModalBody(resolveCtx());
-    });
-
-    on('scToggleIgnoreBtn', 'click', () => {
-      scState.showIgnoreManager = !scState.showIgnoreManager;
-      renderIgnoreManager();
-    });
-
-    const addIgnoreFromInput = () => {
-      const inp = $('scAddIgnoreInput');
-      if (!inp) return;
-      const val = inp.value.trim();
-      if (!val) return;
-      addIgnoreWord(val, resolveCtx());
-      inp.value = '';
-    };
-    on('scAddIgnoreBtn', 'click', addIgnoreFromInput);
-    on('scAddIgnoreInput', 'keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        addIgnoreFromInput();
-      }
-    });
-
-    on('scIgnoreWordList', 'click', (e) => {
-      const del = e.target.closest('.sc-del-ignore-btn');
-      if (!del) return;
-      removeIgnoreWord(del.dataset.scDelIgnore || '', resolveCtx());
-    });
-
-    on('scResultList', 'click', (e) => {
-      const ctx = resolveCtx();
-      const ignoreBtn = e.target.closest('.sc-ignore-word-btn');
-      if (ignoreBtn) {
-        addIgnoreWord(ignoreBtn.dataset.scIgnoreWord || '', ctx);
         return;
       }
-      const rowApplyBtn = e.target.closest('.sc-apply-row-btn');
-      if (rowApplyBtn) {
-        const entry = scState.results.find((x) => x.rowId === rowApplyBtn.dataset.scApplyRow);
-        if (entry) applyIssuesForEntries(ctx, [entry]);
+
+      if (iss.patchable === false) {
+        merged.push(makeIssue({ ...iss, uid: iss.uid, source: 'ai', checked: false }));
+        return;
       }
+      if (!Number.isInteger(iss.start) || !Number.isInteger(iss.end)) return;
+      if (sortedApplied.some((p) => rangesOverlap(iss, p))) return;
+
+      const moved = calcShiftedRange(iss);
+      if (!moved) return;
+
+      const kept = makeIssue({
+        ...iss,
+        uid: iss.uid,
+        source: 'ai',
+        start: moved.start,
+        end: moved.end,
+        checked: Boolean(iss.checked)
+      });
+
+      const dupIdx = merged.findIndex((x) => x.patchable && rangesOverlap(x, kept));
+      if (dupIdx !== -1) {
+        const existing = merged[dupIdx];
+        if (existing.original === kept.original && existing.suggested === kept.suggested) {
+          if (kept.reason.length > existing.reason.length) existing.reason = kept.reason;
+          existing.source = 'both';
+          existing.checked = Boolean(kept.checked);
+        }
+        return;
+      }
+      merged.push(kept);
     });
 
-    on('scUndoApplyBtn', 'click', () => undoLastApply(resolveCtx()));
-    on('scCopyReportBtn', 'click', () => copyReport(resolveCtx()));
-    on('scUncheckAllBtn', 'click', () => {
-      scState.results.forEach((e) => e.issues.forEach((i) => { i.checked = false; }));
-      renderModalBody(resolveCtx());
-      notify(resolveCtx(), '모든 교열 항목 선택을 해제했습니다.', 'info');
-    });
-    on('scApplySelectedBtn', 'click', () => applyIssuesForEntries(resolveCtx(), scState.results));
-  }
-
-  function open(ctxOrGetter) {
-    if (typeof ctxOrGetter === 'function') ctxResolver = ctxOrGetter;
-    const ctx = resolveCtx(ctxOrGetter);
-    if (!ctx || !ctx.state || !ctx.state.ws) return;
-
-    bindModalEvents();
-    scState.ignoreSet = loadIgnoreSet();
-    scState.showIgnoreManager = false;
-
-    const modal = $('spellCheckModal');
-    if (modal) modal.classList.remove('hidden');
-
-    // 모달 진입 시 최신 범위 수치를 갱신하고, 기존 결과가 없으면 즉시 규칙 점검 안내 대기
-    const curScopeRadio = document.querySelector(`input[name="scScope"][value="${scState.scope}"]`);
-    if (curScopeRadio) curScopeRadio.checked = true;
-    if ($('scOnlyWithIssuesChk')) $('scOnlyWithIssuesChk').checked = scState.onlyWithIssues;
-
-    renderModalBody(ctx);
-  }
-
-  function close() {
-    if (scState.isRunning) {
-      scState.abortRequested = true;
+    // 미체크로 남겨 둔 로컬 항목은 재스캔 후에도 미체크 상태 유지
+    if (uncheckedLocalKeys.size > 0) {
+      merged.forEach((iss) => {
+        if (uncheckedLocalKeys.has(`${iss.start}::${iss.original}::${iss.suggested}`)) {
+          iss.checked = false;
+        }
+      });
     }
-    const modal = $('spellCheckModal');
-    if (modal) modal.classList.add('hidden');
+
+    return merged.sort((a, b) => {
+      const aPos = a.start >= 0 ? a.start : 999999;
+      const bPos = b.start >= 0 ? b.start : 999999;
+      return aPos - bPos;
+    });
   }
 
-  global.SpellCheck = Object.freeze({
-    open,
-    close,
-    runLocalGrammarScan,
-    runAiGrammarScan,
+  global.SpellCheckCore = Object.freeze({
+    IGNORE_STORAGE_KEY,
+    CATEGORY_META,
+    loadIgnoreSet,
+    saveIgnoreSet,
+    normalizeIgnoreToken,
+    isIgnoredIssue,
+    makeIssue,
+    rangesOverlap,
+    renderSpaceVisibleDiff,
+    buildHighlightedSourceHtml,
     applyPatchesToText,
-    renderSpaceVisibleDiff
+    runLocalGrammarScan,
+    collectProtectedNames,
+    buildAiGrammarPrompt,
+    parseAiJsonSafely,
+    locateOriginalExact,
+    isInvalidEumseumOverride,
+    mergeLayerIssues,
+    reconcileRemainingIssues
   });
 })(window);
