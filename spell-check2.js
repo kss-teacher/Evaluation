@@ -64,31 +64,45 @@
 
   function resolveAiRetryPolicy(ctx) {
     const conn = (ctx && ctx.state && ctx.state.conn) || {};
-    const runner = getRunner();
-    const defaultRetries = (runner && Number.isFinite(Number(runner.DEFAULT_MAX_RETRIES)))
-      ? Math.max(0, Math.floor(Number(runner.DEFAULT_MAX_RETRIES)))
-      : 1;
+    const hasGas = Boolean(String(conn.gasUrl || '').trim());
+    const hasKey = Boolean(String(conn.apiKey || '').trim());
     if (conn.aiEngine === 'gemini_neon_bridge') {
       return {
         useGasFallback: false,
+        useDirectFallback: false,
         maxRetries: 0,
         hintText: 'Neon 브릿지 모드 · 즉시 규칙 점검만 지원 (AI 자동 호출 불가)'
       };
     }
-    const hasGas = Boolean(String(conn.gasUrl || '').trim());
-    const hasKey = Boolean(String(conn.apiKey || '').trim());
-    const useGasFallback = hasGas && (conn.aiEngine !== 'gemini_direct_key' || !hasKey);
-    if (useGasFallback) {
+    if (conn.aiEngine === 'gemini_direct_key' && !hasKey) {
+      return {
+        useGasFallback: false,
+        useDirectFallback: false,
+        maxRetries: 0,
+        hintText: '직접 입력 Gemini API Key 미입력 · 즉시 규칙 점검만 지원 ([🔑 GAS·AI]에서 입력)'
+      };
+    }
+    if (conn.aiEngine === 'gemini_direct_key' || (!hasGas && hasKey)) {
+      return {
+        useGasFallback: false,
+        useDirectFallback: true,
+        maxRetries: 0,
+        hintText: '배치당 25초 제한 · 직접 키 다중 모델 폴백(추가 재시도 0회) · 즉시 중단 연동'
+      };
+    }
+    if (hasGas) {
       return {
         useGasFallback: true,
+        useDirectFallback: false,
         maxRetries: 0,
-        hintText: '배치당 25초 제한 · GAS 내장 폴백(추가 재시도 0회) · 시간 초과·연속 2회 실패 시 차단'
+        hintText: '배치당 25초 제한 · GAS 내장 폴백(추가 재시도 0회) · 즉시 중단 연동'
       };
     }
     return {
       useGasFallback: false,
-      maxRetries: defaultRetries,
-      hintText: `배치당 25초 제한 · 503/429 재시도(최대 ${defaultRetries}회) · 시간 초과·연속 2회 실패 시 차단`
+      useDirectFallback: false,
+      maxRetries: 0,
+      hintText: 'AI 연결 미설정 · 즉시 규칙 점검만 지원 ([🔑 GAS·AI]에서 설정 가능)'
     };
   }
 
@@ -412,7 +426,7 @@
           <span class="font-extrabold text-slate-700 text-[11px]">AI 호출 속도:</span>
           <div id="scPacingModesWrap" class="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-200/75"></div>
         </div>
-        <span id="scPacingHint" class="text-[10px] text-slate-500 font-semibold">배치당 25초 제한 · 503/429 재시도(직접키 1회 / GAS 내장 폴백) · 시간 초과·연속 2회 실패 시 차단</span>
+        <span id="scPacingHint" class="text-[10px] text-slate-500 font-semibold">배치당 25초 제한 · 직접 키·GAS 내장 폴백(추가 재시도 0회) · 즉시 중단 연동</span>
       </div>
       <div id="scProgressWrap" class="hidden p-2.5 rounded-xl bg-violet-50 border border-violet-200 space-y-1">
         <div class="flex items-center justify-between text-[11px] font-bold text-violet-900"><span id="scProgressLabel">준비 중...</span><span id="scProgressPct" class="tabular-nums">0%</span></div>
@@ -845,6 +859,11 @@
       renderAll(ctx);
       return false;
     }
+    if (conn.aiEngine === 'gemini_direct_key' && !String(conn.apiKey || '').trim()) {
+      notify(ctx, '직접 입력 Gemini API Key가 비어 있어 즉시 규칙 점검 결과만 표시했습니다. [🔑 GAS·AI]에서 키를 입력해 주세요.', 'warn');
+      renderAll(ctx);
+      return false;
+    }
     if (!conn.gasUrl && !conn.apiKey) {
       notify(ctx, 'GAS URL 또는 Gemini API Key가 없어 즉시 규칙 점검 결과만 표시했습니다. [🔑 GAS·AI]에서 키를 설정하면 AI 심층 교정을 사용할 수 있습니다.', 'warn');
       renderAll(ctx);
@@ -893,7 +912,10 @@
     try {
       summary = await runner.run({
         core,
-        callApi: (payload) => ctx.callGasApi('callGemini', payload),
+        callApi: (payload, reqOptions) => {
+          const callOpts = reqOptions && reqOptions.signal ? { signal: reqOptions.signal } : undefined;
+          return ctx.callGasApi('callGemini', payload, callOpts);
+        },
         entries: targetResults,
         mode: scState.pacingMode,
         maxRetries: retryPolicy.maxRetries,
