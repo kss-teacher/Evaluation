@@ -2,9 +2,11 @@
   'use strict';
 
   const STORAGE_KEY = 'ELEM_ASSESS_RULES_SPLIT_V1';
-  const DEFAULT_DIRECT_TIMEOUT_MS = 25000;
+  const DEFAULT_DIRECT_TIMEOUT_MS = 35000;
   const DEFAULT_GAS_TIMEOUT_MS = 45000;
+  const DEFAULT_GAS_MUTATION_TIMEOUT_MS = 90000;
   const DEFAULT_MODEL_SWITCH_DELAY_MS = 350;
+  const MIN_MODEL_ATTEMPT_MS = 2500;
 
   const GEMINI_DIRECT_MODELS = Object.freeze([
     'gemini-3.5-flash-lite',
@@ -187,6 +189,12 @@
     return Math.max(1000, Math.floor(n));
   }
 
+  function getDefaultGasTimeoutMs(action) {
+    if (action === 'callGemini') return DEFAULT_DIRECT_TIMEOUT_MS;
+    if (action === 'createPair' || action === 'savePair') return DEFAULT_GAS_MUTATION_TIMEOUT_MS;
+    return DEFAULT_GAS_TIMEOUT_MS;
+  }
+
   function createLinkedAbort(externalSignal, timeoutMs) {
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
     let timedOut = false;
@@ -260,15 +268,24 @@
     });
   }
 
+  function sanitizeApiErrorText(raw) {
+    return String(raw || '')
+      .replace(/key=[^&\s"']+/gi, 'key=***')
+      .replace(/AIza[0-9A-Za-z_-]{16,}/g, 'AIza***')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 180);
+  }
+
   function extractApiErrorMessage(rawText) {
     const raw = String(rawText || '');
     try {
       const parsed = JSON.parse(raw);
       if (parsed && parsed.error && parsed.error.message) {
-        return String(parsed.error.message).replace(/\s+/g, ' ').trim().slice(0, 180);
+        return sanitizeApiErrorText(parsed.error.message);
       }
     } catch (_) {}
-    return raw.replace(/key=[^&\s"']+/gi, 'key=***').replace(/\s+/g, ' ').trim().slice(0, 180);
+    return sanitizeApiErrorText(raw);
   }
 
   function extractGeminiResponse(data) {
@@ -286,28 +303,63 @@
     return { text, finishReason, blockReason };
   }
 
-  function pickErrorPriority(status) {
+  function pickErrorPriority(status, finishReason) {
     const s = Number(status) || 0;
     if (s === 401 || s === 403 || s === 400) return 5;
     if (s === 429) return 4;
     if (s === 503) return 3;
     if (s >= 500 && s < 600) return 2;
     if (s === 404) return 1;
+    if (finishReason === 'MAX_TOKENS') return 0.5;
     return 0;
+  }
+
+  function isTemperatureDeprecatedModel(model) {
+    return /^gemini-(?:3\.(?:[5-9]|\d{2,})|[4-9]|\d{2,})(?:-|$)|flash-latest$/i.test(String(model || '').trim());
+  }
+
+  function buildDirectRequestBody(safePayload, prompt, model, disableTemperature) {
+    const generationConfig = {};
+    if (
+      !disableTemperature &&
+      typeof safePayload.temperature === 'number' &&
+      Number.isFinite(safePayload.temperature) &&
+      !isTemperatureDeprecatedModel(model)
+    ) {
+      generationConfig.temperature = safePayload.temperature;
+    }
+    if (safePayload.responseMimeType) {
+      generationConfig.responseMimeType = String(safePayload.responseMimeType);
+    }
+
+    const body = {
+      contents: [{ role: 'user', parts: [{ text: prompt }] }]
+    };
+    if (Object.keys(generationConfig).length > 0) {
+      body.generationConfig = generationConfig;
+    }
+    if (safePayload.systemInstruction) {
+      body.systemInstruction = { parts: [{ text: String(safePayload.systemInstruction) }] };
+    }
+    return body;
   }
 
   function isGasMissingKeyError(data) {
     if (!data || typeof data !== 'object') return false;
     const status = Number(data.status || data.statusCode || data.code || 0);
-    if (status === 400 || status === 401 || status === 403 || status === 429 || status === 500 || status === 502 || status === 503 || status === 504) {
+    if (status === 429 || status === 502 || status === 503 || status === 504) {
       return false;
     }
-    const msg = String(data.error || '').trim();
+    const msg = String(data.error || data.message || '').trim();
     if (!msg) return false;
-    if (/app[_\s-]?token|접근\s*토큰|권한|unauthorized|forbidden|\b429\b|\b503\b|quota|overloaded|한도\s*초과|과부하/i.test(msg)) {
+    if (/app[_\s-]?token|접근\s*토큰|권한|unauthorized|forbidden|\b429\b|\b503\b|quota|overloaded|한도\s*초과|과부하|invalid\s*api\s*key|api\s*key\s*not\s*valid|유효하지\s*않/i.test(msg)) {
       return false;
     }
-    return /gemini[_\s-]?api[_\s-]?key|스크립트\s*속성|키가\s*(?:설정되지|없|비어)|api\s*키.*(?:미설정|없|비어)/i.test(msg);
+    if (status === 401 || status === 403) {
+      return /스크립트\s*속성|미설정|설정되지|설정되어\s*있지|등록되지|등록되어\s*있지|비어|누락|missing|not\s*found|not\s*set/i.test(msg) &&
+        /gemini|api[_\s-]?key|api\s*키|키/i.test(msg);
+    }
+    return /(?:gemini[_\s-]?api[_\s-]?key|api[_\s-]?key|api\s*키|스크립트\s*속성).*(?:미설정|설정되지|설정되어\s*있지|등록되지|등록되어\s*있지|없|비어|누락|missing|not\s*found|not\s*set)|(?:키가|api[_\s-]?key가?)\s*(?:미설정|설정되지|설정되어\s*있지|등록되지|등록되어\s*있지|없|비어|누락)|지원하지\s*않는\s*(?:action|요청)/i.test(msg);
   }
 
   function resolveDirectModels(options = {}) {
@@ -339,21 +391,10 @@
     const deadline = Date.now() + timeoutMs;
     const models = resolveDirectModels(safeOptions);
 
-    const body = {
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
-      generationConfig: {}
-    };
-    if (typeof safePayload.temperature === 'number' && Number.isFinite(safePayload.temperature)) {
-      body.generationConfig.temperature = safePayload.temperature;
-    }
-    if (safePayload.systemInstruction) {
-      body.systemInstruction = { parts: [{ text: String(safePayload.systemInstruction) }] };
-    }
-    if (safePayload.responseMimeType) {
-      body.generationConfig.responseMimeType = String(safePayload.responseMimeType);
-    }
-
+    let tempUnsupported = false;
+    const retriedTempModels = new Set();
     let bestErr = null;
+
     const recordFailure = (status, error, extra = {}) => {
       const candidate = {
         ok: false,
@@ -361,7 +402,7 @@
         error: String(error || 'Gemini 직접 호출에 실패했습니다.'),
         ...extra
       };
-      if (!bestErr || pickErrorPriority(candidate.status) >= pickErrorPriority(bestErr.status)) {
+      if (!bestErr || pickErrorPriority(candidate.status, candidate.finishReason) > pickErrorPriority(bestErr.status, bestErr.finishReason)) {
         bestErr = candidate;
       }
     };
@@ -373,12 +414,15 @@
 
       const remainingMs = deadline - Date.now();
       if (remainingMs <= 500) {
+        if (bestErr) return bestErr;
         const sec = Math.max(1, Math.round(timeoutMs / 1000));
         return { ok: false, timedOut: true, status: 504, error: `Gemini 응답 시간 초과 (${sec}초)` };
       }
 
       const model = models[i];
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+      const body = buildDirectRequestBody(safePayload, prompt, model, tempUnsupported);
+      const sentTemp = Boolean(body.generationConfig && Object.prototype.hasOwnProperty.call(body.generationConfig, 'temperature'));
       const linked = createLinkedAbort(externalSignal, remainingMs);
 
       try {
@@ -392,6 +436,9 @@
           signal: linked.signal
         });
         const rawText = await res.text();
+        if (linked.isExternallyAborted()) {
+          return { ok: false, aborted: true, error: '사용자 중단' };
+        }
 
         if (res.ok) {
           let data = null;
@@ -413,13 +460,11 @@
             };
           }
           if (finishReason === 'MAX_TOKENS') {
-            return {
-              ok: false,
-              status: res.status,
-              model,
-              finishReason,
-              error: `응답이 토큰 한도(MAX_TOKENS)로 잘렸습니다 (${model})`
-            };
+            recordFailure(res.status, `응답이 토큰 한도(MAX_TOKENS)로 잘렸습니다 (${model})`, { model, finishReason });
+            if (i < models.length - 1 && deadline - Date.now() >= MIN_MODEL_ATTEMPT_MS) {
+              continue;
+            }
+            break;
           }
           if (blockReason || finishReason === 'SAFETY' || finishReason === 'RECITATION' || finishReason === 'PROHIBITED_CONTENT') {
             return {
@@ -433,13 +478,23 @@
           recordFailure(res.status, `빈 응답 (${model})`, { model, finishReason });
         } else {
           const detail = extractApiErrorMessage(rawText);
+          if (sentTemp && res.status === 400 && /temperature/i.test(detail) && !retriedTempModels.has(model)) {
+            retriedTempModels.add(model);
+            tempUnsupported = true;
+            if (deadline - Date.now() >= MIN_MODEL_ATTEMPT_MS) {
+              i -= 1;
+              continue;
+            }
+          }
           recordFailure(res.status, `Gemini API 오류 (${res.status}, ${model}): ${detail}`, { model });
           if (res.status !== 404 && res.status !== 429 && res.status !== 503 && res.status !== 500 && res.status !== 502 && res.status !== 504) {
             break;
           }
           if (i < models.length - 1 && res.status !== 404) {
-            const waitMs = Math.min(switchDelayMs, Math.max(0, deadline - Date.now() - 800));
-            const kept = await sleepAbortable(waitMs, externalSignal);
+            if (deadline - Date.now() - switchDelayMs < MIN_MODEL_ATTEMPT_MS) {
+              break;
+            }
+            const kept = await sleepAbortable(switchDelayMs, externalSignal);
             if (!kept) {
               return { ok: false, aborted: true, error: '사용자 중단' };
             }
@@ -450,10 +505,19 @@
           return { ok: false, aborted: true, error: '사용자 중단' };
         }
         if (linked.isTimedOut()) {
+          if (bestErr && pickErrorPriority(bestErr.status, bestErr.finishReason) >= 3) {
+            return bestErr;
+          }
           const sec = Math.max(1, Math.round(timeoutMs / 1000));
-          return { ok: false, timedOut: true, status: 504, error: `Gemini 응답 시간 초과 (${sec}초)` };
+          return {
+            ok: false,
+            timedOut: true,
+            status: 504,
+            error: `Gemini 응답 시간 초과 (${sec}초)`,
+            ...(bestErr ? { previousError: bestErr.error } : {})
+          };
         }
-        const msg = (err && err.message) ? err.message : String(err);
+        const msg = sanitizeApiErrorText((err && err.message) ? err.message : String(err));
         recordFailure(0, `Gemini 네트워크 오류 (${model}): ${msg}`, { model });
         break;
       } finally {
@@ -497,10 +561,7 @@
       return { ok: false, status: 400, error: 'GAS 웹앱 URL이 설정되지 않았습니다. [🔑 GAS·AI]에서 입력해 주세요.' };
     }
 
-    const timeoutMs = resolveTimeoutMs(
-      safeOptions.timeoutMs,
-      action === 'callGemini' ? DEFAULT_DIRECT_TIMEOUT_MS : DEFAULT_GAS_TIMEOUT_MS
-    );
+    const timeoutMs = resolveTimeoutMs(safeOptions.timeoutMs, getDefaultGasTimeoutMs(action));
     const linked = createLinkedAbort(externalSignal, timeoutMs);
 
     try {
@@ -519,6 +580,10 @@
       });
 
       const rawText = await res.text();
+      if (linked.isExternallyAborted()) {
+        return { ok: false, aborted: true, error: '사용자 중단' };
+      }
+
       let data = null;
       try {
         data = JSON.parse(rawText);
@@ -531,12 +596,15 @@
       }
 
       if (!res.ok) {
-        const errMsg = (data && data.error) || `GAS HTTP 오류 (${res.status})`;
-        return {
+        const errPayload = {
           ok: false,
           status: res.status,
-          error: errMsg
+          error: (data && data.error) || `GAS HTTP 오류 (${res.status})`
         };
+        if (action === 'callGemini' && safeOptions.allowDirectFallback !== false && apiKey && isGasMissingKeyError(errPayload)) {
+          return await callGeminiDirect(apiKey, safePayload, safeOptions);
+        }
+        return errPayload;
       }
 
       if (!data) {
@@ -563,7 +631,7 @@
       return {
         ok: false,
         status: 0,
-        error: `GAS 통신 오류: ${(err && err.message) ? err.message : String(err)}`
+        error: `GAS 통신 오류: ${sanitizeApiErrorText((err && err.message) ? err.message : String(err))}`
       };
     } finally {
       linked.cleanup();
@@ -635,6 +703,7 @@
     GEMINI_DIRECT_MODELS,
     DEFAULT_DIRECT_TIMEOUT_MS,
     DEFAULT_GAS_TIMEOUT_MS,
+    DEFAULT_GAS_MUTATION_TIMEOUT_MS,
     NON_EVAL_ITEM_NAMES,
     nowKst,
     escapeHtml,
